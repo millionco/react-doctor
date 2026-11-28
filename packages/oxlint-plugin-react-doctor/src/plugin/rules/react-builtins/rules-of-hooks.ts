@@ -32,6 +32,7 @@ import {
 } from "../../utils/has-static-property-write-before.js";
 import { hasSymbolWriteBefore } from "../../utils/has-symbol-write-before.js";
 import { isReactNamespaceImport } from "../../utils/is-react-api-call.js";
+import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
 import { statementAlwaysExits } from "../../utils/statement-always-exits.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
@@ -168,6 +169,11 @@ const resolveSettings = (
   };
 };
 
+const FIREBASE_AUTH_IMPORT_SOURCES: ReadonlySet<string> = new Set([
+  "firebase/auth",
+  "@react-native-firebase/app/dist/module/internal/web/firebaseAuth",
+]);
+
 // Mirrors OXC's `is_react_hook` — matches:
 //   useFoo(...)                 (bare identifier with use prefix)
 //   React.useFoo(...)           (the React namespace)
@@ -200,6 +206,16 @@ const isHookCall = (
     //     stance on `useBasename` from `history` etc.
     const symbol = scopes.symbolFor(callee);
     if (symbol) {
+      if (isNodeOfType(symbol.declarationNode, "ImportSpecifier") && isSymbolReadOnly(symbol)) {
+        const imported = resolveImportedApiReference(callee, scopes);
+        // Firebase changes the Auth instance's language. Its imperative API uses a hook-like name.
+        if (
+          imported?.importedName === "useDeviceLanguage" &&
+          FIREBASE_AUTH_IMPORT_SOURCES.has(imported.source)
+        ) {
+          return null;
+        }
+      }
       if (symbol.kind === "parameter" || symbol.kind === "catch-clause-parameter") {
         return null;
       }

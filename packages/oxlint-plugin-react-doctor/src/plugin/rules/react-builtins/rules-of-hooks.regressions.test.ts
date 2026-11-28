@@ -1525,3 +1525,68 @@ describe("imported static data getters", () => {
     }
   });
 });
+
+describe.each(["curated", "upstream"] as const)(
+  "named Firebase language utilities in %s mode",
+  (mode) => {
+    const analyze = (source: string) => {
+      const result = runRule(rulesOfHooks, source, {
+        filename: "locale.ts",
+        settings: { "react-doctor": { portedRuleMode: mode } },
+      });
+      expect(result.parseErrors).toEqual([]);
+      return result.diagnostics;
+    };
+
+    it.each(["firebase/auth", "@react-native-firebase/app/dist/module/internal/web/firebaseAuth"])(
+      "permits the SDK export from %s in async code",
+      (source) => {
+        const code =
+          'import { useDeviceLanguage } from "' +
+          source +
+          '";\n' +
+          "export async function syncLanguage(auth) { await loadLocale(); useDeviceLanguage(auth); }";
+        expect(analyze(code)).toEqual([]);
+        expect(
+          analyze(
+            code
+              .replace("useDeviceLanguage }", "useDeviceLanguage as useSdkLanguage }")
+              .replace("useDeviceLanguage(auth)", "useSdkLanguage(auth)"),
+          ),
+        ).toEqual([]);
+      },
+    );
+
+    it.each([
+      'import { useDeviceLanguage } from "./hooks";',
+      'import { useState as useDeviceLanguage } from "react";',
+      'import { useOtherService as useDeviceLanguage } from "firebase/auth";',
+      'import { useDeviceLanguage } from "@react-native-firebase/app/dist/module/internal/web/customAuth";',
+    ])("retains the warning for a different binding: %s", (imports) => {
+      const code = imports + "\nexport async function syncLanguage() { useDeviceLanguage(); }";
+      expect(analyze(code)).toHaveLength(1);
+    });
+
+    it("keeps the rules of hooks in a factory with one React hook", () => {
+      const code = [
+        'import { useDeviceLanguage } from "firebase/auth";',
+        'import { useState } from "react";',
+        "function createRecorder(auth) { useDeviceLanguage(auth); return useState(0); }",
+        "createRecorder(auth);",
+      ].join("\n");
+      const reports = analyze(code);
+      expect(reports).toHaveLength(1);
+      expect(reports[0].message).toContain("useState");
+    });
+
+    it("checks a local shadow of the Firebase import", () => {
+      const code =
+        'import { useDeviceLanguage } from "firebase/auth";\n' +
+        "export async function syncLanguage() {\n" +
+        "  const useDeviceLanguage = makeHook();\n" +
+        "  useDeviceLanguage();\n" +
+        "}";
+      expect(analyze(code)).toHaveLength(1);
+    });
+  },
+);

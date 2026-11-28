@@ -1,6 +1,9 @@
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
+import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-path.js";
+import { isReactHookName } from "../../utils/is-react-hook-name.js";
+import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
@@ -16,6 +19,9 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findForwardedFreshHookDependencies } from "../../utils/find-forwarded-fresh-hook-dependencies.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { findProgramRoot } from "../../utils/find-program-root.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { getImportSourceForName } from "../../utils/find-import-source-for-name.js";
 import { findSameFileTypeDeclarations } from "../../utils/find-same-file-type-declaration.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
@@ -27,6 +33,8 @@ import { isReactComponentOrHookName } from "../../utils/is-react-component-or-ho
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHocCallbackArgument } from "../../utils/is-react-hoc-callback-argument.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isTypeOnlyImport } from "../../utils/is-type-only-import.js";
+import { normalizeFilename } from "../../utils/normalize-filename.js";
 import { shouldUseCuratedPortBehavior } from "../../utils/should-use-curated-port-behavior.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { EFFECT_HOOK_NAMES, REACT_HOC_NAMES } from "../../constants/react.js";
@@ -2053,6 +2061,508 @@ const addAggregatePropsDependency = (
   if (hasMemberCallForRoot(callback, "props", scopes)) captureKeys.add("props");
 };
 
+const isReadOnlyMemoBinding = (symbol: SymbolDescriptor): boolean =>
+  symbol.scope.symbols.every((other) => other === symbol || other.name !== symbol.name) &&
+  isSymbolReadOnly(symbol);
+
+const getOwnMemoBinding = (
+  symbol: SymbolDescriptor,
+  body: EsTreeNodeOfType<"BlockStatement">,
+): EsTreeNodeOfType<"VariableDeclaration"> | null => {
+  const declaration = symbol.declarationNode;
+  const statement = declaration.parent;
+  return symbol.kind === "const" &&
+    isNodeOfType(declaration, "VariableDeclarator") &&
+    declaration.id === symbol.bindingIdentifier &&
+    isNodeOfType(statement, "VariableDeclaration") &&
+    statement.declarations.length === 1 &&
+    statement.parent === body &&
+    isReadOnlyMemoBinding(symbol)
+    ? statement
+    : null;
+};
+
+const getDirectCalleeCall = (node: EsTreeNode): EsTreeNodeOfType<"CallExpression"> | null => {
+  const call = node.parent;
+  return isNodeOfType(call, "CallExpression") &&
+    call.callee === node &&
+    !call.optional &&
+    call.arguments.every((argument) => !isNodeOfType(argument, "SpreadElement"))
+    ? call
+    : null;
+};
+
+const isReadOnlyReactImport = (symbol: SymbolDescriptor | null | undefined): boolean =>
+  !!symbol && getValueImportSource(symbol) === "react" && isReadOnlyMemoBinding(symbol);
+
+const isNamedReactMemoHook = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  hookName: "useCallback" | "useEffect" | "useRef",
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (!isNodeOfType(call.callee, "Identifier") || getDirectCalleeCall(call.callee) !== call)
+    return false;
+  const binding = scopes.symbolFor(call.callee);
+  const declaration = binding?.declarationNode;
+  return (
+    isReadOnlyReactImport(binding) &&
+    isNodeOfType(declaration, "ImportSpecifier") &&
+    getImportedName(declaration) === hookName
+  );
+};
+
+const isPrivateNullRefInitializer = (
+  initializer: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const [initialValue] = initializer.arguments;
+  if (
+    initializer.arguments.length !== 1 ||
+    !isNodeOfType(initialValue, "Literal") ||
+    initialValue.value !== null
+  )
+    return false;
+  if (isNamedReactMemoHook(initializer, "useRef", scopes)) return true;
+  const callee = initializer.callee;
+  if (
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.computed ||
+    callee.optional ||
+    !isNodeOfType(callee.object, "Identifier") ||
+    getStaticPropertyName(callee) !== "useRef" ||
+    getDirectCalleeCall(callee) !== initializer
+  )
+    return false;
+  const binding = scopes.symbolFor(callee.object);
+  if (!binding || !isReadOnlyReactImport(binding)) return false;
+  if (
+    !isNodeOfType(binding.declarationNode, "ImportDefaultSpecifier") &&
+    !isNodeOfType(binding.declarationNode, "ImportNamespaceSpecifier")
+  )
+    return false;
+  return isReadOnlyReactObject(binding);
+};
+
+const getOwnRefCurrent = (identifier: EsTreeNode): EsTreeNodeOfType<"MemberExpression"> | null => {
+  const member = identifier.parent;
+  return isNodeOfType(member, "MemberExpression") &&
+    member.object === identifier &&
+    !member.optional &&
+    !member.computed &&
+    getStaticPropertyName(member) === "current"
+    ? member
+    : null;
+};
+
+const isMemoCallbackBookkeepingRef = (
+  symbol: SymbolDescriptor,
+  references: ReadonlyArray<ReferenceDescriptor>,
+  callbackBody: EsTreeNodeOfType<"BlockStatement">,
+  ownerBody: EsTreeNodeOfType<"BlockStatement">,
+  memoStatement: EsTreeNodeOfType<"VariableDeclaration">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const refDeclaration = getOwnMemoBinding(symbol, ownerBody);
+  const initializer = symbol.initializer;
+  if (
+    !refDeclaration ||
+    refDeclaration.range[0] >= memoStatement.range[0] ||
+    !isNodeOfType(initializer, "CallExpression") ||
+    !isPrivateNullRefInitializer(initializer, scopes) ||
+    !symbol.references.every((reference) => getOwnRefCurrent(reference.identifier))
+  )
+    return false;
+
+  // The callback can initialize a private ref and use that handle as a method receiver.
+  // Arbitrary live ref inputs and reading the previous handle are outside this proof.
+  let initialization: EsTreeNodeOfType<"ExpressionStatement"> | undefined;
+  const uses: EsTreeNodeOfType<"MemberExpression">[] = [];
+  for (const reference of references) {
+    const current = getOwnRefCurrent(reference.identifier);
+    if (!current) return false;
+    const parent = current.parent;
+    if (
+      isNodeOfType(parent, "AssignmentExpression") &&
+      parent.operator === "=" &&
+      parent.left === current
+    ) {
+      const statement = parent.parent;
+      if (
+        initialization ||
+        !isNodeOfType(statement, "ExpressionStatement") ||
+        statement.expression !== parent ||
+        statement.parent !== callbackBody
+      )
+        return false;
+      initialization = statement;
+      continue;
+    }
+    if (
+      !isNodeOfType(parent, "MemberExpression") ||
+      parent.object !== current ||
+      parent.optional ||
+      parent.computed ||
+      !getDirectCalleeCall(parent)
+    )
+      return false;
+    uses.push(current);
+  }
+  const initializationEnd = initialization?.range[1];
+  if (initializationEnd === undefined) return false;
+  return uses.every((use) => {
+    const useOwner = findEnclosingFunction(use);
+    if (useOwner === callbackBody.parent) return use.range[0] >= initializationEnd;
+    if (
+      !isNodeOfType(useOwner, "ArrowFunctionExpression") &&
+      !isNodeOfType(useOwner, "FunctionExpression")
+    ) {
+      return false;
+    }
+    const registration = useOwner.parent;
+    return (
+      isNodeOfType(registration, "CallExpression") &&
+      registration.arguments.some((argument) => argument === useOwner) &&
+      findEnclosingFunction(registration) === callbackBody.parent &&
+      registration.range[0] >= initializationEnd
+    );
+  });
+};
+
+const getMemoDependencySymbols = (
+  dependencies: EsTreeNodeOfType<"ArrayExpression">,
+  owner: EsTreeNode,
+  scopes: ScopeAnalysis,
+): ReadonlySet<SymbolDescriptor> | null => {
+  const symbols = new Set<SymbolDescriptor>();
+  for (const item of dependencies.elements) {
+    if (!isNodeOfType(item, "Identifier")) return null;
+    const symbol = scopes.referenceFor(item)?.resolvedSymbol;
+    if (
+      !symbol ||
+      (symbol.kind !== "const" && symbol.kind !== "parameter") ||
+      findEnclosingFunction(symbol.bindingIdentifier) !== owner ||
+      symbols.has(symbol) ||
+      !isReadOnlyMemoBinding(symbol)
+    ) {
+      return null;
+    }
+    symbols.add(symbol);
+  }
+  return symbols;
+};
+
+const REACT_LOADING_GLOBALS = new Set([
+  "__non_webpack_require__",
+  "__webpack_require__",
+  "document",
+  "exports",
+  "frames",
+  "Function",
+  "global",
+  "globalThis",
+  "jest",
+  "module",
+  "opener",
+  "parent",
+  "process",
+  "require",
+  "self",
+  "setInterval",
+  "setTimeout",
+  "top",
+  "vi",
+]);
+
+const REACT_LOADING_MODULES = new Set([
+  "@jest/globals",
+  "bun:test",
+  "esmock",
+  "mock-require",
+  "module",
+  "node:module",
+  "node:test",
+  "proxyquire",
+  "rewire",
+  "testdouble",
+  "vitest",
+]);
+
+const isReadOnlyReactObject = (symbol: SymbolDescriptor): boolean =>
+  isReadOnlyMemoBinding(symbol) &&
+  symbol.references.every((reference) => {
+    const member = reference.identifier.parent;
+    return (
+      isNodeOfType(member, "MemberExpression") &&
+      member.object === reference.identifier &&
+      !member.computed &&
+      !member.optional &&
+      getStaticPropertyName(member) === "useRef" &&
+      !!getDirectCalleeCall(member)
+    );
+  });
+
+const isDirectWindowListenerUse = (identifier: EsTreeNode): boolean => {
+  const member = identifier.parent;
+  if (
+    !isNodeOfType(member, "MemberExpression") ||
+    member.object !== identifier ||
+    member.computed ||
+    member.optional ||
+    !getDirectCalleeCall(member)
+  )
+    return false;
+  const property = getStaticPropertyName(member);
+  return property === "addEventListener" || property === "removeEventListener";
+};
+
+const REACT_PROVIDER_CAPABILITY_PROPERTIES = new Set([
+  "__proto__",
+  "constructor",
+  "createRequire",
+  "getBuiltinModule",
+  "require",
+  "useCallback",
+  "useEffect",
+]);
+
+const isReactModuleSpecifier = (value: string): boolean => {
+  const source = normalizeFilename(value).toLowerCase();
+  return (
+    source === "react" ||
+    source.startsWith("react/") ||
+    /(?:^|\/)node_modules\/react(?:\/|$)/u.test(source)
+  );
+};
+
+const isExecutablePathImport = (source: string): boolean =>
+  source.startsWith(".") ||
+  source.startsWith("/") ||
+  source.startsWith("#") ||
+  source.includes("\\") ||
+  /^[a-z][a-z\d+.-]*:/iu.test(source);
+
+const isDirectMemoStylesheetImport = (
+  statement: EsTreeNodeOfType<"ImportDeclaration">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  // Under ordinary CSS-module loading, only an immutable className lookup is
+  // admitted. Executable path imports cannot transport a second React provider.
+  if (
+    !/^(?:\.\/|(?:\.\.\/)+)[a-z\d_.-]+\.module\.(?:css|less|sass|scss)$/iu.test(
+      statement.source.value,
+    ) ||
+    statement.specifiers.length !== 1
+  )
+    return false;
+  const [specifier] = statement.specifiers;
+  if (!isNodeOfType(specifier, "ImportDefaultSpecifier")) return false;
+  const symbol = scopes.symbolFor(specifier.local);
+  return (
+    !!symbol &&
+    isReadOnlyMemoBinding(symbol) &&
+    symbol.references.every((reference) => {
+      const member = reference.identifier.parent;
+      if (
+        !isNodeOfType(member, "MemberExpression") ||
+        member.object !== reference.identifier ||
+        member.computed ||
+        member.optional ||
+        getStaticPropertyName(member) === null
+      )
+        return false;
+      const container = member.parent;
+      const attribute = container?.parent;
+      return (
+        isNodeOfType(container, "JSXExpressionContainer") &&
+        container.expression === member &&
+        isNodeOfType(attribute, "JSXAttribute") &&
+        attribute.value === container &&
+        isNodeOfType(attribute.name, "JSXIdentifier") &&
+        attribute.name.name === "className"
+      );
+    })
+  );
+};
+
+const openReactProviderByProgram = new WeakMap<EsTreeNode, boolean>();
+
+const hasOpenReactMemoProvider = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const program = findProgramRoot(node);
+  if (!program) return true;
+  const cached = openReactProviderByProgram.get(program);
+  if (cached !== undefined) return cached;
+  let found = false;
+  walkAst(program, (candidate) => {
+    if (found) return false;
+    if (isNodeOfType(candidate, "ImportDeclaration")) {
+      if (isTypeOnlyImport(candidate)) return false;
+      const source = candidate.source.value;
+      if (typeof source !== "string" || REACT_LOADING_MODULES.has(source)) {
+        found = true;
+        return false;
+      }
+      if (isExecutablePathImport(source)) {
+        found = !isDirectMemoStylesheetImport(candidate, scopes);
+        return false;
+      }
+      if (!isReactModuleSpecifier(source)) return false;
+      // Decline alternate paths into the React package. For the default/CJS
+      // namespace object, permit only direct useRef calls without object escape.
+      found =
+        source !== "react" ||
+        candidate.specifiers.some((specifier) => {
+          if (isNodeOfType(specifier, "ImportSpecifier")) {
+            if (specifier.importKind === "type") return false;
+            const name = getImportedName(specifier);
+            if (name?.startsWith("__")) return true;
+            if (name !== "default") return false;
+          }
+          const symbol = scopes.symbolFor(specifier.local);
+          return !symbol || !isReadOnlyReactObject(symbol);
+        });
+      return false;
+    }
+    if (
+      isNodeOfType(candidate, "ImportExpression") ||
+      isNodeOfType(candidate, "TSImportEqualsDeclaration") ||
+      isNodeOfType(candidate, "ThisExpression") ||
+      isNodeOfType(candidate, "WithStatement") ||
+      (isNodeOfType(candidate, "Identifier") &&
+        (candidate.name === "eval" ||
+          candidate.name === "arguments" ||
+          (scopes.isGlobalReference(candidate) &&
+            (REACT_LOADING_GLOBALS.has(candidate.name) ||
+              (candidate.name === "window" && !isDirectWindowListenerUse(candidate)))))) ||
+      (isNodeOfType(candidate, "MemberExpression") &&
+        REACT_PROVIDER_CAPABILITY_PROPERTIES.has(getStaticPropertyName(candidate) ?? "")) ||
+      (isNodeOfType(candidate, "Literal") &&
+        typeof candidate.value === "string" &&
+        isReactModuleSpecifier(candidate.value)) ||
+      (isNodeOfType(candidate, "TemplateLiteral") &&
+        isReactModuleSpecifier(getStaticTemplateLiteralValue(candidate) ?? ""))
+    )
+      found = true;
+  });
+  openReactProviderByProgram.set(program, found);
+  return found;
+};
+
+const canSkipOrReorderMemoHooks = (
+  effect: EsTreeNode,
+  ownerBody: EsTreeNodeOfType<"BlockStatement">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  let found = false;
+  walkAst(ownerBody, (node) => {
+    if (found || node.range[0] >= effect.range[0] || isFunctionLike(node)) return false;
+    const hook = isNodeOfType(node, "CallExpression") ? getHookName(node.callee, scopes) : null;
+    if (
+      isNodeOfType(node, "ReturnStatement") ||
+      (hook !== null && isReactHookName(hook) && !isNodeOnUnconditionalPath(node, ownerBody))
+    ) {
+      found = true;
+      return false;
+    }
+  });
+  return found;
+};
+
+const isCoveredDirectMemoCall = (
+  effect: EsTreeNodeOfType<"CallExpression">,
+  dependencies: EsTreeNodeOfType<"ArrayExpression">,
+  name: string,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const [effectCallback] = effect.arguments;
+  const statement = effect.parent;
+  const owner = findEnclosingFunction(effect);
+  if (
+    !isFunctionLike(owner) ||
+    !isNodeOfType(owner.body, "BlockStatement") ||
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.parent !== owner.body ||
+    !isNodeOfType(effectCallback, "ArrowFunctionExpression") ||
+    effectCallback.async ||
+    effectCallback.params.length !== 0 ||
+    effect.arguments.length !== 2 ||
+    effect.arguments[1] !== dependencies ||
+    !isNamedReactMemoHook(effect, "useEffect", scopes)
+  )
+    return false;
+  const ownerBody = owner.body;
+  if (canSkipOrReorderMemoHooks(effect, ownerBody, scopes)) return false;
+  const effectDeps = getMemoDependencySymbols(dependencies, owner, scopes);
+  if (!effectDeps) return false;
+  const references = closureCaptures(effectCallback, scopes).filter(
+    (reference) => reference.resolvedSymbol?.name === name,
+  );
+  const symbol = references[0]?.resolvedSymbol;
+  if (
+    !symbol ||
+    !references.every((reference) => {
+      if (reference.resolvedSymbol !== symbol) return false;
+      const call = getDirectCalleeCall(reference.identifier);
+      return (
+        !!call &&
+        findEnclosingFunction(call) === effectCallback &&
+        isNodeOfType(call.parent, "ExpressionStatement") &&
+        call.parent.expression === call
+      );
+    })
+  )
+    return false;
+  if (!symbol.references.every((reference) => getDirectCalleeCall(reference.identifier)))
+    return false;
+
+  const memoDeclaration = getOwnMemoBinding(symbol, ownerBody);
+  const initializer = symbol.initializer;
+  if (
+    !memoDeclaration ||
+    memoDeclaration.range[0] >= statement.range[0] ||
+    !isNodeOfType(initializer, "CallExpression") ||
+    initializer.arguments.length !== 2 ||
+    !isNamedReactMemoHook(initializer, "useCallback", scopes)
+  )
+    return false;
+  const [callback, memoDependencies] = initializer.arguments;
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    !callback.params.every((param) => isNodeOfType(param, "Identifier")) ||
+    !isNodeOfType(callback.body, "BlockStatement") ||
+    !isNodeOfType(memoDependencies, "ArrayExpression")
+  )
+    return false;
+  const memoDeps = getMemoDependencySymbols(memoDependencies, owner, scopes);
+  if (
+    !memoDeps ||
+    memoDeps.size === 0 ||
+    ![...memoDeps].every((dep) => effectDeps.has(dep)) ||
+    hasOpenReactMemoProvider(effect, scopes)
+  )
+    return false;
+
+  const callbackBody = callback.body;
+  const remainingCaptures = new Map<SymbolDescriptor, ReferenceDescriptor[]>();
+  for (const reference of closureCaptures(callback, scopes)) {
+    const captured = reference.resolvedSymbol;
+    if (!captured || memoDeps.has(captured) || isOutsideAllFunctions(captured)) continue;
+    const existing = remainingCaptures.get(captured);
+    if (existing) existing.push(reference);
+    else remainingCaptures.set(captured, [reference]);
+  }
+  return [...remainingCaptures].every(([captured, references]) =>
+    isMemoCallbackBookkeepingRef(
+      captured,
+      references,
+      callbackBody,
+      ownerBody,
+      memoDeclaration,
+      scopes,
+    ),
+  );
+};
+
 export const exhaustiveDeps = defineRule({
   id: "exhaustive-deps",
   title: "Missing effect dependencies",
@@ -2457,12 +2967,20 @@ If the missing value is recreated every render, move it inside the hook or stabi
           missingCaptureKeys.push(captureKey);
         }
         const shouldGroupMissingDeps = !hasLiteralDepElement;
-        if (missingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
+        const [soleMissingCapture] = missingCaptureKeys;
+        const hasCoveredMemoCall =
+          shouldUseCuratedBehavior &&
+          hookName === "useEffect" &&
+          missingCaptureKeys.length === 1 &&
+          soleMissingCapture !== undefined &&
+          isCoveredDirectMemoCall(node, depsArgument, soleMissingCapture, context.scopes);
+        // Keep the existing missing-dependency gates for secondary reports.
+        if (!hasCoveredMemoCall && missingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
           report({
             node: depsArgument,
             message: buildMissingDepMessage(hookName, missingCaptureKeys.join(", ")),
           });
-        } else {
+        } else if (!hasCoveredMemoCall) {
           for (const missingCaptureKey of missingCaptureKeys) {
             report({
               node: depsArgument,

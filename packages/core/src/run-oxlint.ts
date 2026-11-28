@@ -576,6 +576,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         includedTags,
         includeTagDefaults,
         runtimeGlobals,
+        fixedIndexKeyLists: userConfig?.fixedIndexKeyLists,
         unpluginAutoImportGlobalScopes,
         serverAuthFunctionNames,
         onlyExportComponents: userConfig?.onlyExportComponents,

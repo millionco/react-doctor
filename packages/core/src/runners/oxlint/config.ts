@@ -8,6 +8,7 @@ import {
 } from "oxlint-plugin-react-doctor/core";
 import type { OxlintRuleSeverity } from "oxlint-plugin-react-doctor/core";
 import type {
+  FixedIndexKeyListConfig,
   OnlyExportComponentsConfig,
   ProjectInfo,
   RuleSeverityControls,
@@ -31,6 +32,7 @@ export interface OxlintConfigOptions {
   includedTags?: ReadonlySet<string>;
   includeTagDefaults?: boolean;
   runtimeGlobals?: ReadonlyArray<string>;
+  fixedIndexKeyLists?: ReadonlyArray<FixedIndexKeyListConfig>;
   unpluginAutoImportGlobalScopes?: ReadonlyArray<UnpluginAutoImportGlobalScope>;
   serverAuthFunctionNames?: ReadonlyArray<string>;
   onlyExportComponents?: OnlyExportComponentsConfig;
@@ -145,6 +147,7 @@ export const createOxlintConfig = ({
   includedTags = new Set<string>(),
   includeTagDefaults = false,
   runtimeGlobals,
+  fixedIndexKeyLists,
   unpluginAutoImportGlobalScopes,
   serverAuthFunctionNames,
   onlyExportComponents,
@@ -327,6 +330,9 @@ export const createOxlintConfig = ({
         capabilities: [...capabilities].sort(),
         ...(runtimeGlobals && runtimeGlobals.length > 0
           ? { runtimeGlobals: [...runtimeGlobals] }
+          : {}),
+        ...(Array.isArray(fixedIndexKeyLists) && fixedIndexKeyLists.length > 0
+          ? { fixedIndexKeyLists }
           : {}),
         ...(unpluginAutoImportGlobalScopes && unpluginAutoImportGlobalScopes.length > 0
           ? {

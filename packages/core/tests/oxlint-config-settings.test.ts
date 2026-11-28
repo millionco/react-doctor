@@ -49,6 +49,18 @@ const tailwindViteWebProject = buildProject({
   tailwindVersion: "^4.0.0",
 });
 
+it("passes a fixed list declaration to oxlint's project settings when configured", () => {
+  const options = { pluginPath: "/tmp/plugin.js", project: viteWebProject };
+  const fixedIndexKeyLists = [
+    { file: "src/Banner.tsx", componentExport: "default", propPath: ["banner", "labels"] },
+  ];
+  const configured = createOxlintConfig({ ...options, fixedIndexKeyLists });
+  expect(configured.settings["react-doctor"].fixedIndexKeyLists).toEqual(fixedIndexKeyLists);
+  expect(createOxlintConfig(options).settings["react-doctor"]).not.toHaveProperty(
+    "fixedIndexKeyLists",
+  );
+});
+
 describe("createOxlintConfig customRulesOnly", () => {
   it.each<[RuleSeverityOverride]>([["warn"], ["error"]])(
     "enables only explicitly selected ported rules at %s severity",

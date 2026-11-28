@@ -9,6 +9,7 @@ import { getFunctionBindingSymbols } from "./get-function-binding-symbols.js";
 import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
+import { isConfiguredFixedIndexKeyList } from "./is-configured-fixed-index-key-list.js";
 import { isFunctionLike } from "./is-function-like.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { resolveImportedApiReference } from "./resolve-imported-api-reference.js";
@@ -635,7 +636,6 @@ export const isFixedTextMap = (
   if (
     !isNodeOfType(text, "Identifier") ||
     !isNodeOfType(index, "Identifier") ||
-    !isNodeOfType(receiver, "Identifier") ||
     !isNodeOfType(openingElement.name, "JSXIdentifier") ||
     !isNodeOfType(key.value, "JSXExpressionContainer") ||
     !isNodeOfType(key.value.expression, "Identifier") ||
@@ -655,6 +655,7 @@ export const isFixedTextMap = (
     hasMappedText(children[0]) &&
     openingElement.attributes.length === 1 &&
     openingElement.attributes[0] === key &&
+    isNodeOfType(receiver, "Identifier") &&
     isFixedNestedTextReceiver(call, receiver, scopes)
   )
     return true;
@@ -666,6 +667,9 @@ export const isFixedTextMap = (
     hasMappedText(content[0]) &&
     openingElement.name.name === "span" &&
     hasPositionedTextStyle(openingElement, key, index, scopes) &&
-    isFixedTextState(receiver, call, scopes)
+    ((isNodeOfType(receiver, "Identifier") && isFixedTextState(receiver, call, scopes)) ||
+      (isNodeOfType(receiver, "MemberExpression") &&
+        isConfiguredFixedIndexKeyList(receiver, call, context) &&
+        usesStandardArrayProtocol(scopes)))
   );
 };

@@ -726,6 +726,21 @@ describe("buildRunEventAttributes", () => {
     expect(attributes["scan.customRulesOnly"]).toBe(false);
   });
 
+  it("records only whether fixed index key lists are configured", () => {
+    const configured = buildRunEventAttributes(
+      baseInput({
+        userConfig: {
+          fixedIndexKeyLists: [
+            { file: "src/Banner.tsx", componentExport: "default", propPath: ["labels"] },
+          ],
+        },
+      }),
+    );
+    expect(configured["scan.fixedIndexKeyListsConfigured"]).toBe(true);
+    expect(JSON.stringify(configured)).not.toContain("src/Banner.tsx");
+    expect(buildRunEventAttributes(baseInput({}))["scan.fixedIndexKeyListsConfigured"]).toBe(false);
+  });
+
   it("records whether only-export-components options are configured", () => {
     const configured = buildRunEventAttributes(
       baseInput({ userConfig: { onlyExportComponents: { customHOCs: ["withErrorBoundary"] } } }),

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { recordContentProbe, recordExistenceProbe } from "./cross-file-probe-recorder.js";
 
 const MODULE_FILE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
+const PLATFORM_MODULE_SUFFIXES = [".web", ".native", ".ios", ".android"];
 const PACKAGE_EXPORT_CONDITIONS = ["import", "default", "module", "browser", "require"];
 const PACKAGE_ENTRY_FIELDS = ["module", "main", "browser"];
 
@@ -167,6 +168,20 @@ export const resolveModuleFileFromAbsolutePath = (importPath: string): string | 
 
 export const resolveRelativeImportPath = (filename: string, source: string): string | null =>
   resolveModuleFileFromAbsolutePath(path.resolve(path.dirname(filename), source));
+
+export const resolveUnambiguousRelativeFile = (filename: string, source: string): string | null => {
+  const importPath = path.resolve(path.dirname(filename), source);
+  const candidates = new Set([importPath, ...getModuleFilePathCandidates(importPath)]);
+  if (!MODULE_FILE_EXTENSIONS.includes(path.extname(importPath))) {
+    for (const suffix of PLATFORM_MODULE_SUFFIXES) {
+      for (const candidate of getModuleFilePathCandidates(importPath + suffix)) {
+        candidates.add(candidate);
+      }
+    }
+  }
+  const files = [...candidates].filter((candidate) => getExistingFilePath(candidate) !== null);
+  return files.length === 1 && !getExistingDirectoryPath(importPath) ? files[0] : null;
+};
 
 export const resetModuleResolutionCaches = (): void => {
   filesystemEntryByPath.clear();

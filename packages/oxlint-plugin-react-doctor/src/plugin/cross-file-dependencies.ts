@@ -40,7 +40,11 @@ import {
   resolveCrossFileValueExportWithFilePath,
 } from "./utils/resolve-cross-file-function-export.js";
 import type { ResolvedCrossFileValueExport } from "./utils/resolve-cross-file-function-export.js";
-import { resolveRelativeImportPath } from "./utils/resolve-relative-import-path.js";
+import {
+  resolveRelativeImportPath,
+  resolveUnambiguousRelativeFile,
+} from "./utils/resolve-relative-import-path.js";
+import { resolveTsconfigAliasPath } from "./utils/resolve-tsconfig-alias.js";
 import { resolveModulePath } from "./utils/resolve-module-path.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
@@ -259,7 +263,22 @@ const collectRuntimeStaticDependencyGraph = (
 // The Day.js mutability proof can follow a full factory-wrapper chain, then a
 // fresh full configuration chain from every wrapper it reaches.
 const collectStateUpdaterDependencies: CrossFileDependencyCollector = (input) => {
-  collectImportedValueDependencies(input);
+  resolveTsconfigAliasPath(input.absoluteFilePath, "react");
+  for (const entry of flattenImportEntries(input.staticImports)) {
+    const resolved = resolveCrossFileValueExportWithFilePath(
+      input.absoluteFilePath,
+      entry.source,
+      entry.exportedName,
+    );
+    if (
+      resolved &&
+      entry.source.startsWith(".") &&
+      isFunctionLike(resolved.exportedNode) &&
+      resolveUnambiguousRelativeFile(input.absoluteFilePath, entry.source) === resolved.filePath
+    ) {
+      resolveTsconfigAliasPath(resolved.filePath, "react");
+    }
+  }
   const program = input.getProgram();
   let mayUseDayjsImmutableMethod = false;
   walkAst(program, (node) => {

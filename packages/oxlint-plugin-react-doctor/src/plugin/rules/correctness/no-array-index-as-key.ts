@@ -3,7 +3,7 @@ import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
 import { isPrimitiveAccumulator } from "../../utils/is-primitive-accumulator.js";
-import { isFixedNestedTextMap } from "../../utils/is-fixed-nested-text-map.js";
+import { isFixedTextMap } from "../../utils/is-fixed-text-map.js";
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
@@ -1975,7 +1975,7 @@ export const noArrayIndexAsKey = defineRule({
           indexUse.binding.iteratorCall &&
           (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||
-            isFixedNestedTextMap(indexUse.binding.iteratorCall, node, context.scopes))
+            isFixedTextMap(indexUse.binding.iteratorCall, node, context))
         )
           return;
         const indexName = indexUse.identifier.name;

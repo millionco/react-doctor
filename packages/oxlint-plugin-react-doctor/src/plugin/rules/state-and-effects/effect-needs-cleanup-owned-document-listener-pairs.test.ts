@@ -4,6 +4,7 @@ import { effectNeedsCleanup } from "./effect-needs-cleanup.js";
 
 const fixture = `
 import { useLayoutEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
 function DragHandle() {
   const mounted = useRef(false);
   const listeners = useRef(null);
@@ -32,6 +33,8 @@ function DragHandle() {
   };
   return <button onMouseDown={start}>Resize</button>;
 }
+const root = createRoot(container);
+root.render(<DragHandle />);
 `;
 
 const firstRegistration = '    document.addEventListener("mousemove", onMove);';
@@ -88,6 +91,7 @@ describe.each(["curated", "upstream"] as const)(
         fixture.replace(boundary, mountedGuard + "\n" + firstRegistration),
       ],
       ["no mounted check", fixture.replace(mountedGuard, "")],
+      ["an alternate JSX factory", "/** @jsx customFactory */\n" + fixture],
       [
         "a getter after replacement",
         fixture.replace(
@@ -143,6 +147,38 @@ describe.each(["curated", "upstream"] as const)(
           "\nconst alias = document.body.ownerDocument; alias.addEventListener = replacement;",
       ],
       [
+        "a replaced document reached through a DOM target",
+        fixture.replace(
+          startBinding,
+          "  const start = (event) => {\n    const root = event.currentTarget.getRootNode();\n    root.addEventListener = replacement;",
+        ),
+      ],
+      [
+        "a replaced listener method on an alias parameter",
+        fixture.replace(
+          startBinding,
+          "  const start = (root) => {\n    root.addEventListener = replacement;",
+        ),
+      ],
+      [
+        "a computed write on an unresolved receiver",
+        fixture.replace(startBinding, "  const start = (root) => {\n    root[key] = replacement;"),
+      ],
+      [
+        "a hook aliased from a mutable React object",
+        fixture.replace(
+          'import { useLayoutEffect, useRef } from "react";',
+          'import React, { useRef } from "react"; React.useLayoutEffect = (run) => { run(); }; const useLayoutEffect = React.useLayoutEffect;',
+        ),
+      ],
+      [
+        "a named import paired with a React namespace mutation",
+        fixture.replace(
+          'import { useLayoutEffect, useRef } from "react";',
+          'import React, { useLayoutEffect, useRef } from "react"; React.useLayoutEffect = (run) => { run(); };',
+        ),
+      ],
+      [
         "a changed native prototype",
         fixture + "\nEventTarget.prototype.addEventListener = replacement;",
       ],
@@ -172,6 +208,22 @@ describe.each(["curated", "upstream"] as const)(
           "      if (hasChildren) mounted.current = false;",
         ),
       ],
+      [
+        "a direct component invocation can share hook slots",
+        fixture +
+          "\nfunction Shell({ swap }) { if (!swap) return DragHandle(); useRef(false); const other = useRef(null); other.current = null; useLayoutEffect(() => {}, []); return null; }",
+      ],
+      [
+        "a publicly exported component",
+        fixture.replace("function DragHandle", "export function DragHandle"),
+      ],
+      ["an element that exposes its component type", fixture + "\nconsume((<DragHandle />).type);"],
+      [
+        "an unverified root factory",
+        fixture.replace('from "react-dom/client"', 'from "./renderer"'),
+      ],
+      ["an exposed renderer", fixture + "\nconsume(root);"],
+      ["a component passed to an opaque caller", fixture + "\nshare(DragHandle);"],
       [
         "a conditional hook slot",
         fixture.replace("  const listeners", "  if (shouldShift) useRef(null);\n  const listeners"),

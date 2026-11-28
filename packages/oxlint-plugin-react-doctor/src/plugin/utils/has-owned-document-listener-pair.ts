@@ -3,11 +3,13 @@ import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { findEnclosingFunction } from "./find-enclosing-function.js";
 import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
-import { getFunctionBindingIdentifier } from "./get-function-binding-name.js";
+import { getFunctionBindingSymbols } from "./get-function-binding-symbols.js";
+import { getFunctionExportNames } from "./get-function-export-names.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
 import { isFunctionLike } from "./is-function-like.js";
 import { isNodeOfType } from "./is-node-of-type.js";
+import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { resolveImportedApiReference } from "./resolve-imported-api-reference.js";
 import type { RuleContext } from "./rule-context.js";
 import { walkAst } from "./walk-ast.js";
@@ -35,6 +37,7 @@ const DOM_CAPABILITY_NAMES = new Set([
   "Function",
   "eval",
   "arguments",
+  "require",
 ]);
 const DOM_CAPABILITY_PROPERTIES = new Set([
   "prototype",
@@ -43,7 +46,10 @@ const DOM_CAPABILITY_PROPERTIES = new Set([
   "ownerDocument",
   "defaultView",
   "contentWindow",
+  "getRootNode",
 ]);
+
+const JSX_FACTORY_DIRECTIVE = /@jsx(?:Runtime|ImportSource|Frag|Factory)?\b/i;
 
 const getDirectDocumentCall = (
   node: EsTreeNode | null | undefined,
@@ -70,13 +76,31 @@ const hasUnmodifiedDocumentListeners = (scopes: ScopeAnalysis): boolean => {
     if (!valid) return false;
     if (
       isNodeOfType(node, "WithStatement") ||
-      (isNodeOfType(node, "MemberExpression") &&
-        DOM_CAPABILITY_PROPERTIES.has(
-          getStaticPropertyKeyName(node, { allowComputedString: true }) ?? "",
+      (isNodeOfType(node, "ImportDeclaration") &&
+        (node.source.value === "react" || node.source.value === "react-dom/client") &&
+        node.importKind !== "type" &&
+        node.specifiers.some(
+          (specifier) =>
+            !isNodeOfType(specifier, "ImportSpecifier") &&
+            Boolean(scopes.symbolFor(specifier.local)?.references.length),
         ))
     ) {
       valid = false;
       return false;
+    }
+    if (isNodeOfType(node, "MemberExpression")) {
+      const key = getStaticPropertyKeyName(node, { allowComputedString: true });
+      const canReplaceListener =
+        key === "addEventListener" ||
+        key === "removeEventListener" ||
+        (node.computed && key === null);
+      if (
+        DOM_CAPABILITY_PROPERTIES.has(key ?? "") ||
+        (canReplaceListener && isWithinAssignmentTarget(node))
+      ) {
+        valid = false;
+        return false;
+      }
     }
     if (
       !isNodeOfType(node, "Identifier") ||
@@ -100,8 +124,9 @@ const hasUnmodifiedDocumentListeners = (scopes: ScopeAnalysis): boolean => {
 const getExpression = (statement: EsTreeNode | undefined): EsTreeNode | undefined =>
   isNodeOfType(statement, "ExpressionStatement") ? statement.expression : undefined;
 
-const isValueReactHook = (
+const isImportedCall = (
   node: EsTreeNode | null | undefined,
+  source: string,
   name: string,
   scopes: ScopeAnalysis,
 ): boolean => {
@@ -111,8 +136,10 @@ const isValueReactHook = (
     !isNodeOfType(node.callee, "Identifier")
   )
     return false;
+  const binding = scopes.symbolFor(node.callee);
+  if (!isNodeOfType(binding?.declarationNode, "ImportSpecifier")) return false;
   const imported = resolveImportedApiReference(node.callee, scopes);
-  return imported?.source === "react" && imported.importedName === name;
+  return imported?.source === source && imported.importedName === name;
 };
 
 const getStoredListenerFields = (
@@ -213,7 +240,7 @@ const hasInitialRefSlot = (
     statement.declarations.length === 1 &&
     statement.declarations[0] === ref.declarationNode &&
     isNodeOfType(init, "CallExpression") &&
-    isValueReactHook(init, "useRef", scopes) &&
+    isImportedCall(init, "react", "useRef", scopes) &&
     init.arguments.length === 1 &&
     isNodeOfType(init.arguments[0], "Literal") &&
     init.arguments[0].value === initialValue
@@ -254,8 +281,8 @@ const ownsMountedGuard = (
     if (
       !isNodeOfType(effect, "CallExpression") ||
       !(
-        isValueReactHook(effect, "useLayoutEffect", scopes) ||
-        isValueReactHook(effect, "useEffect", scopes)
+        isImportedCall(effect, "react", "useLayoutEffect", scopes) ||
+        isImportedCall(effect, "react", "useEffect", scopes)
       ) ||
       effect.arguments.length !== 2
     )
@@ -299,6 +326,62 @@ const ownsMountedGuard = (
       )
     );
   });
+};
+
+const isPrivateReactDomRender = (reference: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const tag = reference.parent;
+  if (
+    (!isNodeOfType(tag, "JSXOpeningElement") && !isNodeOfType(tag, "JSXClosingElement")) ||
+    tag.name !== reference ||
+    !isNodeOfType(tag.parent, "JSXElement")
+  )
+    return false;
+  const element = tag.parent;
+  const render = element.parent;
+  if (
+    !isNodeOfType(render, "CallExpression") ||
+    render.optional ||
+    render.arguments.length !== 1 ||
+    render.arguments[0] !== element ||
+    !isNodeOfType(render.callee, "MemberExpression") ||
+    render.callee.computed ||
+    render.callee.optional ||
+    getStaticPropertyKeyName(render.callee) !== "render" ||
+    !isNodeOfType(render.callee.object, "Identifier") ||
+    !isNodeOfType(render.parent, "ExpressionStatement") ||
+    render.parent.parent !== scopes.rootScope.node
+  )
+    return false;
+  const receiver = render.callee.object;
+  const root = scopes.symbolFor(receiver);
+  const create = root && getDirectConstInitializer(root);
+  return (
+    !!root &&
+    root.scope === scopes.rootScope &&
+    root.references.length === 1 &&
+    root.references[0].identifier === receiver &&
+    root.references[0].flag === "read" &&
+    hasCompleteSymbolReferences(root, scopes.rootScope.node, scopes) &&
+    isImportedCall(create, "react-dom/client", "createRoot", scopes)
+  );
+};
+
+const hasPrivateComponentBinding = (component: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const program = scopes.rootScope.node;
+  if (!isNodeOfType(program, "Program") || program.sourceType !== "module") return false;
+  const [binding] = getFunctionBindingSymbols(component, scopes);
+  return Boolean(
+    binding &&
+    binding.scope === scopes.rootScope &&
+    /^[A-Z]/.test(binding.name) &&
+    (binding.declarationNode === component || getDirectConstInitializer(binding) === component) &&
+    getFunctionExportNames(program, component).length === 0 &&
+    hasCompleteSymbolReferences(binding, program, scopes) &&
+    binding.references.length > 0 &&
+    binding.references.every(
+      ({ identifier, flag }) => flag === "read" && isPrivateReactDomRender(identifier, scopes),
+    ),
+  );
 };
 
 export const hasOwnedDocumentListenerPair = (
@@ -346,7 +429,7 @@ export const hasOwnedDocumentListenerPair = (
     owner.async ||
     owner.generator ||
     !isNodeOfType(owner.body, "BlockStatement") ||
-    getFunctionBindingIdentifier(owner) === null ||
+    !hasPrivateComponentBinding(owner, scopes) ||
     owner.params.some((param) => !isNodeOfType(param, "Identifier"))
   )
     return false;
@@ -446,7 +529,10 @@ export const hasOwnedDocumentListenerPair = (
   )
     return false;
 
+  const source = context.getSourceText?.() ?? context.sourceCode?.getText?.();
   return (
+    !!source &&
+    !JSX_FACTORY_DIRECTIVE.test(source) &&
     hasUnmodifiedDocumentListeners(scopes) &&
     ownsMountedGuard(owner.body, guardRead, mounted, releaseSymbol, scopes)
   );

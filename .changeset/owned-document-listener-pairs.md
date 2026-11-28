@@ -3,4 +3,4 @@
 "react-doctor": patch
 ---
 
-Recognize paired document listeners replaced and released through a private ref while the component or hook is mounted.
+Recognize paired document listeners replaced and released through a private ref while a private React component is mounted.

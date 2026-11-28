@@ -64,12 +64,18 @@ export const isOwnedCesiumEventListenerPair = (
   const hasAnotherConstructorAccess = scopes.rootScope.symbols.some((symbol) => {
     if (symbol === constructor || symbol.kind !== "import") return false;
     const alternate = resolveImportedApiReference(symbol.bindingIdentifier, scopes);
-    return Boolean(
-      alternate &&
-      (alternate.source === "cesium" || alternate.source === "@cesium/engine") &&
+    if (!alternate) return false;
+    const alternateSource = alternate.source.replace(/\.js$/, "");
+    if (alternateSource === "@cesium/engine/Source/Core/Event") {
+      return alternate.importedName === "default" || alternate.isNamespace;
+    }
+    return (
+      (alternate.source === "cesium" ||
+        alternate.source === "@cesium/engine" ||
+        alternateSource === "@cesium/engine/index") &&
       (alternate.importedName === "Event" ||
         alternate.importedName === "default" ||
-        alternate.isNamespace),
+        alternate.isNamespace)
     );
   });
   return (

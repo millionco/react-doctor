@@ -42,6 +42,21 @@ describe("Cesium event listener cleanup", () => {
     expect(result.diagnostics).toHaveLength(0);
   });
 
+  it("matches cleanup when the file imports another engine implementation", () => {
+    const result = runRule(
+      effectNeedsCleanup,
+      buildSource({
+        constructorImport: `
+          import Cartesian3 from "@cesium/engine/Source/Core/Cartesian3.js";
+          import { Event as CesiumEvent } from "cesium";
+        `,
+        setup: "const coordinate = new Cartesian3(); coordinate.x = 1;",
+      }),
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
   it.each([
     ["another callback", { release: "changed.removeEventListener(() => {});" }],
     [
@@ -60,6 +75,36 @@ describe("Cesium event listener cleanup", () => {
       {
         constructorImport: 'import { Event as CesiumEvent, Event as OtherEvent } from "cesium";',
         setup: "OtherEvent.prototype.removeEventListener = () => false;",
+      },
+    ],
+    [
+      "another import of the engine Event implementation",
+      {
+        constructorImport: `
+          import DeepEvent from "@cesium/engine/Source/Core/Event.js";
+          import { Event as CesiumEvent } from "cesium";
+        `,
+        setup: "DeepEvent.prototype.removeEventListener = () => false;",
+      },
+    ],
+    [
+      "a namespace import of the engine Event implementation",
+      {
+        constructorImport: `
+          import * as DeepEventModule from "@cesium/engine/Source/Core/Event.js";
+          import { Event as CesiumEvent } from "cesium";
+        `,
+        setup: "DeepEventModule.default.prototype.removeEventListener = () => false;",
+      },
+    ],
+    [
+      "a named import from the engine entry file",
+      {
+        constructorImport: `
+          import { Event as EngineEvent } from "@cesium/engine/index.js";
+          import { Event as CesiumEvent } from "cesium";
+        `,
+        setup: "EngineEvent.prototype.removeEventListener = () => false;",
       },
     ],
     ["a cleanup that needs an argument", { cleanup: "({ unused }) =>" }],

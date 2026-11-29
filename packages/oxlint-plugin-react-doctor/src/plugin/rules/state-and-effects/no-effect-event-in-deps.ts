@@ -1,8 +1,10 @@
 import { HOOKS_WITH_DEPS } from "../../constants/react.js";
+import type { ScopeDescriptor, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import type { ComponentBindingStackTrackerCallbacks } from "../../utils/component-binding-stack-tracker-callbacks.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { findValueBinding } from "../../utils/find-value-binding.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isNonReactEffectEventCallee } from "../../utils/is-non-react-effect-event-callee.js";
@@ -13,52 +15,34 @@ import type { RuleVisitors } from "../../utils/rule-visitors.js";
 
 interface ComponentBindingStackTracker {
   isInsideComponent: () => boolean;
-  isBoundName: (name: string) => boolean;
-  addBindingToCurrentFrame: (name: string) => void;
+  hasBinding: (binding: SymbolDescriptor) => boolean;
+  addBindingToCurrentFrame: (binding: SymbolDescriptor) => void;
   visitors: RuleVisitors;
 }
 
-// HACK: sibling of `createComponentPropStackTracker` for rules that need
-// to track *binding* sets per component scope rather than the destructured
-// prop set - e.g. `no-effect-event-in-deps` accumulates the names of
-// `useEffectEvent` declarators while inside a component and then queries
-// "is this dep-array identifier one of our useEffectEvent bindings?".
-//
-// Three rules previously reimplemented this push/pop bookkeeping inline.
-// They now share the same scaffold; the per-rule predicate (e.g. "is the
-// initializer a `useEffectEvent(...)` call?") lives in the
-// `onVariableDeclarator` callback.
-//
-// The barrier semantic is intentionally simpler than the prop-stack
-// tracker: the rule (e.g. `no-effect-event-in-deps`) only mutates the
-// top frame for VariableDeclarators directly inside a component, and
-// the stack only grows on FunctionDeclaration / VariableDeclarator
-// component entries, so a closed-over name from an outer component
-// can't leak in via a nested helper.
 const createComponentBindingStackTracker = (
   callbacks?: ComponentBindingStackTrackerCallbacks,
 ): ComponentBindingStackTracker => {
-  const componentBindingStack: Array<Set<string>> = [];
+  const componentBindingStack: Array<Map<ScopeDescriptor, Set<string>>> = [];
 
   const isInsideComponent = (): boolean => componentBindingStack.length > 0;
 
-  const isBoundName = (name: string): boolean => {
-    for (let frameIndex = componentBindingStack.length - 1; frameIndex >= 0; frameIndex--) {
-      if (componentBindingStack[frameIndex].has(name)) return true;
-    }
-    return false;
-  };
+  const hasBinding = (binding: SymbolDescriptor): boolean =>
+    componentBindingStack.some((frame) => frame.get(binding.scope)?.has(binding.name));
 
-  const addBindingToCurrentFrame = (name: string): void => {
-    if (componentBindingStack.length === 0) return;
-    componentBindingStack[componentBindingStack.length - 1].add(name);
+  const addBindingToCurrentFrame = (binding: SymbolDescriptor): void => {
+    const frame = componentBindingStack.at(-1);
+    if (!frame) return;
+    const names = frame.get(binding.scope) ?? new Set<string>();
+    names.add(binding.name);
+    frame.set(binding.scope, names);
   };
 
   const visitors: RuleVisitors = {
     FunctionDeclaration(node: EsTreeNode) {
       if (!isNodeOfType(node, "FunctionDeclaration")) return;
       if (!node.id || !isUppercaseName(node.id.name)) return;
-      componentBindingStack.push(new Set());
+      componentBindingStack.push(new Map());
     },
     "FunctionDeclaration:exit"(node: EsTreeNode) {
       if (!isNodeOfType(node, "FunctionDeclaration")) return;
@@ -67,7 +51,7 @@ const createComponentBindingStackTracker = (
     },
     VariableDeclarator(node: EsTreeNode) {
       if (isComponentAssignment(node)) {
-        componentBindingStack.push(new Set());
+        componentBindingStack.push(new Map());
         return;
       }
       callbacks?.onVariableDeclarator?.(node);
@@ -77,7 +61,7 @@ const createComponentBindingStackTracker = (
     },
   };
 
-  return { isInsideComponent, isBoundName, addBindingToCurrentFrame, visitors };
+  return { isInsideComponent, hasBinding, addBindingToCurrentFrame, visitors };
 };
 
 // HACK: useEffectEvent's identity is intentionally unstable — it captures
@@ -86,9 +70,6 @@ const createComponentBindingStackTracker = (
 // effect to re-run constantly. The recommended pattern is to call the
 // effect-event from inside the effect body without listing it as a dep.
 //
-// Bindings are scoped per-component using a stack so a `useEffectEvent`
-// binding named `onChange` in ComponentA doesn't taint a regular variable
-// `onChange` in ComponentB in the same file.
 export const noEffectEventInDeps = defineRule({
   id: "no-effect-event-in-deps",
   title: "Effect Event listed in effect deps",
@@ -112,7 +93,8 @@ export const noEffectEventInDeps = defineRule({
         if (isNonReactEffectEventCallee(initializer.callee, declaratorNode, context.scopes)) {
           return;
         }
-        componentBindings.addBindingToCurrentFrame(declaratorNode.id.name);
+        const binding = context.scopes.symbolFor(declaratorNode.id);
+        if (binding) componentBindings.addBindingToCurrentFrame(binding);
       },
     });
 
@@ -128,7 +110,9 @@ export const noEffectEventInDeps = defineRule({
 
         for (const element of depsNode.elements ?? []) {
           if (!isNodeOfType(element, "Identifier")) continue;
-          if (componentBindings.isBoundName(element.name)) {
+          const symbol = context.scopes.symbolFor(element);
+          const binding = symbol && findValueBinding(symbol);
+          if (binding && componentBindings.hasBinding(binding)) {
             context.report({
               node: element,
               message: `Listing "${element.name}" in the deps defeats useEffectEvent — Effect Events are non-reactive and must be omitted from deps.`,

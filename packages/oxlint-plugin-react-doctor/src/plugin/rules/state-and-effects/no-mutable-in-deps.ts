@@ -2,6 +2,7 @@ import { MUTABLE_GLOBAL_ROOTS } from "../../constants/dom.js";
 import { HOOKS_WITH_DEPS } from "../../constants/react.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { defineRule } from "../../utils/define-rule.js";
+import { findValueBinding } from "../../utils/find-value-binding.js";
 import { getRootIdentifier } from "../../utils/get-root-identifier.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
@@ -47,22 +48,6 @@ const collectUseRefBindings = (
     }
   }
   return useRefBindings;
-};
-
-const isTypeOnlyBinding = (binding: SymbolDescriptor): boolean =>
-  binding.kind === "ts-type-alias" || binding.kind === "ts-interface";
-
-const findValueBinding = (binding: SymbolDescriptor): SymbolDescriptor | null => {
-  if (!isTypeOnlyBinding(binding)) return binding;
-  let scope: SymbolDescriptor["scope"] | null = binding.scope;
-  while (scope) {
-    const valueBinding = scope.symbols.find(
-      (candidate) => candidate.name === binding.name && !isTypeOnlyBinding(candidate),
-    );
-    if (valueBinding) return valueBinding;
-    scope = scope.parent;
-  }
-  return null;
 };
 
 const findMutableDepIssue = (

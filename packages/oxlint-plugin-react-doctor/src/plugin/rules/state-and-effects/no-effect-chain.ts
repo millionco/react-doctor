@@ -1070,14 +1070,24 @@ const doesWriterPreserveReaderDependency = (
     return false;
   }
   const dependencies = reader.arguments[1];
-  if (!isNodeOfType(dependencies, "ArrayExpression") || dependencies.elements.length !== 1) {
-    return false;
+  if (!isNodeOfType(dependencies, "ArrayExpression")) return false;
+  const watchedFields: string[] = [];
+  let state: SymbolDescriptor | null = null;
+  for (const dependency of dependencies.elements) {
+    if (!isNodeOfType(dependency, "MemberExpression") || dependency.optional) return false;
+    const field = getStaticPropertyName(dependency);
+    const dependencyState = scopes.symbolFor(dependency.object);
+    if (
+      field === null ||
+      dependencyState?.id !== stateSymbolId ||
+      dependencyState.kind !== "const"
+    ) {
+      return false;
+    }
+    watchedFields.push(field);
+    state = dependencyState;
   }
-  const dependency = dependencies.elements[0];
-  if (!isNodeOfType(dependency, "MemberExpression") || dependency.optional) return false;
-  const field = getStaticPropertyName(dependency);
-  const state = scopes.symbolFor(dependency.object);
-  if (field === null || state?.id !== stateSymbolId || state.kind !== "const") return false;
+  if (!state) return false;
 
   const [writerCall] = writerCalls;
   const writerHook = writer.node;
@@ -1125,9 +1135,11 @@ const doesWriterPreserveReaderDependency = (
   const seed = stateCall.arguments[0];
   const setter = declaration.id.elements[1];
   if (!isNodeOfType(seed, "ObjectExpression") || !isNodeOfType(setter, "Identifier")) return false;
+  const hasWatchedFields = (propertyNames: Set<string> | null): propertyNames is Set<string> =>
+    propertyNames !== null && watchedFields.every((field) => propertyNames.has(field));
   const knownPropertyNames = getOwnDataPropertyNames(seed.properties);
   const setterSymbol = scopes.symbolFor(setter);
-  if (!knownPropertyNames?.has(field) || !setterSymbol) return false;
+  if (!hasWatchedFields(knownPropertyNames) || !setterSymbol) return false;
 
   const preservingCalls = new Set<EsTreeNode>();
   for (const { identifier } of setterSymbol.references) {
@@ -1145,7 +1157,7 @@ const doesWriterPreserveReaderDependency = (
 
     if (isNodeOfType(argument, "ObjectExpression")) {
       const propertyNames = getOwnDataPropertyNames(argument.properties);
-      if (!propertyNames?.has(field)) return false;
+      if (!hasWatchedFields(propertyNames)) return false;
       for (const knownName of knownPropertyNames) {
         if (!propertyNames.has(knownName)) knownPropertyNames.delete(knownName);
       }
@@ -1154,7 +1166,7 @@ const doesWriterPreserveReaderDependency = (
 
     const overrides = getCopiedRecordOverrides(argument, scopes);
     if (!overrides) return false;
-    if (!overrides.has(field)) preservingCalls.add(call);
+    if (watchedFields.every((field) => !overrides.has(field))) preservingCalls.add(call);
   }
 
   return (

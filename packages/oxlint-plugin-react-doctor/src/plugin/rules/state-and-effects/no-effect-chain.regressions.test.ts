@@ -5046,6 +5046,7 @@ describe("record field dependencies in effect chains", () => {
     initial = '{ selected: "start", count: 0 }',
     update = "previous => ({ ...previous, count: source })",
     dependency = "model.selected",
+    result = "model.selected",
     setup = "",
     writerPrelude = "",
     writerParameters = "",
@@ -5060,7 +5061,7 @@ describe("record field dependencies in effect chains", () => {
         const [result, setResult] = useState(null);
         ${setup}
         useEffect((${writerParameters}) => { ${writerPrelude} setModel(${update}); }, [source]);
-        useEffect(() => setResult(model.selected), [${dependency}]);
+        useEffect(() => setResult(${result}), [${dependency}]);
         return <div>{result}{model.selected}</div>;
       }`,
     );
@@ -5071,6 +5072,33 @@ describe("record field dependencies in effect chains", () => {
     { setup: "const reset = () => setModel({ selected: source, count: 0 });" },
   ])("skips an effect that only replaces an unrelated own field (%j)", (options) => {
     expect(checkRecordFieldDependency(options).diagnostics).toHaveLength(0);
+  });
+
+  const multipleFields = {
+    initial: '{ selected: "start", mode: "compact", count: 0 }',
+    dependency: "model.selected, model.mode",
+    result: 'model.selected + ":" + model.mode',
+  };
+
+  it.each(["model.selected, model.mode", 'model.selected, model["mode"]'])(
+    "skips an effect that preserves every watched own field (%s)",
+    (dependency) => {
+      expect(
+        checkRecordFieldDependency({ ...multipleFields, dependency }).diagnostics,
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    { update: "previous => ({ ...previous, mode: source })" },
+    { dependency: "model.selected, model", result: "model.count" },
+    { initial: '{ selected: "start", get mode() { return notify(); }, count: 0 }' },
+    { setup: "useEffect(() => setModel(previous => ({ ...previous, mode: source })), [source]);" },
+    { setup: `eval('model.mode = model.count ? "grid" : "compact"');` },
+  ])("keeps the warning when a second dependency can change (%j)", (options) => {
+    expect(checkRecordFieldDependency({ ...multipleFields, ...options }).diagnostics).toHaveLength(
+      1,
+    );
   });
 
   it("keeps an edge from another writer that changes the dependency", () => {

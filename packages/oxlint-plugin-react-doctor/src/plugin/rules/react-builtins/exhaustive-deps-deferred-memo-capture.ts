@@ -247,6 +247,40 @@ const getTruthinessOperand = (expression: EsTreeNode): EsTreeNode | null => {
   return null;
 };
 
+interface GuardedMemoBranches {
+  readonly guard: EsTreeNode;
+  readonly present: EsTreeNode | null;
+  readonly absent: EsTreeNode | null;
+}
+
+const readGuardedMemoBranches = (body: EsTreeNode): GuardedMemoBranches | null => {
+  const expression = unwrapExpression(body);
+  if (isNodeOfType(expression, "ConditionalExpression")) {
+    return {
+      guard: expression.test,
+      present: expression.consequent,
+      absent: expression.alternate,
+    };
+  }
+  if (!isNodeOfType(expression, "BlockStatement") || expression.body.length !== 2) return null;
+  const [branch, returned] = expression.body;
+  if (
+    !isNodeOfType(branch, "IfStatement") ||
+    branch.alternate ||
+    !isNodeOfType(branch.consequent, "ReturnStatement") ||
+    !isNodeOfType(branch.test, "UnaryExpression") ||
+    branch.test.operator !== "!" ||
+    !isNodeOfType(returned, "ReturnStatement")
+  ) {
+    return null;
+  }
+  return {
+    guard: branch.test.argument,
+    present: returned.argument,
+    absent: branch.consequent.argument,
+  };
+};
+
 export const readDeferredMemoCaptureShape = (
   call: EsTreeNodeOfType<"CallExpression">,
   callback: EsTreeNode,
@@ -261,47 +295,33 @@ export const readDeferredMemoCaptureShape = (
     !deps.elements[0] ||
     !isNodeOfType(callback, "ArrowFunctionExpression") ||
     callback.async ||
-    callback.params.length !== 0 ||
-    !isNodeOfType(callback.body, "BlockStatement") ||
-    callback.body.body.length !== 2
+    callback.params.length !== 0
   ) {
     return null;
   }
-  const [branch, returned] = callback.body.body;
+  const branches = readGuardedMemoBranches(callback.body);
+  if (!branches) return null;
+  const guard = unwrapExpression(branches.guard);
+  const factoryCall = branches.present ? unwrapExpression(branches.present) : null;
+  const empty = branches.absent ? unwrapExpression(branches.absent) : null;
   if (
-    !isNodeOfType(branch, "IfStatement") ||
-    branch.alternate ||
-    !isNodeOfType(branch.consequent, "ReturnStatement") ||
-    !isNodeOfType(branch.test, "UnaryExpression") ||
-    branch.test.operator !== "!" ||
-    !isNodeOfType(branch.test.argument, "Identifier") ||
-    !isNodeOfType(returned, "ReturnStatement") ||
-    !isNodeOfType(returned.argument, "CallExpression") ||
-    returned.argument.optional ||
-    returned.argument.arguments.length !== 1
-  ) {
-    return null;
-  }
-  const empty = branch.consequent.argument;
-  if (
-    empty &&
-    (!isNodeOfType(empty, "Identifier") ||
-      empty.name !== "undefined" ||
-      !scopes.isGlobalReference(empty))
-  ) {
-    return null;
-  }
-  const guard = branch.test.argument;
-  if (
+    !isNodeOfType(guard, "Identifier") ||
+    !isNodeOfType(factoryCall, "CallExpression") ||
+    factoryCall.optional ||
+    factoryCall.arguments.length !== 1 ||
+    (empty &&
+      (!isNodeOfType(empty, "Identifier") ||
+        empty.name !== "undefined" ||
+        !scopes.isGlobalReference(empty))) ||
     !isSameBinding(getTruthinessOperand(deps.elements[0]), guard, scopes) ||
     !hasClosedBindings(guard, scopes)
   ) {
     return null;
   }
-  const [relay] = returned.argument.arguments;
+  const [relay] = factoryCall.arguments;
   if (!isNodeOfType(relay, "ArrowFunctionExpression")) return null;
   const member = getCommittedCallbackMember(relay, scopes);
-  const factory = getDirectNamedImport(returned.argument.callee, scopes);
+  const factory = getDirectNamedImport(factoryCall.callee, scopes);
   if (
     !factory?.source.startsWith(".") ||
     !member ||

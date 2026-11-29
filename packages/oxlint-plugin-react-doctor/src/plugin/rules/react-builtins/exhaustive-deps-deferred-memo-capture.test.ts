@@ -21,6 +21,11 @@ const source = `
   }
 `;
 
+const conciseMemoBody = source.replace(
+  /useMemo\(\(\) => \{[\s\S]*?\}, \[!!onQuery\]\);/,
+  "useMemo(() => onQuery ? defer((query) => latest.current?.(query)) : undefined, [!!onQuery]);",
+);
+
 const run = (code: string, portedRuleMode: "curated" | "upstream" = "curated") =>
   runRule(exhaustiveDeps, code, { settings: { "react-doctor": { portedRuleMode } } });
 
@@ -39,6 +44,54 @@ describe("exhaustive-deps memo presence guard for a debounced callback", () => {
     expect(verification[0]?.[0]).toEqual({ source: "./timers", name: "defer" });
     expect(verification[0]?.[1].getSourceText?.()).toBe(source);
     expect(run(source, "upstream").diagnostics).toHaveLength(2);
+  });
+
+  it.each([
+    ["double negation", conciseMemoBody],
+    ["a Boolean conditional", conciseMemoBody.replace("[!!onQuery]", "[onQuery ? true : false]")],
+  ])("recognizes a concise factory call with %s", (_description, code) => {
+    const result = run(code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]?.message).toContain("complex expression");
+    expect(hasVerifiedStockTsupMemoFactory).toHaveBeenCalledOnce();
+    expect(run(code, "upstream").diagnostics).toHaveLength(2);
+  });
+
+  it.each([
+    ["an ambient Boolean call", conciseMemoBody.replace("[!!onQuery]", "[Boolean(onQuery)]")],
+    ["a shadowed undefined", conciseMemoBody.replace("{ onQuery }", "{ onQuery, undefined }")],
+    ["a different empty result", conciseMemoBody.replace(": undefined,", ": onQuery,")],
+    [
+      "an eager member read",
+      conciseMemoBody.replace("defer((query) => latest.current?.(query))", "latest.current"),
+    ],
+    [
+      "an eager relay argument",
+      conciseMemoBody.replace("(query) => latest.current?.(query)", "latest.current"),
+    ],
+    [
+      "a render-phase ref assignment",
+      conciseMemoBody.replace(
+        "useEffect(() => { latest.current = onQuery; }, [onQuery]);",
+        "latest.current = onQuery;",
+      ),
+    ],
+  ])("retains the stale guard for %s in a concise memo", (_description, code) => {
+    const result = run(code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining("stale `onQuery"),
+    );
+    expect(hasVerifiedStockTsupMemoFactory).not.toHaveBeenCalled();
+  });
+
+  it("retains the stale guard for a concise call to an unverified timer", () => {
+    vi.mocked(hasVerifiedStockTsupMemoFactory).mockReturnValue(false);
+    const result = run(conciseMemoBody);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(2);
+    expect(hasVerifiedStockTsupMemoFactory).toHaveBeenCalledOnce();
   });
 
   it("retains the stale guard when the relative timer is unverified", () => {

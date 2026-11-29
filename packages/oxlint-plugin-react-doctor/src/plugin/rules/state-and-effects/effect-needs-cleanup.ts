@@ -54,7 +54,6 @@ import { getFunctionBindingIdentifier } from "../../utils/get-function-binding-n
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getImportedName } from "../../utils/get-imported-name.js";
 import { getRangeStart } from "../../utils/get-range-start.js";
-import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
 import { getNodeEndIndex } from "../../utils/get-node-end-index.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
@@ -92,6 +91,7 @@ import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
 import { isProvenNonThrowingBuiltInCall } from "../../utils/is-proven-non-throwing-built-in-call.js";
 import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
+import { resolveModulePath } from "../../utils/resolve-module-path.js";
 import { resolveReactUseStatePair } from "../../utils/resolve-react-use-state-pair.js";
 import {
   isSynchronousIteratorCallback,
@@ -117,6 +117,7 @@ const DOM_LISTENER_RUNTIME_GLOBALS = new Set([
   "HTMLDocument",
   "Node",
   "Function",
+  "eval",
   "require",
   "module",
   "exports",
@@ -216,6 +217,7 @@ interface RetainedFunctionLeakOptions {
   includeOneShotTimers?: boolean;
   isEffectInvoked?: boolean;
   requireCallableReturnedResource?: boolean;
+  listenerInvocations?: ReadonlyArray<EffectRetainedInvocation>;
 }
 
 interface ReactRefEffectUsage {
@@ -7573,18 +7575,48 @@ const hasClosedDomListenerRuntime = (
   registrationReceiver: EsTreeNode,
   cleanupReceiver: EsTreeNode,
   context: RuleContext,
+  checkReflectiveAccess = false,
 ): boolean => {
   let closed = true;
   walkAst(context.scopes.rootScope.node, (node) => {
     if (!closed || node === registrationReceiver || node === cleanupReceiver) return false;
-    const dependency = getRuntimeStaticDependencySource(node);
+    const dependency =
+      (isNodeOfType(node, "ImportDeclaration") && node.importKind !== "type") ||
+      ((isNodeOfType(node, "ExportNamedDeclaration") ||
+        isNodeOfType(node, "ExportAllDeclaration")) &&
+        node.exportKind !== "type")
+        ? node.source?.value
+        : undefined;
     if (
-      (dependency !== null && dependency !== "react") ||
+      (dependency != null && dependency !== "react") ||
+      isNodeOfType(node, "WithStatement") ||
       isNodeOfType(node, "ImportExpression") ||
       (isNodeOfType(node, "TSImportEqualsDeclaration") && node.importKind !== "type")
     ) {
       closed = false;
       return false;
+    }
+    if (
+      isNodeOfType(node, "MemberExpression") ||
+      (checkReflectiveAccess &&
+        isNodeOfType(node, "Property") &&
+        isNodeOfType(node.parent, "ObjectPattern"))
+    ) {
+      const member = getStaticPropertyKeyName(node, { allowComputedString: true });
+      if (
+        ((member === null || member === "addEventListener" || member === "removeEventListener") &&
+          isWithinAssignmentTarget(node)) ||
+        (checkReflectiveAccess &&
+          (member === null ||
+            member === "__proto__" ||
+            member === "prototype" ||
+            member === "constructor" ||
+            member === "__defineGetter__" ||
+            member === "__defineSetter__"))
+      ) {
+        closed = false;
+        return false;
+      }
     }
     if (isNodeOfType(node, "ImportDeclaration") && dependency === "react") {
       closed = node.specifiers.every(
@@ -7594,7 +7626,8 @@ const hasClosedDomListenerRuntime = (
     }
     if (
       isNodeOfType(node, "Identifier") &&
-      DOM_LISTENER_RUNTIME_GLOBALS.has(node.name) &&
+      (DOM_LISTENER_RUNTIME_GLOBALS.has(node.name) ||
+        (checkReflectiveAccess && (node.name === "Object" || node.name === "Reflect"))) &&
       context.scopes.isGlobalReference(node)
     ) {
       closed = false;
@@ -7602,6 +7635,92 @@ const hasClosedDomListenerRuntime = (
     }
   });
   return closed;
+};
+
+const getOnlyCleanupCall = (cleanup: EsTreeNode) => {
+  if (!isFunctionLike(cleanup) || cleanup.async || cleanup.generator || cleanup.params.length) {
+    return null;
+  }
+  if (!isNodeOfType(cleanup.body, "BlockStatement")) return stripParenExpression(cleanup.body);
+  const [statement] = cleanup.body.body;
+  return cleanup.body.body.length === 1 && isNodeOfType(statement, "ExpressionStatement")
+    ? stripParenExpression(statement.expression)
+    : null;
+};
+
+const hasForwardedNativeListenerCleanup = (
+  registration: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean => {
+  if (
+    usage.kind !== "subscribe" ||
+    usage.registrationVerbName !== "addEventListener" ||
+    !isFunctionLike(registration) ||
+    registration.async ||
+    registration.generator ||
+    registration.params.length ||
+    !isNodeOfType(registration.body, "BlockStatement") ||
+    registration.body.body.length !== 2
+  ) {
+    return false;
+  }
+  const [setup, returned] = registration.body.body;
+  const add = usage.node;
+  const remove =
+    isNodeOfType(returned, "ReturnStatement") && returned.argument
+      ? getOnlyCleanupCall(stripParenExpression(returned.argument))
+      : null;
+  if (
+    !isNodeOfType(setup, "ExpressionStatement") ||
+    stripParenExpression(setup.expression) !== add ||
+    !isNodeOfType(add, "CallExpression") ||
+    !isNodeOfType(remove, "CallExpression") ||
+    add.optional ||
+    remove.optional ||
+    !isNodeOfType(add.callee, "MemberExpression") ||
+    !isNodeOfType(remove.callee, "MemberExpression") ||
+    add.callee.optional ||
+    remove.callee.optional ||
+    getStaticPropertyKeyName(remove.callee) !== "removeEventListener"
+  ) {
+    return false;
+  }
+  const receiver = add.callee.object;
+  const cleanupReceiver = remove.callee.object;
+  const [event, handler, capture] = add.arguments;
+  const [cleanupEvent, cleanupHandler, cleanupCapture] = remove.arguments;
+  const captureValue = (value: EsTreeNode | undefined) =>
+    value === undefined
+      ? false
+      : isNodeOfType(value, "Literal") && typeof value.value === "boolean"
+        ? value.value
+        : null;
+  const component = findEnclosingFunction(registration);
+  const listener = isNodeOfType(handler, "Identifier") ? context.scopes.symbolFor(handler) : null;
+  return (
+    isNodeOfType(receiver, "Identifier") &&
+    (receiver.name === "window" || receiver.name === "document") &&
+    context.scopes.isGlobalReference(receiver) &&
+    isNodeOfType(cleanupReceiver, "Identifier") &&
+    receiver.name === cleanupReceiver.name &&
+    context.scopes.isGlobalReference(cleanupReceiver) &&
+    add.arguments.length <= 3 &&
+    remove.arguments.length <= 3 &&
+    isNodeOfType(event, "Literal") &&
+    typeof event.value === "string" &&
+    isNodeOfType(cleanupEvent, "Literal") &&
+    event.value === cleanupEvent.value &&
+    captureValue(capture) !== null &&
+    captureValue(capture) === captureValue(cleanupCapture) &&
+    isNodeOfType(handler, "Identifier") &&
+    listener?.kind === "const" &&
+    isNodeOfType(cleanupHandler, "Identifier") &&
+    context.scopes.symbolFor(cleanupHandler) === listener &&
+    !!component &&
+    isClosedLocalListenerHandler(handler, component, context) &&
+    hasClosedDomListenerRuntime(receiver, cleanupReceiver, context, true)
+  );
 };
 
 const isClosedLocalListenerHandler = (
@@ -11217,6 +11336,17 @@ const findRetainedFunctionLeak = (
       return effectHasCleanupForUsage(retainedFunction, usage, context);
     }
     if (usage.kind !== "timer") {
+      if (
+        options?.listenerInvocations &&
+        hasForwardedNativeListenerCleanup(retainedFunction, usage, context) &&
+        doesEffectOwnEveryReturnedListenerCleanup(
+          retainedFunction,
+          options.listenerInvocations,
+          context,
+        )
+      ) {
+        return true;
+      }
       const isReactRef = isFunctionUsedAsReactRef(retainedFunction, context);
       const doesCallerOwnReturnedCleanup = Boolean(
         options?.allowReturnedResourceEscape === true ||
@@ -12076,6 +12206,93 @@ const getEffectRetainedInvocations = (
   return invocationsByRetainedFunction.get(retainedFunction) ?? [];
 };
 
+const doesEffectDirectlyReturnListenerDisposer = (
+  invocation: EffectRetainedInvocation,
+  dependencyArrays: Set<EsTreeNode>,
+  context: RuleContext,
+): boolean => {
+  const { call } = invocation;
+  if (!invocation.isDirect || call.optional || call.arguments.length !== 0) return false;
+  const callback = findEnclosingFunction(call);
+  if (!isFunctionLike(callback) || callback.async || callback.generator || callback.params.length) {
+    return false;
+  }
+  const effect = findTransparentExpressionRoot(callback).parent;
+  if (
+    !isNodeOfType(effect, "CallExpression") ||
+    effect.optional ||
+    !isNodeOfType(effect.callee, "Identifier") ||
+    !isNodeOfType(context.scopes.symbolFor(effect.callee)?.declarationNode, "ImportSpecifier") ||
+    resolveImportedApiReference(effect.callee, context.scopes)?.source !== "react" ||
+    !effect.arguments[0] ||
+    stripParenExpression(effect.arguments[0]) !== callback
+  ) {
+    return false;
+  }
+  const dependencies = effect.arguments[1] && stripParenExpression(effect.arguments[1]);
+  if (isNodeOfType(dependencies, "ArrayExpression")) dependencyArrays.add(dependencies);
+
+  const expression = findTransparentExpressionRoot(call);
+  if (callback.body === expression) return true;
+  if (!isNodeOfType(callback.body, "BlockStatement")) return false;
+  const result = callback.body.body.at(-1);
+  if (!isNodeOfType(result, "ReturnStatement") || !result.argument) return false;
+  const returned = stripParenExpression(result.argument);
+  if (returned === expression) return true;
+
+  const declaration = callback.body.body.at(-2);
+  if (
+    !isNodeOfType(returned, "Identifier") ||
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.kind !== "const" ||
+    declaration.declarations.length !== 1
+  ) {
+    return false;
+  }
+  const [binding] = declaration.declarations;
+  if (binding.init !== expression || !isNodeOfType(binding.id, "Identifier")) return false;
+  const disposer = context.scopes.symbolFor(binding.id);
+  return Boolean(
+    disposer &&
+    context.scopes.symbolFor(returned) === disposer &&
+    disposer.references.length === 1 &&
+    disposer.references[0].identifier === returned &&
+    hasCompleteSymbolReferences(disposer, context.scopes.rootScope.node, context.scopes),
+  );
+};
+
+const doesEffectOwnEveryReturnedListenerCleanup = (
+  retainedFunction: EsTreeNode,
+  invocations: ReadonlyArray<EffectRetainedInvocation>,
+  context: RuleContext,
+): boolean => {
+  // The cache dependency collector already resolves the named React import.
+  if (context.filename && resolveModulePath(context.filename, "react")) return false;
+  const binding = getFunctionBindingIdentifier(retainedFunction);
+  const symbol = binding ? context.scopes.symbolFor(binding) : null;
+  if (
+    !symbol ||
+    (symbol.kind !== "const" && symbol.kind !== "function") ||
+    !isSymbolReadOnly(symbol) ||
+    !hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes)
+  ) {
+    return false;
+  }
+  const dependencyArrays = new Set<EsTreeNode>();
+  const ownedCalls = new Set<EsTreeNode>(invocations.map(({ call }) => call));
+  return (
+    invocations.every((invocation) =>
+      doesEffectDirectlyReturnListenerDisposer(invocation, dependencyArrays, context),
+    ) &&
+    symbol.references.every(({ identifier }) => {
+      const parent = identifier.parent;
+      if (parent && dependencyArrays.has(parent)) return true;
+      const directCall = findDirectCallForReference(identifier);
+      return directCall !== null && ownedCalls.has(directCall);
+    })
+  );
+};
+
 export const effectNeedsCleanup = defineRule({
   id: "effect-needs-cleanup",
   title: "Effect subscription or timer never cleaned up",
@@ -12108,6 +12325,7 @@ export const effectNeedsCleanup = defineRule({
                 allowReturnedTimerEscape: false,
                 includeOneShotTimers: true,
                 isEffectInvoked: true,
+                listenerInvocations: effectInvocations,
               }
             : undefined,
       );

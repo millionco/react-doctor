@@ -693,7 +693,9 @@ export default function Page() {
       expect(trace).not.toBeNull();
       expect(trace?.contentPaths.has(fixturePath("package.json"))).toBe(true);
       expect(trace?.existencePaths.has(fixturePath("app/package.json"))).toBe(true);
-      expect(trace?.existencePaths.has(fixturePath("."))).toBe(true);
+      expect(
+        Array.from(trace?.existencePaths ?? [], (probePath) => path.normalize(probePath)),
+      ).toContain(fixturePath("."));
     }
   });
 
@@ -707,7 +709,9 @@ export default function Page() {
       );
       const trace = collectFor(pagePath, [ruleId]);
       expect(trace?.contentPaths.has(fixturePath("packages/example/package.json"))).toBe(true);
-      expect(trace?.existencePaths.has(fixturePath("packages/example"))).toBe(true);
+      expect(
+        Array.from(trace?.existencePaths ?? [], (probePath) => path.normalize(probePath)),
+      ).toContain(fixturePath("packages/example"));
     },
   );
 

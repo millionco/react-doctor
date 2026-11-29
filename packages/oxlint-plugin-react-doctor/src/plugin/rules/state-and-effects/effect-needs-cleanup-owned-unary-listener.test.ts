@@ -47,6 +47,17 @@ describe("effect-owned unary listener disposers", () => {
     );
   });
 
+  it("allows member calls on another private Set when its receiver stays private", () => {
+    assertDiagnostics(
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "spare.add(handler); spare.has(handler); spare.delete(handler); useCount(spare.size); useValues([...spare]);",
+      ),
+      0,
+    );
+  });
+
   it.each([
     ["no deletion", createSource("")],
     ["different listener", createSource("subscribers.delete(handler);")],
@@ -92,6 +103,70 @@ describe("effect-owned unary listener disposers", () => {
         undefined,
         "const methods = Set.prototype; methods.delete = () => false;",
       ),
+    ],
+    [
+      "Set prototype modification through another instance",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "const methods = Object.getPrototypeOf(spare); methods.delete = () => false;",
+      ),
+    ],
+    [
+      "Set prototype modification through a destructured constructor",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "const { constructor: { prototype: methods } } = spare; methods.delete = () => false;",
+      ),
+    ],
+    [
+      "Set prototype modification through a destructured global",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "const { Set: { prototype: methods } } = globalThis; methods.delete = () => false;",
+      ),
+    ],
+    [
+      "Set instance obtained from an assigned global alias",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "let Native; ({ Set: Native } = globalThis); Object.getPrototypeOf(new Native()).delete = () => false;",
+      ),
+    ],
+    [
+      "Set instance obtained through a dynamic global key",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "const Native = globalThis[getGlobalKey()]; Object.getPrototypeOf(new Native()).delete = () => false;",
+      ),
+    ],
+    [
+      "Set prototype modification through a mutable global alias",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "let root = globalThis; root.Set.prototype.delete = () => false;",
+      ),
+    ],
+    [
+      "Set prototype modification through an indirect global property",
+      createSource(
+        "subscribers.delete(listener);",
+        undefined,
+        "const root = globalThis.globalThis; root.Set.prototype.delete = () => false;",
+      ),
+    ],
+    [
+      "publication of a Set member call result that aliases the receiver",
+      createSource("subscribers.delete(listener);", undefined, "remember(spare.add(handler));"),
+    ],
+    [
+      "publication of a fresh Set passed directly to another function",
+      createSource("subscribers.delete(listener);", undefined, "remember(new Set());"),
     ],
     [
       "replacement through defineProperty",

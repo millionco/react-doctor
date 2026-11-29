@@ -12,6 +12,7 @@ import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js
 import { isFunctionLike } from "./is-function-like.js";
 import { isProvenGlobalObjectReference } from "./is-proven-global-namespace-reference.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "./is-proven-unmodified-global-namespace-reference.js";
+import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { isKeyedDraftTypeReference } from "./is-keyed-draft-type-reference.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { isReactApiCall } from "./is-react-api-call.js";
@@ -23,7 +24,7 @@ import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import type { RuleContext } from "./rule-context.js";
 
 const lexicalHazardsByAnalysis = new WeakMap<ScopeAnalysis, boolean>();
-const directSetConstructionByAnalysis = new WeakMap<ScopeAnalysis, boolean>();
+const privateSetConstructionsByAnalysis = new WeakMap<ScopeAnalysis, boolean>();
 
 const hasUnsupportedLexicalRuntime = (scopes: ScopeAnalysis): boolean => {
   const cached = lexicalHazardsByAnalysis.get(scopes);
@@ -148,25 +149,109 @@ const hasClosedCallableReturns = (
   );
 };
 
-const hasOnlyDirectSetConstruction = (scopes: ScopeAnalysis): boolean => {
-  const cached = directSetConstructionByAnalysis.get(scopes);
+const isPrivateSetConstruction = (construction: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const expression = findTransparentExpressionRoot(construction);
+  const consumer = expression.parent;
+  if (isNodeOfType(consumer, "ExpressionStatement")) return true;
+  if (
+    !isNodeOfType(consumer, "VariableDeclarator") ||
+    consumer.init !== expression ||
+    !isNodeOfType(consumer.id, "Identifier") ||
+    isNodeOfType(consumer.parent?.parent, "ExportNamedDeclaration")
+  ) {
+    return false;
+  }
+  const binding = scopes.symbolFor(consumer.id);
+  return Boolean(
+    binding &&
+    getDirectConstInitializer(binding) === expression &&
+    hasCompleteSymbolReferences(binding, scopes.rootScope.node, scopes) &&
+    binding.references.every((reference) => {
+      if (isKeyedDraftTypeReference(reference.identifier)) return true;
+      if (reference.flag !== "read") return false;
+      const receiver = findTransparentExpressionRoot(reference.identifier);
+      const member = receiver.parent;
+      if (isNodeOfType(member, "SpreadElement") && isNodeOfType(member.parent, "ArrayExpression")) {
+        return member.argument === receiver;
+      }
+      if (
+        !isNodeOfType(member, "MemberExpression") ||
+        member.object !== receiver ||
+        member.computed ||
+        member.optional ||
+        !isNodeOfType(member.property, "Identifier")
+      ) {
+        return false;
+      }
+      if (member.property.name === "size") return !isWithinAssignmentTarget(member);
+      const callee = findTransparentExpressionRoot(member);
+      const call = callee.parent;
+      if (!isNodeOfType(call, "CallExpression") || call.callee !== callee || call.optional) {
+        return false;
+      }
+      const method = member.property.name;
+      return (
+        method === "delete" ||
+        method === "has" ||
+        (method === "add" &&
+          isNodeOfType(findTransparentExpressionRoot(call).parent, "ExpressionStatement"))
+      );
+    }),
+  );
+};
+
+const hasOnlyPrivateSetConstructions = (scopes: ScopeAnalysis): boolean => {
+  const cached = privateSetConstructionsByAnalysis.get(scopes);
   if (cached !== undefined) return cached;
-  let onlyDirectConstruction = true;
+  let onlyPrivateConstructions = true;
   walkAst(scopes.rootScope.node, (node) => {
-    if (!onlyDirectConstruction || isKeyedDraftTypeReference(node)) return false;
-    const isGlobalSet =
-      (isNodeOfType(node, "Identifier") && node.name === "Set" && scopes.isGlobalReference(node)) ||
-      (isNodeOfType(node, "MemberExpression") &&
-        getResolvedStaticPropertyName(node, scopes) === "Set" &&
-        isProvenGlobalObjectReference(node.object, scopes));
-    if (!isGlobalSet) return;
+    if (!onlyPrivateConstructions || isKeyedDraftTypeReference(node)) return false;
+    const pattern = isNodeOfType(node, "VariableDeclarator")
+      ? node.id
+      : isNodeOfType(node, "AssignmentExpression")
+        ? node.left
+        : null;
+    if (isNodeOfType(pattern, "ObjectPattern")) {
+      const source = isNodeOfType(node, "VariableDeclarator")
+        ? node.init
+        : isNodeOfType(node, "AssignmentExpression")
+          ? node.right
+          : null;
+      const sourceIsGlobal = source && isProvenGlobalObjectReference(source, scopes);
+      onlyPrivateConstructions = pattern.properties.every((property) => {
+        const name = getResolvedStaticPropertyName(property, scopes);
+        return name !== "Set" && (name !== null || !sourceIsGlobal);
+      });
+      return;
+    }
+    if (isNodeOfType(node, "MemberExpression")) {
+      const name = getResolvedStaticPropertyName(node, scopes);
+      if (name !== "Set" && name !== null) return;
+      const isGlobalOwner = isProvenGlobalObjectReference(node.object, scopes);
+      if (name === null) {
+        onlyPrivateConstructions = !isGlobalOwner;
+        return;
+      }
+      if (!isGlobalOwner) {
+        onlyPrivateConstructions = false;
+        return;
+      }
+    } else if (
+      !isNodeOfType(node, "Identifier") ||
+      node.name !== "Set" ||
+      !scopes.isGlobalReference(node)
+    ) {
+      return;
+    }
     const expression = findTransparentExpressionRoot(node);
     const consumer = expression.parent;
-    onlyDirectConstruction =
-      isNodeOfType(consumer, "NewExpression") && consumer.callee === expression;
+    onlyPrivateConstructions =
+      isNodeOfType(consumer, "NewExpression") &&
+      consumer.callee === expression &&
+      isPrivateSetConstruction(consumer, scopes);
   });
-  directSetConstructionByAnalysis.set(scopes, onlyDirectConstruction);
-  return onlyDirectConstruction;
+  privateSetConstructionsByAnalysis.set(scopes, onlyPrivateConstructions);
+  return onlyPrivateConstructions;
 };
 
 const getSetOperationReceiver = (
@@ -261,7 +346,7 @@ const hasOwnedUnarySetDisposer = (
   return (
     isNodeOfType(constructor, "Identifier") &&
     constructor.name === "Set" &&
-    hasOnlyDirectSetConstruction(context.scopes) &&
+    hasOnlyPrivateSetConstructions(context.scopes) &&
     isProvenUnmodifiedGlobalNamespaceReference(constructor, "Set", context.scopes, undefined, true)
   );
 };

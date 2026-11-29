@@ -83,6 +83,7 @@ import {
   isSubscribeOrObserveCallExpression,
   OBSERVER_REGISTRATION_METHOD_NAME,
 } from "./utils/is-subscribe-like-call-expression.js";
+import { doesPrivateEntriesSnapshotReleaseListener } from "./utils/does-private-entries-snapshot-release-listener.js";
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -6647,6 +6648,7 @@ const symmetricForEachListenerCleanupReleasesUsage = (
   ) {
     return false;
   }
+  if (doesPrivateEntriesSnapshotReleaseListener(callback, usage.node, context)) return true;
   const registrationCallee = stripParenExpression(usage.node.callee);
   if (!isNodeOfType(registrationCallee, "MemberExpression")) return false;
   const projectionExpressions = [

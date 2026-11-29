@@ -1,14 +1,170 @@
 import { HOOKS_WITH_DEPS } from "../../constants/react.js";
+import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getAssignedExpressionForWrite } from "../../utils/get-assigned-expression-for-write.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 
 type FreshDepKind = "object" | "array" | "function" | "JSX" | "instance";
+
+const getModuleConstantInitializer = (
+  expression: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  const value = stripParenExpression(expression);
+  if (!isNodeOfType(value, "Identifier")) return null;
+  const binding = scopes.symbolFor(value);
+  return binding?.scope === scopes.rootScope ? getDirectConstInitializer(binding) : null;
+};
+
+const isBindingWrite = (reference: SymbolDescriptor["references"][number]): boolean =>
+  reference.flag !== "read" || isWithinAssignmentTarget(reference.identifier);
+
+const hasSingleDeclaration = (binding: SymbolDescriptor): boolean =>
+  !binding.scope.symbols.some(
+    (candidate) => candidate !== binding && candidate.name === binding.name,
+  );
+
+const getFixedConstructor = (callee: EsTreeNode, scopes: ScopeAnalysis): EsTreeNode | null => {
+  const target = stripParenExpression(callee);
+  if (isNodeOfType(target, "FunctionExpression")) return target;
+  if (!isNodeOfType(target, "Identifier")) return null;
+  const binding = scopes.symbolFor(target);
+  if (!binding || !hasSingleDeclaration(binding) || binding.references.some(isBindingWrite)) {
+    return null;
+  }
+  // The scope analysis puts parameter defaults and body declarations in
+  // one scope, but defaults cannot see a constructor declared in the body.
+  const scopeOwner = binding.scope.node;
+  if (
+    isFunctionLike(scopeOwner) &&
+    (target.range[0] < scopeOwner.body.range[0] || target.range[1] > scopeOwner.body.range[1])
+  ) {
+    return null;
+  }
+  if (binding.kind !== "function") return getDirectConstInitializer(binding);
+  const declaration = binding.declarationNode;
+  if (!isNodeOfType(declaration, "FunctionDeclaration")) return null;
+  const parent = declaration.parent;
+  const owner =
+    isNodeOfType(parent, "ExportNamedDeclaration") ||
+    isNodeOfType(parent, "ExportDefaultDeclaration")
+      ? parent.parent
+      : parent;
+  if (binding.scope === scopes.rootScope) {
+    const program = scopes.rootScope.node;
+    if (
+      !isNodeOfType(program, "Program") ||
+      owner !== program ||
+      !program.body.some(
+        (statement) =>
+          isNodeOfType(statement, "ImportDeclaration") &&
+          statement.importKind !== "type" &&
+          (statement.specifiers.length === 0 ||
+            statement.specifiers.some(
+              (specifier) =>
+                !isNodeOfType(specifier, "ImportSpecifier") || specifier.importKind !== "type",
+            )),
+      )
+    ) {
+      return null;
+    }
+  } else if (
+    !isNodeOfType(owner, "BlockStatement") ||
+    !isFunctionLike(scopeOwner) ||
+    scopeOwner.body !== owner
+  ) {
+    return null;
+  }
+  return declaration;
+};
+
+const returnsSharedObject = (
+  expression: EsTreeNodeOfType<"NewExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const initializer = getFixedConstructor(expression.callee, scopes);
+  const constructor = initializer && stripParenExpression(initializer);
+  if (
+    (!isNodeOfType(constructor, "FunctionDeclaration") &&
+      !isNodeOfType(constructor, "FunctionExpression")) ||
+    constructor.async ||
+    constructor.generator ||
+    constructor.params.length !== 0 ||
+    !isNodeOfType(constructor.body, "BlockStatement") ||
+    constructor.body.body.length !== 1
+  ) {
+    return false;
+  }
+  const statement = constructor.body.body[0];
+  if (!isNodeOfType(statement, "ReturnStatement") || !statement.argument) return false;
+  const shared = getModuleConstantInitializer(statement.argument, scopes);
+  const value = shared && stripParenExpression(shared);
+  return (
+    (isNodeOfType(value, "ObjectExpression") ||
+      isNodeOfType(value, "ArrayExpression") ||
+      isNodeOfType(value, "NewExpression") ||
+      isNodeOfType(value, "FunctionExpression") ||
+      isNodeOfType(value, "ArrowFunctionExpression") ||
+      isNodeOfType(value, "ClassExpression")) &&
+    !hasDynamicScope(scopes)
+  );
+};
+
+const getDirectHookStatement = (call: EsTreeNodeOfType<"CallExpression">): EsTreeNode | null => {
+  const expression = findTransparentExpressionRoot(call);
+  const parent = expression.parent;
+  if (isNodeOfType(parent, "ExpressionStatement")) return parent;
+  if (isNodeOfType(parent, "VariableDeclarator") && parent.init === expression) {
+    return parent.parent ?? null;
+  }
+  return null;
+};
+
+const hasStableReplacement = (
+  dependency: EsTreeNodeOfType<"Identifier">,
+  declarator: EsTreeNodeOfType<"VariableDeclarator">,
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const binding = scopes.symbolFor(dependency);
+  if (binding?.kind !== "let" || binding.declarationNode !== declarator) return false;
+  const block = declarator.parent?.parent;
+  const hook = getDirectHookStatement(call);
+  if (!isNodeOfType(block, "BlockStatement") || hook?.parent !== block) return false;
+  const writes = binding.references.filter(isBindingWrite);
+  if (writes.length !== 1) return false;
+  const reference = writes[0].identifier;
+  const assignment = findTransparentExpressionRoot(reference).parent;
+  const value = getAssignedExpressionForWrite(reference);
+  if (!isNodeOfType(assignment, "AssignmentExpression") || !value) return false;
+  const statement = findTransparentExpressionRoot(assignment).parent;
+  if (
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.parent !== block ||
+    statement.range[0] <= declarator.range[1] ||
+    statement.range[1] > hook.range[0]
+  ) {
+    return false;
+  }
+  const source = stripParenExpression(value);
+  return (
+    ((isNodeOfType(source, "Literal") && !("regex" in source)) ||
+      getModuleConstantInitializer(source, scopes) !== null ||
+      (isNodeOfType(source, "NewExpression") && returnsSharedObject(source, scopes))) &&
+    !hasDynamicScope(scopes)
+  );
+};
 
 const classifyFreshDependency = (expression: EsTreeNode): FreshDepKind | null => {
   const stripped = stripParenExpression(expression);
@@ -49,11 +205,19 @@ interface ResolvedFreshness {
   readonly viaBindingName: string | null;
 }
 
-const resolveDependencyFreshness = (dep: EsTreeNode): ResolvedFreshness | null => {
-  const directKind = classifyFreshDependency(dep);
-  if (directKind) return { kind: directKind, viaBindingName: null };
-
+const resolveDependencyFreshness = (
+  dep: EsTreeNode,
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): ResolvedFreshness | null => {
   const stripped = stripParenExpression(dep);
+  const directKind = classifyFreshDependency(stripped);
+  if (directKind) {
+    if (isNodeOfType(stripped, "NewExpression") && returnsSharedObject(stripped, scopes)) {
+      return null;
+    }
+    return { kind: directKind, viaBindingName: null };
+  }
   if (!isNodeOfType(stripped, "Identifier")) return null;
   const binding = findVariableInitializer(stripped, stripped.name);
   if (!binding || !binding.initializer) return null;
@@ -83,8 +247,21 @@ const resolveDependencyFreshness = (dep: EsTreeNode): ResolvedFreshness | null =
   // implementation, which we can't see. `classifyFreshDependency`
   // returns null for CallExpression nodes, so the call below naturally
   // bails out without us needing an explicit hook allowlist.
-  const indirectKind = classifyFreshDependency(binding.initializer);
+  const initializer = stripParenExpression(binding.initializer);
+  const indirectKind = classifyFreshDependency(initializer);
   if (!indirectKind) return null;
+  if (hasStableReplacement(stripped, declarator, call, scopes)) return null;
+  if (isNodeOfType(initializer, "NewExpression")) {
+    const symbol = scopes.symbolFor(stripped);
+    if (
+      symbol?.declarationNode === declarator &&
+      hasSingleDeclaration(symbol) &&
+      !symbol.references.some(isBindingWrite) &&
+      returnsSharedObject(initializer, scopes)
+    ) {
+      return null;
+    }
+  }
   return { kind: indirectKind, viaBindingName: stripped.name };
 };
 
@@ -165,7 +342,7 @@ export const noEffectWithFreshDeps = defineRule({
         // Spread elements have a `type: "SpreadElement"` shape — we skip
         // them rather than try to model their referents.
         if (isNodeOfType(element, "SpreadElement")) continue;
-        const freshness = resolveDependencyFreshness(element);
+        const freshness = resolveDependencyFreshness(element, node, context.scopes);
         if (!freshness) continue;
         const message = freshness.viaBindingName
           ? `Your ${hookName} runs every render because dep \`${freshness.viaBindingName}\` is a new ${freshness.kind} built fresh each time, so \`===\` always fails.`

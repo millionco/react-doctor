@@ -1,5 +1,8 @@
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
-import { readNearestPackageManifest } from "./utils/read-nearest-package-manifest.js";
+import {
+  readNearestPackageManifest,
+  readPackageManifest,
+} from "./utils/read-nearest-package-manifest.js";
 import { resolvePackageVersion } from "./utils/resolve-package-version.js";
 import type { StaticImport } from "oxc-parser";
 import { analyzeScopes } from "./semantic/scope-analysis.js";
@@ -15,9 +18,12 @@ import {
 } from "./constants/thresholds.js";
 import { INK_RULE_IDS } from "./constants/ink.js";
 import { REACT_ROUTER_RULE_IDS } from "./constants/react-router.js";
-import { classifyPackagePlatform } from "./utils/classify-package-platform.js";
+import {
+  classifyPackagePlatform,
+  findNearestPackageDirectory,
+} from "./utils/classify-package-platform.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
-import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
+import { collectCrossFileProbes, recordExistenceProbe } from "./utils/cross-file-probe-recorder.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
@@ -156,18 +162,24 @@ const collectNoBarrelImportDependencies: CrossFileDependencyCollector = ({
   }
 };
 
-// nextjs-missing-metadata reads other files only through the ancestor
-// `layout.*` walk (`hasAncestorMetadataLayout`), and only for page files.
+// Framework gates can depend on where the package directory resolves.
+const collectNearestManifestDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
+  const packageDirectory = findNearestPackageDirectory(absoluteFilePath);
+  if (packageDirectory === null) return;
+  recordExistenceProbe(packageDirectory);
+  readPackageManifest(packageDirectory);
+};
+
+// nextjs-missing-metadata probes the package gate and ancestor layouts for page files.
 // The rule's in-file early-outs ("use client", an own metadata export) are
 // deliberately NOT mirrored — always walking is the cheap superset (page
 // files are few), at the cost of a spurious re-lint when a layout changes
 // above a page that carries its own metadata.
-const collectNextjsMissingMetadataDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-}) => {
-  if (!PAGE_FILE_PATTERN.test(absoluteFilePath)) return;
-  if (INTERNAL_PAGE_PATH_PATTERN.test(absoluteFilePath)) return;
-  hasAncestorMetadataLayout(absoluteFilePath);
+const collectNextjsMissingMetadataDependencies: CrossFileDependencyCollector = (input) => {
+  if (!PAGE_FILE_PATTERN.test(input.absoluteFilePath)) return;
+  if (INTERNAL_PAGE_PATH_PATTERN.test(input.absoluteFilePath)) return;
+  collectNearestManifestDependencies(input);
+  hasAncestorMetadataLayout(input.absoluteFilePath);
 };
 
 // nextjs-no-use-search-params-without-suspense, for page/layout files, first
@@ -177,14 +189,12 @@ const collectNextjsMissingMetadataDependencies: CrossFileDependencyCollector = (
 // tracing EVERY import entry (the rule's `collectImportedComponents` does not
 // filter type-only specifiers, so neither does this) is the superset of the
 // rendered-and-unwrapped subset the rule follows.
-const collectNextjsSearchParamsDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  staticImports,
-}) => {
-  if (!PAGE_OR_LAYOUT_FILE_PATTERN.test(absoluteFilePath)) return;
-  if (hasAncestorSuspenseLayout(absoluteFilePath)) return;
-  for (const entry of flattenImportEntries(staticImports)) {
-    resolveCrossFileFunctionExport(absoluteFilePath, entry.source, entry.exportedName);
+const collectNextjsSearchParamsDependencies: CrossFileDependencyCollector = (input) => {
+  if (!PAGE_OR_LAYOUT_FILE_PATTERN.test(input.absoluteFilePath)) return;
+  collectNearestManifestDependencies(input);
+  if (hasAncestorSuspenseLayout(input.absoluteFilePath)) return;
+  for (const entry of flattenImportEntries(input.staticImports)) {
+    resolveCrossFileFunctionExport(input.absoluteFilePath, entry.source, entry.exportedName);
   }
 };
 
@@ -500,32 +510,13 @@ const collectMutatingReducerDependencies: CrossFileDependencyCollector = ({
 // name that appears as a JSX boundary name — without the rule's raw-text /
 // text-component-name gates — is the superset of the elements the rule
 // actually resolves.
-const collectRnNoRawTextDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  staticImports,
-  getProgram,
-}) => {
-  classifyPackagePlatform(absoluteFilePath);
+const collectRnNoRawTextDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
   collectImportedJsxComponentDependencies({
-    absoluteFilePath,
-    staticImports,
-    program: getProgram(),
+    absoluteFilePath: input.absoluteFilePath,
+    staticImports: input.staticImports,
+    program: input.getProgram(),
   });
-};
-
-// no-dynamic-import-path / no-full-lodash-import (`is-inside-node-cli-package`),
-// prefer-dynamic-import (`is-published-library-package`),
-// no-indeterminate-attribute / rendering-hydration-mismatch-time /
-// no-locale-format-in-render / no-match-media-in-state-initializer
-// (`classifyReactNativeFileTarget`), and
-// rn-prefer-expo-image (`isExpoManagedFileActive` + the `wrapReactNativeRule`
-// gate) and the React Router version/mode gate all read only the nearest
-// manifest: the same ancestor package.json
-// existence walk plus that one manifest's content. `classifyPackagePlatform`
-// records exactly that probe set, and the rules gate the read on in-file
-// conditions the collector deliberately skips (probing more is always safe).
-const collectNearestManifestDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
-  classifyPackagePlatform(absoluteFilePath);
 };
 
 const collectHydrationBrowserGuardDependencies: CrossFileDependencyCollector = (input) => {
@@ -548,14 +539,14 @@ const collectBrowserRenderGuardDependencies: CrossFileDependencyCollector = (inp
 // `android/gradle.properties` and the Expo app-config files. The helper
 // records its own probe set (`recordFilesystemProbes`), so re-running it is
 // the exact dependency collection.
-const collectLegacyArchDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
-  isLegacyArchReactNativeFile(absoluteFilePath);
+const collectLegacyArchDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
+  isLegacyArchReactNativeFile(input.absoluteFilePath);
 };
 
-const collectReactNativeVersionDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-}) => {
-  resolvePackageVersion(absoluteFilePath, "react-native");
+const collectReactNativeVersionDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
+  resolvePackageVersion(input.absoluteFilePath, "react-native");
 };
 
 const collectInkVersionDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {

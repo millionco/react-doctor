@@ -3,6 +3,185 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { noAdjustStateOnPropChange } from "./no-adjust-state-on-prop-change.js";
 
 describe("no-adjust-state-on-prop-change — regressions", () => {
+  describe("deferred event marker resets", () => {
+    const setup = 'const phases = { ready: "ready", idle: "idle" };';
+    const idle = '{ phase: phases.idle, label: "", count: -1 }';
+    const directReset = `setTimeout(() => setEvent(${idle}), 0);`;
+    const queuedReset = `setTimeout(() => {
+      setEvent(previous => {
+        if (previous.phase === phases.ready) return ${idle};
+        return previous;
+      });
+    }, 0);`;
+    const snapshot = "setMessage(`Item saved: ${event.label}`);";
+
+    const runMarkerEffect = (
+      timer: string,
+      write = snapshot,
+      intervening = "",
+      extraSetup = "",
+      markerDeclaration = "const",
+      renderStatus = '<div role="status" aria-live="polite">{message}</div>',
+    ) =>
+      runRule(
+        noAdjustStateOnPropChange,
+        `import { useEffect, useState } from "react";
+        function StatusPanel({ label, paused }) {
+          ${setup}
+          ${markerDeclaration} [event, setEvent] = useState(${idle});
+          const [message, setMessage] = useState("");
+          const [highlight, setHighlight] = useState(false);
+          ${extraSetup}
+          useEffect(() => {
+            if (event.phase === phases.ready) {
+              ${write}
+              ${intervening}
+              ${timer}
+            }
+          }, [event, label, paused]);
+          return <>
+            <button onClick={() => setEvent({ phase: phases.ready, label, count: 0 })}>{highlight}</button>
+            ${renderStatus}
+          </>;
+        }`,
+      );
+
+    it.each([directReset, queuedReset])(
+      "keeps the event-derived message with its deferred marker reset",
+      (timer) => {
+        const result = runMarkerEffect(timer, snapshot, "if (paused) publish();");
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toEqual([]);
+      },
+    );
+
+    it.each([
+      ["an unrelated timer", "setTimeout(() => setHighlight(false), 0);", snapshot, "", ""],
+      ["a constant write", directReset, 'setMessage("waiting");', "", ""],
+      ["a conditional timer", `if (paused) { ${directReset} }`, snapshot, "", ""],
+      ["a bypassed timer", directReset, snapshot, "if (paused) return;", ""],
+      [
+        "an explicit throw before the timer",
+        directReset,
+        snapshot,
+        "if (paused) throw Error();",
+        "",
+      ],
+      [
+        "an unrelated callback",
+        directReset,
+        snapshot,
+        "",
+        "const setTimeout = (callback) => callback();",
+      ],
+      [
+        "the active value again",
+        directReset.replace("phases.idle", "phases.ready"),
+        snapshot,
+        "",
+        "",
+      ],
+      [
+        "a mismatched updater guard",
+        queuedReset.replace("phases.ready", "phases.idle"),
+        snapshot,
+        "",
+        "",
+      ],
+      [
+        "a changed phase constant",
+        directReset,
+        snapshot,
+        "",
+        "if (paused) phases.idle = phases.ready;",
+      ],
+      ["an escaped phase lookup", directReset, snapshot, "", "remember(phases);"],
+      [
+        "a reassigned global timer",
+        directReset,
+        snapshot,
+        "",
+        "({ schedule: globalThis.setTimeout } = fakeScheduler);",
+      ],
+      [
+        "a reassigned timer through a global alias",
+        directReset,
+        snapshot,
+        "",
+        "let host = globalThis; host.setTimeout = replaceScheduler();",
+      ],
+      ["an optional timer", directReset.replace("setTimeout(", "setTimeout?.("), snapshot, "", ""],
+    ])("keeps the warning for %s", (_, timer, write, intervening, extraSetup) => {
+      const result = runMarkerEffect(timer, write, intervening, extraSetup);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+    it("follows a local wrapper that forwards the message to a live region", () => {
+      const result = runMarkerEffect(
+        queuedReset,
+        snapshot,
+        "",
+        'const Announcer = ({ text }) => <span role="status" aria-live="assertive">{text}</span>;',
+        "const",
+        "{message && <Announcer text={message} />}",
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      "<output>{message}</output>",
+      '<section hidden><div role="status" aria-live="polite">{message}</div></section>',
+      '<div role="status" aria-live="polite" style={{ display: "none" }}>{message}</div>',
+      '<section>{false && <div role="status" aria-live="polite">{message}</div>}</section>',
+      '<div role="status" aria-live="off">{message}</div>',
+      '<div role="status" aria-live="polite" aria-hidden="true">{message}</div>',
+      '<div role="status" aria-live="polite" {...other}>{message}</div>',
+      '<><div role="status" aria-live="polite">{message}</div><output>{message}</output></>',
+    ])("retains the warning for an unqualified output %s", (renderStatus) => {
+      const result = runMarkerEffect(queuedReset, snapshot, "", "", "const", renderStatus);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it("keeps the warning when an ancestor has a known hiding style", () => {
+      const result = runMarkerEffect(
+        directReset,
+        snapshot,
+        "",
+        'const hiddenStyle = { display: "none" };',
+        "const",
+        '<section style={hiddenStyle}><div role="status" aria-live="polite">{message}</div></section>',
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it("keeps the warning for an unused live region expression", () => {
+      const result = runMarkerEffect(
+        directReset,
+        snapshot,
+        "",
+        'const unused = <div role="status" aria-live="polite">{message}</div>;',
+        "const",
+        "<output />",
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it("retains the warning when the marker setter can be replaced", () => {
+      const result = runMarkerEffect(
+        directReset,
+        snapshot,
+        "",
+        "const activate = setEvent; setEvent = replaceSetter(activate);",
+        "let",
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+  });
   it("ships at warn severity, matching the derived-state family", () => {
     expect(noAdjustStateOnPropChange.severity).toBe("warn");
     expect(noAdjustStateOnPropChange.recommendation).toContain(

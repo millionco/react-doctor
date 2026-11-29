@@ -8,3 +8,10 @@ export const Panel = ({ onSelect }: { onSelect: () => void }) => {
   prepare();
   return <section />;
 };
+
+export const InlinePanel = ({ onSelect }: { onSelect: () => void }) => {
+  const { prepare, forwarded } = { prepare: () => {}, forwarded: onSelect };
+  prepare();
+  forwarded();
+  return <section />;
+};

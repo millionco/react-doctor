@@ -41,6 +41,63 @@ describe.each(["curated", "upstream"])("local callback records in %s mode", (mod
     expect(run(source)).toHaveLength(0);
   });
 
+  it.each([
+    ["an inline callback", "const { run } = { callback: onPrepare, run: () => 0 };", "run();"],
+    [
+      "a renamed inline field",
+      'const { "prepare": run } = { callback: onPrepare, prepare: function () { return void 0; } };',
+      "run();",
+    ],
+    [
+      "an optional inline invocation",
+      "const { run } = ({ run: () => undefined, callback: onPrepare });",
+      "run?.();",
+    ],
+  ])("ignores %s from an object literal", (_label, declaration, invocation) => {
+    expect(run(renderGrid("", declaration, invocation))).toHaveLength(0);
+  });
+
+  it("reports only the borrowed field of a mixed object literal", () => {
+    const source = renderGrid(
+      "",
+      "const { run, borrowed } = { run: () => {}, borrowed: onPrepare };",
+      "run();\n    borrowed();",
+    );
+    expect(run(source)).toMatchObject([{ line: 5, nodeType: "CallExpression" }]);
+  });
+
+  it.each([
+    ["a borrowed value", "const { run } = { run: onPrepare };"],
+    ["a callback that calls a prop", "const { run } = { run: () => onPrepare() };"],
+    ["an executed sibling", "const { run } = { status: onPrepare(), run: () => {} };"],
+    ["a getter", "const { run } = { get run() { return onPrepare; } };"],
+    ["an overwriting spread", "const { run } = { run: () => 0, ...{ run: onPrepare } };"],
+    ["a duplicate property", "const { run } = { run: () => 0, run: onPrepare };"],
+    ["an executed computed sibling", "const { run } = { [onPrepare()]: 0, run: () => {} };"],
+    [
+      "a destructuring default",
+      "const { run, status = onPrepare() } = { callback: onPrepare, run: () => {}, status: undefined };",
+    ],
+    [
+      "a reassignable binding",
+      "let { run } = { run: () => 0, callback: onPrepare }; run = onPrepare;",
+    ],
+    [
+      "a shadowed undefined",
+      "const undefined = onPrepare(); const { run } = { callback: onPrepare, run: () => undefined };",
+    ],
+    [
+      "an invocation argument",
+      "const { run } = { callback: onPrepare, run: () => 0 };",
+      "run(onPrepare());",
+    ],
+  ])(
+    "preserves a report for %s in an object literal",
+    (_label, declaration, invocation?: string) => {
+      expect(run(renderGrid("", declaration, invocation))).toHaveLength(1);
+    },
+  );
+
   it("reports only the borrowed field of a mixed record", () => {
     const source = renderGrid(
       "const factory = (callback) => ({ run: () => 0, borrowed: callback });",

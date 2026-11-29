@@ -21,7 +21,26 @@ const getOrdinaryFunction = (node: EsTreeNode) => {
     : null;
 };
 
-// A factory can take a prop without returning it in the destructured slot.
+const getLocalCallbackFactory = (analysis: ProgramAnalysis, call: EsTreeNode) => {
+  if (!isNodeOfType(call, "CallExpression") || call.optional) return null;
+  const callee = stripParenExpression(call.callee);
+  if (!isNodeOfType(callee, "Identifier")) return null;
+  const factoryReference = getRef(analysis, callee);
+  const factoryBinding = factoryReference?.resolved;
+  if (factoryReference?.tainted || factoryBinding?.defs.length !== 1) return null;
+  const factoryDeclaration = factoryBinding.defs[0].node as unknown as EsTreeNode;
+  if (
+    !isNodeOfType(factoryDeclaration, "VariableDeclarator") ||
+    !isNodeOfType(factoryDeclaration.id, "Identifier") ||
+    !factoryDeclaration.init ||
+    !isNodeOfType(factoryDeclaration.parent, "VariableDeclaration") ||
+    factoryDeclaration.parent.kind !== "const"
+  ) {
+    return null;
+  }
+  return getOrdinaryFunction(factoryDeclaration.init);
+};
+
 export const hasFreshLocalDestructuredCallback = (
   analysis: ProgramAnalysis,
   reference: Reference,
@@ -54,26 +73,11 @@ export const hasFreshLocalDestructuredCallback = (
     return false;
   }
 
-  const call = stripParenExpression(declarator.init);
-  if (!isNodeOfType(call, "CallExpression") || call.optional) return false;
-  const callee = stripParenExpression(call.callee);
-  if (!isNodeOfType(callee, "Identifier")) return false;
-  const factoryReference = getRef(analysis, callee);
-  const factoryBinding = factoryReference?.resolved;
-  if (factoryReference?.tainted || factoryBinding?.defs.length !== 1) return false;
-  const factoryDeclaration = factoryBinding.defs[0].node as unknown as EsTreeNode;
-  if (
-    !isNodeOfType(factoryDeclaration, "VariableDeclarator") ||
-    !isNodeOfType(factoryDeclaration.id, "Identifier") ||
-    !factoryDeclaration.init ||
-    !isNodeOfType(factoryDeclaration.parent, "VariableDeclaration") ||
-    factoryDeclaration.parent.kind !== "const"
-  ) {
-    return false;
-  }
-  const factory = getOrdinaryFunction(factoryDeclaration.init);
-  if (!factory) return false;
-  const returned = getSingleReturnExpression(factory);
+  const initializer = stripParenExpression(declarator.init);
+  const factoryCall = isNodeOfType(initializer, "CallExpression") ? initializer : null;
+  const factory = factoryCall && getLocalCallbackFactory(analysis, factoryCall);
+  if (factoryCall && !factory) return false;
+  const returned = factory ? getSingleReturnExpression(factory) : initializer;
   const record = returned && stripParenExpression(returned);
   if (!isNodeOfType(record, "ObjectExpression")) return false;
 
@@ -104,7 +108,8 @@ export const hasFreshLocalDestructuredCallback = (
   // The discarded call can be the only existing warning when computing an
   // argument invokes a prop. Preserve the fallback for executable inputs.
   if (
-    !call.arguments.every((argument) => {
+    factoryCall &&
+    !factoryCall.arguments.every((argument) => {
       const value = stripParenExpression(argument);
       if (!isNodeOfType(value, "ObjectExpression")) return isInertArgumentValue(value);
       return value.properties.every(
@@ -135,9 +140,11 @@ export const hasFreshLocalDestructuredCallback = (
       !isNoOpExpression(value, noOpOptions) &&
       !(
         isNodeOfType(value, "Identifier") &&
-        getRef(analysis, value)?.resolved?.defs.some(
-          (definition) => definition.type === "Parameter" && definition.node === factory,
-        )
+        (factory
+          ? getRef(analysis, value)?.resolved?.defs.some(
+              (definition) => definition.type === "Parameter" && definition.node === factory,
+            )
+          : isInertArgumentValue(value))
       )
     ) {
       return false;

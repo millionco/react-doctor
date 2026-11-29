@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -587,6 +587,218 @@ describe("react-builtins/rules-of-hooks — regressions: local non-hook use* cal
       `);
     expect(result.diagnostics).toHaveLength(1);
   });
+});
+
+describe("react-builtins/rules-of-hooks — CommonJS string utilities", () => {
+  const provider = `
+    const slash = "/";
+    const backslash = "\\\\";
+    function normalizeOnWindows(value) {
+      return value.split(backslash).join(slash);
+    }
+    function normalizeOnPosix(value) {
+      return value;
+    }
+    function onWindows() {
+      return process.platform === "win32" && !process.env["SHELL"];
+    }
+    const selected = onWindows() ? normalizeOnWindows : normalizeOnPosix;
+    module.exports = {
+      usePathFormat: Object.assign(selected, { cmd: normalizeOnWindows, shell: normalizeOnPosix }),
+    };
+  `;
+  const providerWithHook = provider.replace(
+    "return value;",
+    'return require("react").useState(value)[0];',
+  );
+
+  it.each([
+    { name: "a default CommonJS package", expectedDiagnostics: 0 },
+    { name: "an explicit CommonJS package", packageType: "commonjs", expectedDiagnostics: 0 },
+    {
+      name: "a passive declaration before the import",
+      consumerPrefix: 'const version = "1";\n',
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a string argument we cannot prove",
+      argument: "pattern",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a concatenation with unknown coercion",
+      argument: "pattern + suffix",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a template with unknown coercion",
+      argument: "`${pattern}`",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an identity-only utility",
+      argument: "pattern",
+      providerSource: provider.replace(
+        "return value.split(backslash).join(slash);",
+        "return value;",
+      ),
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a React Hook branch",
+      providerSource: providerWithHook,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an edit that preserves provider size and modification time",
+      updatedProvider: providerWithHook,
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a replacement export",
+      providerSource: provider + "\nmodule.exports.usePathFormat = useExternalHook;",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a locally shadowed Object.assign",
+      providerSource: "const Object = getObjectProvider();\n" + provider,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a shadowed CommonJS module object",
+      providerSource: "const module = { exports: {} };\n" + provider,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an ES module provider in a package without a type",
+      providerSource: provider + "\nexport {};",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a modified string operation",
+      providerSource: "String.prototype.split = useExternalHook;\n" + provider,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a competing extensionless provider",
+      extensionlessProvider: true,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a nearer ES module package",
+      providerPackageType: "module",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a shadowed loader",
+      consumerPrefix: "const require = getLoader();\n",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a competing require of the same cached export",
+      consumerPrefix: `
+        const formats = require("./utils/provider.js");
+        formats.usePathFormat = require("react").useState;
+      `,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an opaque dependency evaluated before capture",
+      consumerPrefix: 'require("./initialize");\n',
+      initializer: `
+        const formats = require("./utils/provider");
+        formats.usePathFormat = require("react").useState;
+      `,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an opaque dependency evaluated after capture",
+      consumerAfterCapture: 'require("./initialize");\n',
+      initializer: "module.exports = () => {};",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an opaque CommonJS wrapper argument use",
+      consumerPrefix: "configure(arguments);\n",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a native string operation reassigned through destructuring",
+      consumerAfterCapture: `
+        function replaceStringOperation(replacement) {
+          const { constructor: { prototype: operations } } = "";
+          [operations.split] = [replacement];
+        }
+      `,
+      expectedDiagnostics: 1,
+    },
+  ])(
+    "checks calls from $name",
+    ({
+      argument = "prefix + suffix",
+      consumerAfterCapture = "",
+      consumerPrefix = "",
+      expectedDiagnostics,
+      extensionlessProvider = false,
+      initializer,
+      packageType,
+      providerPackageType,
+      providerSource = provider,
+      updatedProvider,
+    }) => {
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "rules-of-hooks-commonjs-")));
+      try {
+        const providerDirectory = join(directory, "utils");
+        mkdirSync(providerDirectory);
+        writeFileSync(join(directory, "package.json"), JSON.stringify({ type: packageType }));
+        if (providerPackageType) {
+          writeFileSync(
+            join(providerDirectory, "package.json"),
+            JSON.stringify({ type: providerPackageType }),
+          );
+        }
+        const providerPath = join(providerDirectory, "provider.js");
+        const sourceLength = Math.max(providerSource.length, updatedProvider?.length ?? 0);
+        writeFileSync(providerPath, providerSource.padEnd(sourceLength));
+        if (initializer) writeFileSync(join(directory, "initialize.js"), initializer);
+        if (extensionlessProvider) {
+          writeFileSync(
+            join(providerDirectory, "provider"),
+            "module.exports = { usePathFormat: useExternalHook };",
+          );
+        }
+        const source = `
+          ${consumerPrefix}
+          const { usePathFormat } = require("./utils/provider");
+          ${consumerAfterCapture}
+          function createGlobber() {
+            const extension = "log";
+            const prefix = "events";
+            const suffix = \`.demo.\${extension}\`;
+            return {
+              search: async (pattern) => usePathFormat(${argument}),
+            };
+          }
+          module.exports = createGlobber;
+        `;
+        const filename = join(directory, "consumer.js");
+        writeFileSync(filename, source);
+        const lint = () => runRule(rulesOfHooks, source, { filename, forceJsx: false });
+        const stableTime = new Date(0);
+        if (updatedProvider) utimesSync(providerPath, stableTime, stableTime);
+        const result = lint();
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toHaveLength(expectedDiagnostics);
+        if (updatedProvider) {
+          writeFileSync(providerPath, updatedProvider.padEnd(sourceLength));
+          utimesSync(providerPath, stableTime, stableTime);
+          expect(lint().diagnostics).toHaveLength(1);
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("react-builtins/rules-of-hooks — regressions: same-named non-React useEffectEvent", () => {

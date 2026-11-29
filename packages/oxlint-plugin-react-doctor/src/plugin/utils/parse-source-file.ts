@@ -85,6 +85,10 @@ export interface ParseSourceTextInput {
   readonly shouldAttachParentReferences?: boolean;
 }
 
+interface ParseSourceFileOptions {
+  readonly fresh?: boolean;
+}
+
 export const parseSourceText = ({
   filename,
   sourceText,
@@ -125,6 +129,17 @@ const rememberParsedFile = (absoluteFilePath: string, entry: CacheEntry): void =
   }
 };
 
+const readParsedSourceFile = (absoluteFilePath: string): EsTreeNode | null => {
+  try {
+    return parseSourceText({
+      filename: absoluteFilePath,
+      sourceText: fs.readFileSync(absoluteFilePath, "utf8"),
+    });
+  } catch {
+    return null;
+  }
+};
+
 // Parses a file at `absoluteFilePath` and returns the program AST
 // with parent references attached, or null when the file is missing
 // / too large / .d.ts-only / fails to parse.
@@ -133,7 +148,10 @@ const rememberParsedFile = (absoluteFilePath: string, entry: CacheEntry): void =
 // when one of those changes. Cache lives for the lifetime of the
 // Node process, which matches the way oxlint runs a single batch
 // of files per process.
-export const parseSourceFile = (absoluteFilePath: string): EsTreeNode | null => {
+export const parseSourceFile = (
+  absoluteFilePath: string,
+  { fresh = false }: ParseSourceFileOptions = {},
+): EsTreeNode | null => {
   // Declaration files are constant-null regardless of the filesystem (absent,
   // present, any size — every branch below lands on `null`), so they are not
   // a dependency and record no probe. Everything else records its content
@@ -154,52 +172,20 @@ export const parseSourceFile = (absoluteFilePath: string): EsTreeNode | null => 
   if (!fileStat?.isFile()) return null;
   if (fileStat.size > CROSS_FILE_PARSE_MAX_BYTES) return null;
 
-  const cached = parseCache.get(absoluteFilePath);
+  const cached = fresh ? undefined : parseCache.get(absoluteFilePath);
   if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
     rememberParsedFile(absoluteFilePath, cached);
     return cached.program;
   }
 
-  // TypeScript declaration files are types-only — they have no
-  // runtime function bodies to analyse. Cache as miss so we don't
-  // retry parsing them on every cross-file lookup. All three
-  // declaration-file extensions are handled (`.d.ts`, `.d.mts`,
-  // `.d.cts`) so the ESM/CJS variants don't slip through.
-  if (
-    absoluteFilePath.endsWith(".d.ts") ||
-    absoluteFilePath.endsWith(".d.mts") ||
-    absoluteFilePath.endsWith(".d.cts")
-  ) {
+  const parsedProgram = isDeclarationFile ? null : readParsedSourceFile(absoluteFilePath);
+  if (!fresh) {
     rememberParsedFile(absoluteFilePath, {
       mtimeMs: fileStat.mtimeMs,
       size: fileStat.size,
-      program: null,
+      program: parsedProgram,
     });
-    return null;
   }
-
-  let sourceText: string;
-  try {
-    sourceText = fs.readFileSync(absoluteFilePath, "utf8");
-  } catch {
-    rememberParsedFile(absoluteFilePath, {
-      mtimeMs: fileStat.mtimeMs,
-      size: fileStat.size,
-      program: null,
-    });
-    return null;
-  }
-
-  const parsedProgram = parseSourceText({
-    filename: absoluteFilePath,
-    sourceText,
-  });
-
-  rememberParsedFile(absoluteFilePath, {
-    mtimeMs: fileStat.mtimeMs,
-    size: fileStat.size,
-    program: parsedProgram,
-  });
   return parsedProgram;
 };
 

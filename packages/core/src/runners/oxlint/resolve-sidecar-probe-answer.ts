@@ -24,8 +24,7 @@ export interface SidecarProbeAnswerResolver {
  *     (`contentHashByRelativePath`); everything else (package.json,
  *     tsconfig, ignored files) is hashed on demand.
  *   - `exists` — the existence class a module-resolution candidate probe
- *     sees: `"file"`, `"dir"`, or `"none"` (missing or an exotic entry —
- *     `statSync` follows symlinks, matching the resolvers).
+ *     sees, including the resolved path of a symbolic link.
  *
  * Answers are memoized per scan: the filesystem is frozen for the run, and
  * hot dependency paths (a barrel imported by hundreds of files, the shared

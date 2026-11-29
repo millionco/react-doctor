@@ -942,3 +942,31 @@ it("records the API Platform provider manifest", () => {
   const entry = writeFixtureFile("src/view.tsx", "export const View = () => null;");
   expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(manifest)).toBe(true);
 });
+
+it("tracks the deferred memo supplier, manifest and alternative module paths", () => {
+  const manifest = writeFixtureFile("package.json", JSON.stringify({ private: true }));
+  const factory = writeFixtureFile(
+    "src/schedule.ts",
+    "export function createTask(run) { let timer; return () => { timer = setTimeout(run); }; }",
+  );
+  const entry = writeFixtureFile(
+    "src/view.tsx",
+    `import { useMemo as memo } from "react";
+     import { createTask } from "./schedule";
+     export function View({ enabled }) {
+       const pending = memo(() => {
+         if (!enabled) return;
+         return createTask(() => {});
+       }, [enabled ? true : false]);
+     }`,
+  );
+  const cold = collectFor(entry, ["exhaustive-deps"]);
+  const warm = collectFor(entry, ["exhaustive-deps"]);
+  expect(cold?.contentPaths).toContain(factory);
+  expect(cold?.contentPaths).toContain(manifest);
+  expect(cold?.existencePaths).toContain(fixturePath("src/schedule.native.ts"));
+  expect(cold?.existencePaths).toContain(fixturePath("src/schedule.js"));
+  expect(cold?.existencePaths).toContain(entry);
+  expect(warm?.contentPaths).toEqual(cold?.contentPaths);
+  expect(warm?.existencePaths).toEqual(cold?.existencePaths);
+});

@@ -16,6 +16,7 @@ interface ResolvedTsconfig {
 }
 
 const TSCONFIG_FILE_NAMES = ["tsconfig.json", "jsconfig.json"];
+const PROJECT_CONFIG_FILE_NAMES = [...TSCONFIG_FILE_NAMES, "tsconfig.base.json"];
 
 const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -88,7 +89,7 @@ const parseTsconfigFile = (
     return null;
   }
   try {
-    const parsed: unknown = JSON.parse(stripJsonComments(sourceText));
+    const parsed: unknown = JSON.parse(stripJsonComments(sourceText.trimStart()));
     return isObjectRecord(parsed) ? parsed : null;
   } catch {
     return null;
@@ -332,10 +333,20 @@ const matchPathPattern = (source: string, pattern: string): string | null => {
   return null;
 };
 
-// Resolves a non-relative import `source` (e.g. `@/components/Search`)
-// through the nearest tsconfig/jsconfig `paths` + `baseUrl` to a
-// concrete file on disk, or null when no alias matches. Relative
-// imports are NOT handled here — callers resolve those first.
+export const hasConfiguredTsconfigImportResolution = (directory: string, source: string): boolean =>
+  PROJECT_CONFIG_FILE_NAMES.some((filename) => {
+    const config = parseTsconfigFile(path.join(directory, filename), []);
+    if (!config) return false;
+    if (Object.hasOwn(config, "extends")) return true;
+    const options = config.compilerOptions;
+    if (!isObjectRecord(options)) return false;
+    if (Object.hasOwn(options, "baseUrl")) return true;
+    return [...parsePathsField(options.paths).keys()].some(
+      (pattern) => matchPathPattern(source, pattern) !== null,
+    );
+  });
+
+// Resolves a non-relative import through the nearest tsconfig/jsconfig paths and baseUrl.
 export const resolveTsconfigAliasPath = (fromFilename: string, source: string): string | null => {
   const config = findNearestTsconfig(path.dirname(fromFilename));
   if (!config) return null;

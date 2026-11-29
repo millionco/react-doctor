@@ -18,6 +18,7 @@ import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { hasConfiguredReactImportOverride } from "../../utils/has-configured-react-import-override.js";
 import {
   chainCarriesRejectionHandler,
   isDefinitelyNonThenableValue,
@@ -28,6 +29,7 @@ import {
   subtreeContainsThrow,
 } from "../../utils/is-never-rejecting-expression.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
+import { isLocallyCancelledLoadingFinalizer } from "../../utils/is-locally-cancelled-loading-finalizer.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isProvenNonThrowingBuiltInCall } from "../../utils/is-proven-non-throwing-built-in-call.js";
@@ -3044,6 +3046,20 @@ const isFinalizerResetProvablyGuarded = (
   firstRiskyAwait: AwaitSite,
   context: RuleContext,
 ): boolean => {
+  if (
+    truthySets.length === 1 &&
+    isLocallyCancelledLoadingFinalizer(
+      functionNode,
+      truthySets[0].node,
+      resetNode,
+      protectingTry,
+      context.scopes,
+    ) &&
+    !hasConfiguredReactImportOverride(context.filename)
+  ) {
+    return true;
+  }
+
   const guards = collectFinalizerGuardExpressions(resetNode, protectingTry, context);
   return Boolean(
     guards &&

@@ -141,6 +141,50 @@ describe("createSidecarLintCache", () => {
     ).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "invalidates a persisted entry when a file link moves to an identical importer",
+    () => {
+      const cacheDirectory = makeCacheDir();
+      const rootDirectory = makeCacheDir();
+      const firstImporter = path.join(makeCacheDir(), "view.mjs");
+      const secondImporter = path.join(makeCacheDir(), "view.mjs");
+      const relativeLink = "importer.mjs";
+      const link = path.join(rootDirectory, relativeLink);
+      fs.writeFileSync(firstImporter, 'import "provider";');
+      fs.copyFileSync(firstImporter, secondImporter);
+      fs.symlinkSync(firstImporter, link, "file");
+
+      const createAnswers = () =>
+        createSidecarProbeAnswerResolver({ rootDirectory, contentHashByRelativePath: new Map() });
+      const before = createAnswers();
+      const writer = createSidecarLintCache(cacheDirectory, "physical-importer");
+      const fileKey = "src/page.tsx same-source";
+      const probeIds = [
+        writer.internProbe("exists", relativeLink, before.answerFor("exists", relativeLink)),
+        writer.internProbe("content", relativeLink, before.answerFor("content", relativeLink)),
+      ];
+      writer.store(fileKey, { probeIds, diagnostics: [diagnostic()] });
+      writer.persist();
+      const reopened = createSidecarLintCache(cacheDirectory, "physical-importer");
+      const cached = reopened.lookup(fileKey);
+      if (!cached) throw new Error("Expected a persisted cache entry");
+      expect(reopened.isReplayable(cached, before.answerFor)).toBe(true);
+
+      fs.unlinkSync(link);
+      fs.symlinkSync(secondImporter, link, "file");
+      const after = createAnswers();
+      expect(after.answerFor("content", relativeLink)).toBe(
+        before.answerFor("content", relativeLink),
+      );
+      expect(
+        createSidecarLintCache(cacheDirectory, "physical-importer").isReplayable(
+          cached,
+          after.answerFor,
+        ),
+      ).toBe(false);
+    },
+  );
+
   it("interns one record per distinct (kind, path, answer) across entries", () => {
     const cacheDir = makeCacheDir();
     const writer = createSidecarLintCache(cacheDir, "ruleset-1");

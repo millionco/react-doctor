@@ -2,4 +2,4 @@
 "react-doctor": patch
 ---
 
-Refresh cached framework diagnostics when a linked package moves to a different location, even when its files are unchanged.
+Invalidate cached lint results when a linked package moves or a file symlink is retargeted, even when the target files have identical contents.

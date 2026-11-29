@@ -55,6 +55,7 @@ import { getImportDeclarationForSymbol } from "../../utils/get-import-declaratio
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
 import { getNodeEndIndex } from "../../utils/get-node-end-index.js";
+import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
 import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getSymbolTypeAnnotation } from "../../utils/get-symbol-type-annotation.js";
@@ -63,6 +64,7 @@ import { isEarlyExitStatement } from "../../utils/is-early-exit-statement.js";
 import { isAstNode } from "../../utils/is-ast-node.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { getProvenDomEventTargetPrototypeOwnerNames } from "../../utils/is-proven-browser-api-receiver.js";
+import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
@@ -114,6 +116,20 @@ const NON_CALLABLE_ADD_LISTENER_CONSTRUCTOR_MODULE_NAMES: ReadonlySet<string> = 
   "react-native",
 ]);
 const REPLAYABLE_ITERATOR_COLLECTION_CACHE = new WeakMap<RuleContext, Map<number, string | null>>();
+const CLEANUP_REGISTRY_PROTOTYPE_ACCESS_BY_PROGRAM = new WeakMap<EsTreeNode, boolean>();
+const PROTOTYPE_ACCESS_NAMES = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "__defineGetter__",
+  "__defineSetter__",
+]);
 const REPLAY_ENTRY_DROPPING_ARRAY_METHOD_NAMES: ReadonlySet<string> = new Set([
   "pop",
   "shift",
@@ -6475,6 +6491,32 @@ const readSynchronousSingleCleanupCall = (
   return isNodeOfType(call, "CallExpression") && !call.optional ? call : null;
 };
 
+const hasUncertainCleanupRegistryMethods = (context: RuleContext): boolean => {
+  const program = context.scopes.rootScope.node;
+  const cached = CLEANUP_REGISTRY_PROTOTYPE_ACCESS_BY_PROGRAM.get(program);
+  if (cached !== undefined) return cached;
+  let hasUncertainMethods = false;
+  walkAst(program, (node) => {
+    if (hasUncertainMethods) return false;
+    if (
+      isNodeOfType(node, "MemberExpression") ||
+      (isNodeOfType(node, "Property") && isNodeOfType(node.parent, "ObjectPattern"))
+    ) {
+      const name = getResolvedStaticPropertyName(node, context.scopes, {
+        allowConstNumericLiteral: true,
+        stringifyNonStringLiterals: true,
+      });
+      hasUncertainMethods = name === null || PROTOTYPE_ACCESS_NAMES.has(name);
+    }
+    hasUncertainMethods ||= isProvenGlobalNamespaceReference(node, "Reflect", context.scopes);
+    if (isNodeOfType(node, "Identifier") && (node.name === "eval" || node.name === "Function")) {
+      hasUncertainMethods ||= context.scopes.isGlobalReference(node);
+    }
+  });
+  CLEANUP_REGISTRY_PROTOTYPE_ACCESS_BY_PROGRAM.set(program, hasUncertainMethods);
+  return hasUncertainMethods;
+};
+
 const resolveForwardedCleanupRegistry = (
   cleanupFunction: EsTreeNode,
   effectBody: EsTreeNode,
@@ -6759,6 +6801,7 @@ const cleanupRegistryReleasesUsage = (
   return (
     hasExhaustiveReplay ||
     (replayedCleanupReturns.length > 0 &&
+      !hasUncertainCleanupRegistryMethods(context) &&
       doMatchingNodesCoverEveryPathAfterUsage(
         resolveCleanupPathAnchor(usage.node, callback, context, usage),
         replayedCleanupReturns,

@@ -89,6 +89,26 @@ describe("effect-needs-cleanup with a forwarded listener registry replay", () =>
       "    disconnectors.push(userDisposer); const disconnectTiles =",
     ],
     [
+      "a replaced array replay method",
+      "    const disconnectors:",
+      "    Array.prototype.forEach = () => {}; const disconnectors:",
+    ],
+    [
+      "a replaced array append method",
+      "    const disconnectors:",
+      "    Array.prototype.push = () => 0; const disconnectors:",
+    ],
+    [
+      "a replaced replay method accessed through an array instance",
+      "    const disconnectors:",
+      "    const methods = Object.getPrototypeOf([]); methods.forEach = () => {}; const disconnectors:",
+    ],
+    [
+      "a replaced append method accessed through a destructured array prototype",
+      "    const disconnectors:",
+      "    const { __proto__: methods } = []; methods.push = () => 0; const disconnectors:",
+    ],
+    [
       "a conditional stored disposer",
       'disconnectors.push(() => tile.removeEventListener("activate", onActivation));',
       'disconnectors.push(() => { if (ready) tile.removeEventListener("activate", onActivation); });',

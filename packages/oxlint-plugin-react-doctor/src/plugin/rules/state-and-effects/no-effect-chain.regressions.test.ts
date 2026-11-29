@@ -5040,3 +5040,84 @@ describe("no-effect-chain — regressions", () => {
     expect(result.diagnostics).toEqual([]);
   });
 });
+
+describe("record field dependencies in effect chains", () => {
+  const checkRecordFieldDependency = ({
+    initial = '{ selected: "start", count: 0 }',
+    update = "previous => ({ ...previous, count: source })",
+    dependency = "model.selected",
+    setup = "",
+    writerPrelude = "",
+    writerParameters = "",
+    moduleCode = "",
+  } = {}): RunRuleResult =>
+    runRule(
+      noEffectChain,
+      `import { useEffect, useState } from "react";
+      ${moduleCode}
+      function Widget({ source, notify, defaults }) {
+        const [model, setModel] = useState(${initial});
+        const [result, setResult] = useState(null);
+        ${setup}
+        useEffect((${writerParameters}) => { ${writerPrelude} setModel(${update}); }, [source]);
+        useEffect(() => setResult(model.selected), [${dependency}]);
+        return <div>{result}{model.selected}</div>;
+      }`,
+    );
+
+  it.each([
+    {},
+    { update: 'previous => ({ ...previous, ["count"]: source })' },
+    { setup: "const reset = () => setModel({ selected: source, count: 0 });" },
+  ])("skips an effect that only replaces an unrelated own field (%j)", (options) => {
+    expect(checkRecordFieldDependency(options).diagnostics).toHaveLength(0);
+  });
+
+  it("keeps an edge from another writer that changes the dependency", () => {
+    const result = checkRecordFieldDependency({
+      setup: "useEffect(() => setModel({ selected: source, count: 0 }), [source]);",
+    });
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    { dependency: "model" },
+    { dependency: "model.count" },
+    { dependency: "model.selected, model" },
+    { initial: "{ get selected() { return notify(); }, count: 0 }" },
+    { initial: '{ ...defaults, selected: "start" }' },
+    { initial: "{ count: 0 }" },
+    { setup: "notify(model);" },
+    { setup: "eval(source);" },
+    {
+      moduleCode: "declare const sourceCount: number;",
+      setup:
+        "Object.defineProperty(globalThis, 'sourceCount', { get() { setModel({ selected: source, count: 0 }); return 0; } });",
+      update: "previous => ({ ...previous, count: sourceCount })",
+    },
+    { setup: "notify(setModel);" },
+    { setup: "model.selected = source;" },
+    { setup: "model.reconfigure();" },
+    { setup: "model.reconfigure`options`;" },
+    { setup: "const reset = () => setModel(defaults);" },
+    { update: "previous => ({ ...previous, ...defaults })" },
+    { update: "previous => ({ ...previous, [source]: 1 })" },
+    { update: "previous => ({ ...previous, count: notify(previous) })" },
+    {
+      setup: "const reset = () => setModel({ selected: source, count: 0 });",
+      update: "previous => ({ ...previous, count: reset() })",
+    },
+    {
+      setup:
+        "const bridge = { get value() { setModel({ selected: source, count: 0 }); return 0; } };",
+      writerPrelude: "void bridge.value;",
+    },
+    {
+      setup: "const reset = () => setModel({ selected: source, count: 0 });",
+      writerParameters: "_unused = reset()",
+    },
+    { update: "previous => ({ ...previous, selected: source })" },
+  ])("keeps the warning when the field is not proven stable (%j)", (options) => {
+    expect(checkRecordFieldDependency(options).diagnostics).toHaveLength(1);
+  });
+});

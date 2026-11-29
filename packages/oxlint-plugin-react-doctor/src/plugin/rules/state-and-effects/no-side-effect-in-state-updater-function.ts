@@ -29,6 +29,7 @@ import { findTransparentExpressionRoot } from "../../utils/find-transparent-expr
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
 import { getDirectUnreassignedInitializer } from "../../utils/get-direct-unreassigned-initializer.js";
 import { getFiniteStaticStringValues } from "../../utils/get-finite-static-string-values.js";
+import { getOwnedReduceAccumulatorWrites } from "../../utils/get-owned-reduce-accumulator-writes.js";
 import { getPropertyDescriptorValue } from "../../utils/get-property-descriptor-value.js";
 import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
@@ -2262,6 +2263,10 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
           context,
         );
         const executedFunctions = executedFunctionAnalysis.functions;
+        const privateReduceWrites = getOwnedReduceAccumulatorWrites(
+          updaterFunction,
+          context.scopes,
+        );
         for (const executedFunction of executedFunctions) {
           const functionCfg = context.cfg.cfgFor(executedFunction);
           walkOwnFunctionScope(executedFunction, (child: EsTreeNode) => {
@@ -2273,7 +2278,7 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
               executedFunctions,
               context,
             );
-            if (propertyWrite) {
+            if (propertyWrite && !privateReduceWrites.has(propertyWrite)) {
               if (!reportedSideEffectNodes.has(propertyWrite)) {
                 reportedSideEffectNodes.add(propertyWrite);
                 context.report({ node: propertyWrite, message: MESSAGE });

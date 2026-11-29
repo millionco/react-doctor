@@ -1,11 +1,15 @@
 import type { EsTreeNode } from "./es-tree-node.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 
-export const getRuntimeStaticDependencySource = (statement: EsTreeNode): string | null => {
+export const getRuntimeStaticDependencySource = (
+  statement: EsTreeNode,
+  { verbatimModuleSyntax = false }: { verbatimModuleSyntax?: boolean } = {},
+): string | null => {
   if (isNodeOfType(statement, "ImportDeclaration")) {
     if (
       statement.importKind === "type" ||
-      (statement.specifiers.length > 0 &&
+      (!verbatimModuleSyntax &&
+        statement.specifiers.length > 0 &&
         statement.specifiers.every(
           (specifier) =>
             isNodeOfType(specifier, "ImportSpecifier") && specifier.importKind === "type",
@@ -17,7 +21,8 @@ export const getRuntimeStaticDependencySource = (statement: EsTreeNode): string 
     if (
       statement.exportKind === "type" ||
       !statement.source ||
-      (statement.specifiers.length > 0 &&
+      (!verbatimModuleSyntax &&
+        statement.specifiers.length > 0 &&
         statement.specifiers.every(
           (specifier) =>
             isNodeOfType(specifier, "ExportSpecifier") && specifier.exportKind === "type",

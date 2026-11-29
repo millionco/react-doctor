@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import * as fs from "node:fs";
 
 // Shared by the sidecar resolver and pooled collectors. Directory probes
@@ -10,9 +10,7 @@ export const classifyExistenceAnswer = (absolutePath: string): string => {
     if (stat.isFile()) return "file";
     if (stat.isDirectory()) {
       try {
-        const locationHash = createHash("sha256")
-          .update(fs.realpathSync(absolutePath))
-          .digest("hex");
+        const locationHash = hash("sha256", fs.realpathSync(absolutePath), "hex");
         return `dir:${locationHash}`;
       } catch {
         return "dir:unresolved";

@@ -212,6 +212,147 @@ describe("default behavior: respect additional ignore-file sources", () => {
   });
 });
 
+describe("workspace file ignores", () => {
+  it.each([true, false])(
+    "applies workspace and package patterns (explicit: %s)",
+    async (explicit) => {
+      const packageDirectoryName =
+        explicit && process.platform !== "win32" ? "member?tools" : "member";
+      const packagePattern = packageDirectoryName.replace("?", "\\?");
+      const workspace = setupReactProject(tempRoot, `workspace-patterns-${explicit}`, {
+        packageJsonExtras: { workspaces: ["packages/*"] },
+        files: {
+          ".prettierignore": [
+            "compiled/",
+            "/src/root-only.tsx",
+            `/packages/${packagePattern}/src/root-anchored.tsx`,
+            "*.generated.tsx",
+            "ordered.tsx",
+            "!ordered.tsx",
+            "ordered.tsx",
+            "\\!literal.tsx",
+          ].join("\n"),
+          ".gitattributes": `packages/${packagePattern}/shipped/** linguist-vendored\n`,
+          "packages/.oxlintignore": `/${packagePattern}/src/intermediate.tsx\n`,
+        },
+      });
+      const filePaths = [
+        "src/compiled/bundle.tsx",
+        "src/compiled/rescue.tsx",
+        "src/root-only.tsx",
+        "src/root-anchored.tsx",
+        "src/local-anchored.tsx",
+        "src/keep.generated.tsx",
+        "src/skip.generated.tsx",
+        "src/ordered.tsx",
+        "src/!literal.tsx",
+        "src/#local-literal.tsx",
+        "src/local-compiled/skip.tsx",
+        "src/intermediate.tsx",
+        "src/a.tsx",
+        "src/b.tsx",
+        "shipped/vendored.tsx",
+      ];
+      const packageDirectory = setupReactProject(workspace, `packages/${packageDirectoryName}`, {
+        packageJsonExtras: { name: "workspace-member" },
+        files: {
+          ...Object.fromEntries(filePaths.map((filePath) => [filePath, DERIVED_STATE_SOURCE])),
+          ".oxlintignore": [
+            "\uFEFF!/src/keep.generated.tsx",
+            "!/src/compiled/rescue.tsx",
+            "/src/local-anchored.tsx",
+            "/src/[!a].tsx",
+            "\\#local-literal.tsx",
+            "local-compiled/ ",
+            "  ",
+            "/ ",
+          ].join("\n"),
+        },
+      });
+
+      const diagnostics = await runOxlint({
+        rootDirectory: packageDirectory,
+        project: buildTestProject({ rootDirectory: packageDirectory }),
+        includePaths: explicit ? filePaths : undefined,
+        respectInlineDisables: explicit,
+      });
+      expect(
+        diagnostics
+          .filter((diagnostic) => diagnostic.rule === "no-derived-state-effect")
+          .map((diagnostic) => diagnostic.filePath)
+          .sort(),
+      ).toEqual(["src/a.tsx", "src/keep.generated.tsx", "src/root-only.tsx"]);
+    },
+  );
+
+  it("stops inheritance at a nested checkout", async () => {
+    const workspace = setupReactProject(tempRoot, "workspace-checkout-boundary", {
+      packageJsonExtras: { workspaces: ["packages/*"] },
+      files: { ".prettierignore": "compiled/\n" },
+    });
+    const packageDirectory = setupReactProject(workspace, "packages/member", {
+      files: { "src/compiled/component.tsx": DERIVED_STATE_SOURCE },
+    });
+    fs.mkdirSync(path.join(packageDirectory, ".git"));
+
+    const diagnostics = await runOxlint({
+      rootDirectory: packageDirectory,
+      project: buildTestProject({ rootDirectory: packageDirectory }),
+      includePaths: ["src/compiled/component.tsx"],
+    });
+    expect(diagnostics.some((diagnostic) => diagnostic.rule === "no-derived-state-effect")).toBe(
+      true,
+    );
+  });
+
+  it("rereads workspace ignores before replaying cached diagnostics", async () => {
+    const workspace = setupReactProject(tempRoot, "workspace-ignore-cache", {
+      packageJsonExtras: { workspaces: ["packages/*"] },
+    });
+    const packageDirectory = setupReactProject(workspace, "packages/member", {
+      files: { "src/compiled/component.tsx": DERIVED_STATE_SOURCE },
+    });
+    const run = async () =>
+      (
+        await runOxlint({
+          rootDirectory: packageDirectory,
+          project: buildTestProject({ rootDirectory: packageDirectory }),
+          includePaths: ["src/compiled/component.tsx"],
+          perFileLintCacheEnabled: true,
+        })
+      ).filter((diagnostic) => diagnostic.rule === "no-derived-state-effect");
+
+    const before = await run();
+    expect(before).toHaveLength(1);
+    expect(await run()).toEqual(before);
+    const ignorePath = path.join(workspace, ".prettierignore");
+    fs.writeFileSync(ignorePath, "compiled/\n");
+    expect(await run()).toEqual([]);
+    fs.unlinkSync(ignorePath);
+    expect(await run()).toEqual(before);
+  });
+
+  it("keeps an unlisted nested package independent of workspace ignores", async () => {
+    const workspace = setupReactProject(tempRoot, "workspace-unlisted-package", {
+      packageJsonExtras: { workspaces: ["packages/*"] },
+      files: { "packages/member/fixtures/.oxlintignore": "*\n" },
+    });
+    setupReactProject(workspace, "packages/member");
+    const packageDirectory = setupReactProject(workspace, "packages/member/fixtures/demo", {
+      files: { "src/example.tsx": DERIVED_STATE_SOURCE },
+    });
+
+    const diagnostics = await runOxlint({
+      rootDirectory: packageDirectory,
+      project: buildTestProject({ rootDirectory: packageDirectory }),
+      includePaths: ["src/example.tsx"],
+    });
+    expect(diagnostics.some((diagnostic) => diagnostic.rule === "no-derived-state-effect")).toBe(
+      true,
+    );
+  });
+});
+
 describe("audit mode: respectInlineDisables=false neutralizes suppressions", () => {
   it("re-flags a diagnostic that was suppressed by `// oxlint-disable-next-line`", async () => {
     const projectDir = setupCase("audit-oxlint-disable", {

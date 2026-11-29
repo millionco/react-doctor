@@ -749,34 +749,35 @@ export const runInspect = <HooksR = never>(
     // short of N even though every file was scanned (issue #815). Resolve the
     // full total now and carry it into the maintainability label so
     // "scanned N files" stays visible for the whole scan.
+    const lintFileCoverage = lintFileCoverageState.value;
     const candidateFiles =
-      lintFileCoverageState.value === null
+      lintFileCoverage === null
         ? []
         : [
             ...new Set(
-              lintFileCoverageState.value.candidateFiles.map((filePath) =>
+              lintFileCoverage.candidateFiles.map((filePath) =>
                 toNormalizedRelativePath(filePath, scanDirectory),
               ),
             ),
           ];
     const analyzedFiles =
-      lintFileCoverageState.value === null
+      lintFileCoverage === null
         ? []
         : [
             ...new Set(
-              lintFileCoverageState.value.analyzedFiles.map((filePath) =>
+              lintFileCoverage.analyzedFiles.map((filePath) =>
                 toNormalizedRelativePath(filePath, scanDirectory),
               ),
             ),
           ].sort();
     const totalFileCount =
-      candidateFiles.length ||
-      lastReportedTotalFileCount ||
-      (lintIncludePaths?.length ?? project.sourceFileCount);
+      lintFileCoverage === null
+        ? lastReportedTotalFileCount || (lintIncludePaths?.length ?? project.sourceFileCount)
+        : candidateFiles.length;
     const scannedFilePaths = input.suppressScanSummary
-      ? candidateFiles.length > 0
-        ? candidateFiles.map((filePath) => path.resolve(scanDirectory, filePath))
-        : fallbackScannedFilePaths
+      ? lintFileCoverage === null
+        ? fallbackScannedFilePaths
+        : candidateFiles.map((filePath) => path.resolve(scanDirectory, filePath))
       : [];
     const scannedFilesLabel = `${totalFileCount} ${totalFileCount === 1 ? "file" : "files"}`;
 

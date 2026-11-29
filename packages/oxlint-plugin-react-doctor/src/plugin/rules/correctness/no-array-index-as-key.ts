@@ -4,6 +4,7 @@ import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-read
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
 import { isPrimitiveAccumulator } from "../../utils/is-primitive-accumulator.js";
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
+import { isPositionOnlyTextReplacement } from "../../utils/is-position-only-text-replacement.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { findEnclosingClass } from "../../utils/find-enclosing-class.js";
@@ -1973,6 +1974,7 @@ export const noArrayIndexAsKey = defineRule({
         if (
           indexUse.binding.iteratorCall &&
           (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
+            isPositionOnlyTextReplacement(indexUse.binding.iteratorCall, node, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context))
         )
           return;

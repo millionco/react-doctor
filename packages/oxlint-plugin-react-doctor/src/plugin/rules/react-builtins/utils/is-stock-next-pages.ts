@@ -31,6 +31,7 @@ import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { walkAst } from "../../../utils/walk-ast.js";
 
 const PAGE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js"];
+const CUSTOM_ERROR_PAGE = "_error";
 const BUILD_CONFIGURATION_FILES = [
   "next.config.mjs",
   "next.config.ts",
@@ -571,11 +572,15 @@ export const hasStockNextPagesRouter = (filename: string | undefined): boolean =
   const extension = path.extname(filename);
   const filenameStem = path.basename(filename, extension);
   routeSegments[routeSegments.length - 1] = filenameStem;
+  // Next loads the root _error page through the Pages Router's component
+  // renderer. Other underscore-prefixed segments keep the ordinary guard.
+  const isCustomErrorPage = routeSegments.length === 1 && filenameStem === CUSTOM_ERROR_PAGE;
   if (
     routeSegments[0] === "api" ||
-    !routeSegments.every(
-      (segment) => ROUTE_SEGMENT.test(segment) || SIMPLE_DYNAMIC_SEGMENT.test(segment),
-    )
+    (!isCustomErrorPage &&
+      !routeSegments.every(
+        (segment) => ROUTE_SEGMENT.test(segment) || SIMPLE_DYNAMIC_SEGMENT.test(segment),
+      ))
   )
     return false;
 
@@ -751,10 +756,23 @@ export const getStockNextPagesComponent = (
   if (!page || !isFunctionLike(page) || page.async || page.generator) return null;
   const bindings = getFunctionBindingSymbols(page, scopes);
   const [binding] = bindings;
+  const filenameStem = path.basename(filename, path.extname(filename));
+  const isCustomErrorPage = filenameStem === CUSTOM_ERROR_PAGE;
+  const hasCustomErrorPageName = isCustomErrorPage && binding?.name === CUSTOM_ERROR_PAGE;
+  // A named function can have a separate self binding in its own scope.
+  // A reference there is another possible path to an ordinary call.
+  const hasPageSelfReference =
+    isCustomErrorPage &&
+    scopes
+      .ownScopeFor(page)
+      ?.symbols.some((symbol) => symbol.declarationNode === page && symbol.references.length > 0);
   if (
     bindings.length !== 1 ||
     !binding ||
-    !/^[a-z]/.test(binding.name) ||
+    (!hasCustomErrorPageName && !/^[a-z]/.test(binding.name)) ||
+    (isCustomErrorPage &&
+      binding.scope.symbols.some((symbol) => symbol !== binding && symbol.name === binding.name)) ||
+    hasPageSelfReference ||
     isReactHookName(binding.name) ||
     (binding.kind !== "const" && binding.kind !== "function") ||
     !binding.references.every(

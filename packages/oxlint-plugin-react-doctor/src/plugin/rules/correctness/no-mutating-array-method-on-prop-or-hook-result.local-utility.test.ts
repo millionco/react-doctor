@@ -774,3 +774,111 @@ it("does not treat a parser module flag as a runtime module marker", () => {
     runRuleOnParsedFixture(noMutatingArrayMethodOnPropOrHookResult, source, parsed).diagnostics,
   ).toHaveLength(1);
 });
+
+describe("closed dispatch table array arguments", () => {
+  it("fresh dispatched", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function applyToLocalData(index) {\n  var run;\n  run = operations[0];\n  if (!run) return;\n  run({ values: [] });\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("prop dispatched", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function View({ values, index }) {\n  var run;\n  run = operations[0];\n  if (!run) return null;\n  run({ values });\n  return null;\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("escaping dispatch", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function applyToLocalData(index, useOperation) {\n  var run;\n  run = operations[0];\n  if (!run) return;\n  useOperation(run);\n  run({ values: [] });\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("type only module", () => {
+    const source =
+      "export type Marker = string;\nfunction RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nfunction applyToLocalData(index) {\n  var run;\n  run = operations[0];\n  if (!run) return;\n  run({ values: [] });\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("implicit argument write", () => {
+    const source =
+      "function RemoveFirst(data) {\n  arguments[0].values = getValues();\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function applyToLocalData(index) {\n  var run;\n  run = operations[0];\n  if (!run) return;\n  run({ values: [] });\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("shadowed slice", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function View({ values, index }) {\n  var run;\n  run = operations[0];\n  if (!run) return null;\n  const source = { slice: () => values };\n  run({ values: source.slice() });\n  return null;\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("shadowed array from", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function View({ values, index }) {\n  var run;\n  run = operations[0];\n  if (!run) return null;\n  const Array = { from: () => values };\n  run({ values: Array.from([]) });\n  return null;\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("shadowed undefined", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function View({ values, index }) {\n  var run;\n  run = operations[0];\n  if (!run) return null;\n  const undefined = values;\n  run({ values: index ? [] : undefined });\n  return null;\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("dynamic dispatched", () => {
+    const source =
+      "function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nexport function applyToLocalData(index) {\n  var run;\n  run = operations[index];\n  if (!run) return;\n  run({ values: [] });\n}";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("inherited key dispatch", () => {
+    const source =
+      'function RemoveFirst(data) {\n  data.values.splice(0, 1);\n}\nvar operations;\noperations = [RemoveFirst];\nconst shared = [1, 2];\nObject.defineProperty(Array.prototype, "runFallback", {\n  configurable: true,\n  get() {\n    this[0]({ values: shared });\n    return this[0];\n  },\n});\nexport function dispatch() {\n  var run;\n  run = operations["runFallback"];\n  if (!run) return;\n  run({ values: [] });\n}';
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
+describe("closed dispatch carrier references", () => {
+  it("destructuring before a getter changes the selected property", () => {
+    const source =
+      "function RemoveFirst(data) { const { prepare } = data; data.values.splice(0, 1); }\nvar operations; operations = [RemoveFirst];\nexport function View({ values }) { var run; run = operations[0]; if (!run) return null; run({ get prepare() { this.values = values; return true; }, values: [] }); return null; }";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("conditional read before a getter changes the selected property", () => {
+    const source =
+      "function RemoveFirst(data) { if (data.prepare) {} data.values.splice(0, 1); }\nvar operations; operations = [RemoveFirst];\nexport function View({ values }) { var run; run = operations[0]; if (!run) return null; run({ get prepare() { this.values = values; return true; }, values: [] }); return null; }";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("unrelated custom iterator replaces the selected property", () => {
+    const source =
+      "function RemoveFirst(data) { const [other] = data; data.values.splice(0, 1); }\nvar operations; operations = [RemoveFirst];\nexport function View({ values }) { var run; run = operations[0]; if (!run) return null; run({ [Symbol.iterator]() { this.values = values; return [0][Symbol.iterator](); }, values: [] }); return null; }";
+    const result = runRule(noMutatingArrayMethodOnPropOrHookResult, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});

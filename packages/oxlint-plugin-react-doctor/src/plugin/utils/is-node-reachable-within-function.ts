@@ -7,10 +7,13 @@ const readLiteralTruthiness = (node: EsTreeNode): boolean | null => {
   return "regex" in node || Boolean(node.value);
 };
 
-export const isInsideStaticallyUnreachableBranch = (node: EsTreeNode): boolean => {
+export const isInsideStaticallyUnreachableBranch = (
+  node: EsTreeNode,
+  boundary?: EsTreeNode,
+): boolean => {
   let child = node;
   let parent = node.parent;
-  while (parent) {
+  while (parent && parent !== boundary) {
     if (isNodeOfType(parent, "IfStatement") && isNodeOfType(parent.test, "Literal")) {
       if (parent.test.value === false && parent.consequent === child) return true;
       if (parent.test.value === true && parent.alternate === child) return true;

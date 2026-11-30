@@ -10,7 +10,10 @@ import { getDirectConstInitializer } from "../../utils/get-direct-const-initiali
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { hasEnclosingTypeParameterNamed } from "../../utils/has-enclosing-type-parameter-named.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
-import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
+import {
+  isInsideStaticallyUnreachableBranch,
+  isNodeReachableWithinFunction,
+} from "../../utils/is-node-reachable-within-function.js";
 import { isOutsideAllFunctions } from "../../utils/is-outside-all-functions.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
@@ -1266,6 +1269,41 @@ const areAllResetStateReadsHiddenUntilReset = (
   );
 };
 
+// Use local syntax for the census. The CFG does not route every abrupt
+// completion through finally and cannot always distinguish switch/loop exits.
+const isStaticallyUnreachableResetCall = (call: EsTreeNode): boolean => {
+  const owner = findEnclosingFunction(call);
+  if (!owner) return false;
+  if (isInsideStaticallyUnreachableBranch(call, owner)) return true;
+
+  let child = call;
+  for (let parent = child.parent; parent && parent !== owner; parent = parent.parent) {
+    const siblings = isNodeOfType(parent, "BlockStatement")
+      ? parent.body
+      : isNodeOfType(parent, "SwitchCase")
+        ? parent.consequent
+        : null;
+    const childIndex = siblings?.findIndex((statement) => statement === child) ?? -1;
+    if (
+      siblings &&
+      childIndex > 0 &&
+      siblings
+        .slice(0, childIndex)
+        .some(
+          (statement) =>
+            isNodeOfType(statement, "ReturnStatement") ||
+            isNodeOfType(statement, "ThrowStatement") ||
+            isNodeOfType(statement, "BreakStatement") ||
+            isNodeOfType(statement, "ContinueStatement"),
+        )
+    ) {
+      return true;
+    }
+    child = parent;
+  }
+  return false;
+};
+
 const findPropUsedToResetAllState = (
   analysis: ProgramAnalysis,
   context: RuleContext,
@@ -1278,22 +1316,25 @@ const findPropUsedToResetAllState = (
   // A setter that only runs inside a listener / observer / subscription
   // callback fires on that event, not when the prop changes — only
   // synchronous setter calls are the reset-on-prop-change shape.
+  const forwardedWritesByReference = new Map<Reference, ResolvedStateWriteSite>();
+  const reachableEffectFnRefs = effectFnRefs.filter((ref) => {
+    const forwardedWrite = getForwardedSetterWrite(analysis, context, ref);
+    const call = forwardedWrite?.node ?? getCallExpr(ref);
+    if (call && isStaticallyUnreachableResetCall(call)) return false;
+    if (forwardedWrite) forwardedWritesByReference.set(ref, forwardedWrite);
+    return true;
+  });
   const stateSetterVariablesByReference = new Map<Reference, Reference["resolved"]>(
-    effectFnRefs.map((reference) => [
+    reachableEffectFnRefs.map((reference) => [
       reference,
       resolveStateSetterReference(analysis, reference)?.resolved ?? null,
     ]),
   );
-  const forwardedWritesByReference = new Map<Reference, ResolvedStateWriteSite>();
-  for (const ref of effectFnRefs) {
-    const forwardedWrite = getForwardedSetterWrite(analysis, context, ref);
-    if (forwardedWrite) forwardedWritesByReference.set(ref, forwardedWrite);
-  }
   const isSyncSetterWrite = (ref: Reference): boolean =>
     isSyncStateSetterCall(analysis, ref, effectFn) ||
     (forwardedWritesByReference.has(ref) &&
       isSynchronous(ref.identifier as unknown as EsTreeNode, effectFn));
-  const stateSetterRefs = effectFnRefs.filter(isSyncSetterWrite);
+  const stateSetterRefs = reachableEffectFnRefs.filter(isSyncSetterWrite);
   if (stateSetterRefs.length === 0) return null;
 
   const allResetToInitial = stateSetterRefs.every((ref) =>
@@ -1323,7 +1364,7 @@ const findPropUsedToResetAllState = (
   // inline-source-preview / inline-composition-preview in the delta audit.
   const isEveryResetReloadedAsync = stateSetterRefs.every(
     (setterRef) =>
-      effectFnRefs.some(
+      reachableEffectFnRefs.some(
         (otherRef) =>
           otherRef !== setterRef &&
           stateSetterVariablesByReference.get(otherRef) ===
@@ -1331,7 +1372,13 @@ const findPropUsedToResetAllState = (
           (Boolean(getCallExpr(otherRef)) || forwardedWritesByReference.has(otherRef)) &&
           !isSyncSetterWrite(otherRef),
       ) ||
-      effectInvokesAsyncSetterReloadHelper(analysis, context, effectFnRefs, effectFn, setterRef),
+      effectInvokesAsyncSetterReloadHelper(
+        analysis,
+        context,
+        reachableEffectFnRefs,
+        effectFn,
+        setterRef,
+      ),
   );
   if (isEveryResetReloadedAsync) return null;
 

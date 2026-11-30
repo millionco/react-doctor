@@ -598,6 +598,23 @@ const diagnosticsFor = (fixture: ContinuationFixture, useHostWrapper = false): n
 };
 
 describe("closed native wait continuation certificate", () => {
+  it.each([
+    ['const label = "ready";', 0],
+    ["declare const label: string;", 1],
+  ])(
+    "checks deeply nested JSX without accepting an ambient binding: %s",
+    (declaration, warnings) => {
+      const fixture = createFixture(`${freshBarrier} setStatus("ready");`);
+      const depth = 40;
+      const jsx = `${"<section>".repeat(depth)}{label}${"</section>".repeat(depth)}`;
+      fixture.source += `
+${declaration}
+export const Header = () => ${jsx};`;
+      fs.writeFileSync(fixture.filename, fixture.source);
+      expect(diagnosticsFor(fixture)).toBe(warnings);
+    },
+  );
+
   it.each([false, true])(
     "inventories the project once across multiple effects, rejected role: %s",
     (rejectRole) => {

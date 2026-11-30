@@ -22,22 +22,38 @@ const hasRuntimeDeclarationAncestry = (node: EsTreeNode, program: EsTreeNode): b
   return false;
 };
 
+const erasedPositionsByProgram = new WeakMap<EsTreeNode, WeakMap<EsTreeNode, boolean | null>>();
+
 const isErasedReferencePosition = (node: EsTreeNode, program: EsTreeNode): boolean | null => {
+  let positions = erasedPositionsByProgram.get(program);
+  if (!positions) {
+    positions = new WeakMap([[program, false]]);
+    erasedPositionsByProgram.set(program, positions);
+  }
+  const pending = new Set<EsTreeNode>();
+  let result: boolean | null = null;
   let ancestor: EsTreeNode | null | undefined = node;
-  for (let depth = 0; depth < NATIVE_DELAY_MAX_SCOPE_ANCESTRY_DEPTH; depth += 1) {
-    if (!ancestor) return null;
-    if (ancestor === program) return false;
+  while (ancestor && !pending.has(ancestor)) {
+    const cached = positions.get(ancestor);
+    if (cached !== undefined) {
+      result = cached;
+      break;
+    }
+    pending.add(ancestor);
     if (
       isNodeOfType(ancestor, "TSInterfaceDeclaration") ||
       isNodeOfType(ancestor, "TSTypeAliasDeclaration") ||
       ("declare" in ancestor && ancestor.declare) ||
       (isNodeOfType(ancestor, "ExportSpecifier") && ancestor.exportKind === "type") ||
       (isNodeOfType(ancestor, "ExportNamedDeclaration") && ancestor.exportKind === "type")
-    )
-      return true;
+    ) {
+      result = true;
+      break;
+    }
     ancestor = ancestor.parent;
   }
-  return null;
+  for (const visited of pending) positions.set(visited, result);
+  return result;
 };
 
 const hasSupportedVariableHoisting = (node: EsTreeNode, program: EsTreeNode): boolean => {

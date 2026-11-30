@@ -1,0 +1,69 @@
+// rule: no-set-state-after-await-in-effect
+// weakness: framework-gating
+// source: synthetic project-aware regression
+const label = "ready";
+export const Header = () => (
+  <div>
+    {
+      <div>
+        {
+          <div>
+            {
+              <div>
+                {
+                  <div>
+                    {
+                      <div>
+                        {
+                          <div>
+                            {
+                              <div>
+                                {
+                                  <div>
+                                    {
+                                      <div>
+                                        {
+                                          <div>
+                                            {
+                                              <div>
+                                                {
+                                                  <div>
+                                                    {
+                                                      <div>
+                                                        {
+                                                          <div>
+                                                            {
+                                                              <div>
+                                                                {<div>{<div>{label}</div>}</div>}
+                                                              </div>
+                                                            }
+                                                          </div>
+                                                        }
+                                                      </div>
+                                                    }
+                                                  </div>
+                                                }
+                                              </div>
+                                            }
+                                          </div>
+                                        }
+                                      </div>
+                                    }
+                                  </div>
+                                }
+                              </div>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+);

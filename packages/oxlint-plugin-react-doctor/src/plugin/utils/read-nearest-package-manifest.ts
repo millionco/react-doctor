@@ -21,6 +21,11 @@ export interface PackageManifest {
   module?: unknown;
   exports?: unknown;
   workspaces?: unknown;
+  browser?: unknown;
+  overrides?: unknown;
+  resolutions?: unknown;
+  pnpm?: unknown;
+  engines?: Record<string, unknown>;
   private?: unknown;
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;

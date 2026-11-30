@@ -334,6 +334,64 @@ export function useEditor(enabled) {
     expect(lookup()).toBeNull();
   });
 
+  it("invalidates Node timer results when ignored nested runtime inputs change", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "node-timer-closure", {
+      packageJsonExtras: { private: true, engines: { node: ">=22" } },
+      files: {
+        ".gitignore": "/src/polling/package.json\n/src/polling/rollup.config.mjs\n",
+        "src/polling/App.tsx": String.raw`import { setInterval } from "node\x3atimers";
+import { useLayoutEffect as usePollingLayout } from "react";
+export function App() {
+  usePollingLayout(() => {
+    const timer = setInterval(() => refresh(), 1000);
+    return () => timer[Symbol.dispose]();
+  }, []);
+  return null;
+}`,
+      },
+    });
+    const pollingDirectory = path.join(projectDirectory, "src", "polling");
+    const nestedManifest = path.join(pollingDirectory, "package.json");
+    const nestedConfig = path.join(pollingDirectory, "rollup.config.mjs");
+    const supportedManifest = '{"engines":{"node":">=22"}}';
+    fs.writeFileSync(nestedManifest, supportedManifest);
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const payload = basePayload(projectDirectory, { analyzedFiles: ["src/polling/App.tsx"] });
+    const store = () => createScanResultCache(projectDirectory).store(key, payload);
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+    store();
+    const snapshot = lookup()?.crossFileClosureSnapshot;
+    expect(snapshot?.contentPaths.map((filename) => path.normalize(filename))).toContain(
+      nestedManifest,
+    );
+    expect(snapshot?.existencePaths.map((filename) => path.normalize(filename))).toContain(
+      nestedConfig,
+    );
+
+    fs.writeFileSync(nestedManifest, '{"engines":{"node":">=22 || ^18.17"}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.writeFileSync(nestedManifest, supportedManifest);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(nestedConfig, "export default {};");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(nestedConfig);
+    expect(lookup()).not.toBeNull();
+
+    fs.unlinkSync(nestedManifest);
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    store();
+    expect(lookup()).not.toBeNull();
+    fs.writeFileSync(nestedManifest, supportedManifest);
+    expect(lookup()).toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

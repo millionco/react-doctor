@@ -27,6 +27,7 @@ import {
 } from "../../constants/react.js";
 import { INERT_REF_ONE_SHOT_TIMER_MAX_DELAY_MS } from "../../constants/thresholds.js";
 import { defineRule } from "../../utils/define-rule.js";
+import { doesEffectDisposeNativeNodeTimer } from "../../utils/does-effect-dispose-native-node-timer.js";
 import { doesEffectInvokeStoredDisposer } from "../../utils/does-effect-invoke-stored-disposer.js";
 import { canExecuteBeforeAsyncSuspension } from "../../utils/can-execute-before-async-suspension.js";
 import { canNodeReachLaterNodeWithinFunction } from "../../utils/can-node-reach-later-node-within-function.js";
@@ -7384,6 +7385,13 @@ const effectHasCleanupForUsage = (
     return false;
   }
   if (callback.async) return false;
+  if (
+    usage.kind === "timer" &&
+    isNodeOfType(usage.node, "CallExpression") &&
+    doesEffectDisposeNativeNodeTimer(callback, usage.node, context)
+  ) {
+    return true;
+  }
   const usageCallee = isNodeOfType(usage.node, "CallExpression")
     ? stripParenExpression(usage.node.callee)
     : null;

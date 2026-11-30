@@ -51,6 +51,9 @@ describe("materializeSourceTree", () => {
       path.join(sourceDirectory, "packages/app/package.json"),
       '{"name":"app","dependencies":{"react":"19"}}\n',
     );
+    const intermediateConfig = "packages/rollup.config.mjs";
+    const configBytes = "export default {};\n";
+    fs.writeFileSync(path.join(sourceDirectory, intermediateConfig), configBytes);
     fs.mkdirSync(path.join(sourceDirectory, ".oxlintrc.json"));
     // The escape source exists and is readable, so only the containment guard
     // can keep it out of the snapshot.
@@ -74,6 +77,9 @@ describe("materializeSourceTree", () => {
       expect(
         fs.readFileSync(path.join(snapshotDirectory, "packages/app/package.json"), "utf8"),
       ).toContain('"react"');
+      expect(fs.readFileSync(path.join(snapshotDirectory, intermediateConfig), "utf8")).toBe(
+        configBytes,
+      );
       expect(fs.existsSync(path.join(snapshotDirectory, ".oxlintrc.json"))).toBe(false);
       expect(fs.existsSync(path.join(snapshotParent, "escape/package.json"))).toBe(false);
     } finally {

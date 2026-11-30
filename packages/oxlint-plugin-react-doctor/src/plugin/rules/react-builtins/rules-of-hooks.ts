@@ -11,6 +11,8 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isReactComponentOrHookName } from "../../utils/is-react-component-or-hook-name.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
+import { hasConfiguredReactImportOverride } from "../../utils/has-configured-react-import-override.js";
+import { hasPrivateReactDomRenderProps } from "../../utils/has-private-react-dom-render-props.js";
 import {
   REACT_ECOSYSTEM_PACKAGE_NAMES,
   NON_HOOK_REGISTRATION_APIS,
@@ -115,6 +117,7 @@ const isPascalCaseIdentifier = (identifier: EsTreeNodeOfType<"Identifier">): boo
 // wrapper call (`memo(render, comparator)` naming the comparator
 // `_Memoized`) is not the component itself.
 const UNDERSCORE_PREFIXED_COMPONENT_NAME_PATTERN = /^_+[A-Z]/;
+const UNDERSCORE_DIGIT_COMPONENT_NAME_PATTERN = /^_+\d/;
 
 const isComponentOrHookDisplayName = (name: string, functionNode: EsTreeNode): boolean => {
   if (isReactComponentOrHookName(name)) return true;
@@ -930,6 +933,7 @@ const findEnclosingComponentOrHookFunction = (
   scopes: ScopeAnalysis,
   filename: string | undefined,
   nextPageComponent: EsTreeNode | null,
+  isPrivatelyMountedComponent: (node: EsTreeNode, name: string) => boolean,
 ): EsTreeNode | null => {
   let current: EsTreeNode | null | undefined = node.parent;
   while (current) {
@@ -937,7 +941,11 @@ const findEnclosingComponentOrHookFunction = (
       if (current === nextPageComponent || isReactHocCallbackArgument(current, scopes))
         return current;
       const resolvedName = inferFunctionName(current, scopes, filename);
-      if (resolvedName !== null && isComponentOrHookDisplayName(resolvedName, current)) {
+      if (
+        resolvedName !== null &&
+        (isComponentOrHookDisplayName(resolvedName, current) ||
+          isPrivatelyMountedComponent(current, resolvedName))
+      ) {
         return current;
       }
     }
@@ -952,13 +960,22 @@ const isSameComponentOrHookScope = (
   scopes: ScopeAnalysis,
   filename: string | undefined,
   nextPageComponent: EsTreeNode | null,
+  isPrivatelyMountedComponent: (node: EsTreeNode, name: string) => boolean,
 ): boolean =>
   findEnclosingComponentOrHookFunction(
     symbol.declarationNode,
     scopes,
     filename,
     nextPageComponent,
-  ) === findEnclosingComponentOrHookFunction(referenceNode, scopes, filename, nextPageComponent);
+    isPrivatelyMountedComponent,
+  ) ===
+  findEnclosingComponentOrHookFunction(
+    referenceNode,
+    scopes,
+    filename,
+    nextPageComponent,
+    isPrivatelyMountedComponent,
+  );
 
 const isAllowedEffectEventHook = (
   hookName: string,
@@ -1065,6 +1082,24 @@ export const rulesOfHooks = defineRule({
       }
       return nextPageComponent;
     };
+    const privateRenderScopes = new WeakMap<EsTreeNode, boolean>();
+    let hasConfiguredProvider: boolean | undefined;
+    const isPrivatelyMountedComponent = (node: EsTreeNode, name: string): boolean => {
+      if (!UNDERSCORE_DIGIT_COMPONENT_NAME_PATTERN.test(name)) return false;
+      const cached = privateRenderScopes.get(node);
+      if (cached !== undefined) return cached;
+      const hasOwnedRender = hasPrivateReactDomRenderProps(node, context.scopes, {
+        requireConfinedRoots: true,
+      });
+      if (hasOwnedRender) {
+        hasConfiguredProvider ??=
+          hasConfiguredReactImportOverride(context.filename, "react") ||
+          hasConfiguredReactImportOverride(context.filename, "react-dom/client");
+      }
+      const isRenderScope = hasOwnedRender && !hasConfiguredProvider;
+      privateRenderScopes.set(node, isRenderScope);
+      return isRenderScope;
+    };
     const settings = resolveSettings(context.settings);
     const additionalEffectHooksRegex = buildAdditionalEffectHooksRegex(
       settings.additionalEffectHooks,
@@ -1135,6 +1170,10 @@ export const rulesOfHooks = defineRule({
           return;
         }
 
+        const hasDirectRenderScope =
+          enclosing.isComponentOrHook ||
+          isPrivatelyMountedComponent(enclosing.node, enclosing.name);
+
         // Structural render-scope escape: a factory-named function
         // (`init` / `create*` / `make*` / `build*` — the Solid→React
         // port shapes) whose own scope issues several hook calls is
@@ -1145,7 +1184,7 @@ export const rulesOfHooks = defineRule({
         // conditional / loop / try checks below, so misplaced hooks
         // inside it are caught.
         const isLikelyRenderScope =
-          !enclosing.isComponentOrHook &&
+          !hasDirectRenderScope &&
           enclosing.hasResolvedName &&
           RENDER_SCOPE_FACTORY_NAME_PATTERN.test(enclosing.name) &&
           findEnclosingComponentOrHookFunction(
@@ -1153,6 +1192,7 @@ export const rulesOfHooks = defineRule({
             context.scopes,
             context.filename,
             nextPageComponent,
+            isPrivatelyMountedComponent,
           ) === null &&
           countOwnScopeHookCalls(enclosing.node, context.scopes, settings) >=
             MIN_HOOK_CALLS_FOR_RENDER_SCOPE;
@@ -1164,7 +1204,7 @@ export const rulesOfHooks = defineRule({
         // inside try / catch / finally.
         if (isReactUseHook(hookName)) {
           let outerWalker: EsTreeNode | null = enclosing.node;
-          let isInsideComponentOrHook = enclosing.isComponentOrHook || isLikelyRenderScope;
+          let isInsideComponentOrHook = hasDirectRenderScope || isLikelyRenderScope;
           while (!isInsideComponentOrHook && outerWalker) {
             const parentInfo = findEnclosingFunctionInfo(
               outerWalker,
@@ -1191,7 +1231,7 @@ export const rulesOfHooks = defineRule({
           return;
         }
 
-        if (!enclosing.isComponentOrHook && !isLikelyRenderScope) {
+        if (!hasDirectRenderScope && !isLikelyRenderScope) {
           // For anonymous callbacks, look outward: if any enclosing
           // function IS a component / custom hook, this nested anonymous
           // callback can't legally call a hook (Rule of Hooks forbids
@@ -1211,7 +1251,10 @@ export const rulesOfHooks = defineRule({
                 nextPageComponent,
               );
               if (!outerInfo) break;
-              if (outerInfo.isComponentOrHook) {
+              if (
+                outerInfo.isComponentOrHook ||
+                isPrivatelyMountedComponent(outerInfo.node, outerInfo.name)
+              ) {
                 outerIsComponentOrHook = true;
                 break;
               }
@@ -1266,6 +1309,7 @@ export const rulesOfHooks = defineRule({
             context.scopes,
             context.filename,
             resolveNextPageComponent(node),
+            isPrivatelyMountedComponent,
           )
         )
           return;

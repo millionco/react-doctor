@@ -234,10 +234,12 @@ const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = 
   }
 };
 
-const collectImportedHookDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  getProgram,
-}) => {
+const collectImportedHookDependencies: CrossFileDependencyCollector = (input) => {
+  const { absoluteFilePath, getProgram, staticImports } = input;
+  if (flattenImportEntries(staticImports).some((entry) => entry.source === "react-dom/client")) {
+    collectParentSnapshotProviderDependencies(input);
+    hasConfiguredReactImportOverride(absoluteFilePath, "react");
+  }
   const program = getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);

@@ -1,5 +1,6 @@
 import type { ScopeAnalysis, SymbolDescriptor } from "../semantic/scope-analysis.js";
 import type { EsTreeNode } from "./es-tree-node.js";
+import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { findEnclosingFunction } from "./find-enclosing-function.js";
 import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getFunctionBindingSymbols } from "./get-function-binding-symbols.js";
@@ -58,6 +59,63 @@ const hasInternalFunctionReferences = (
   return Boolean(own && own !== binding && own.references.length !== 0);
 };
 
+const isConfinedRootBinding = (
+  root: SymbolDescriptor,
+  program: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isSymbolReadOnly(root) ||
+    root.references.some(({ identifier }) => isWithinAssignmentTarget(identifier)) ||
+    !hasCompleteSymbolReferences(root, program, scopes)
+  ) {
+    return false;
+  }
+  const owner = root.declarationNode.parent?.parent;
+  if (!isNodeOfType(owner, "Program") && !isNodeOfType(owner, "BlockStatement")) return false;
+  return root.references.every(({ identifier }) => {
+    const usage = getRootMethodCall(identifier);
+    return usage?.method === "render" || usage?.method === "unmount";
+  });
+};
+
+const hasConfinedRootFactoryReferences = (
+  specifier: EsTreeNodeOfType<"ImportSpecifier">,
+  program: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (getImportedName(specifier) !== "createRoot") return false;
+  const factory = scopes.symbolFor(specifier.local);
+  if (
+    !factory ||
+    !isSymbolReadOnly(factory) ||
+    !hasCompleteSymbolReferences(factory, program, scopes)
+  ) {
+    return false;
+  }
+  return factory.references.every(({ identifier }) => {
+    const call = identifier.parent;
+    if (!isNodeOfType(call, "CallExpression") || call.callee !== identifier || call.optional) {
+      return false;
+    }
+    const usage = getRootMethodCall(call);
+    if (usage?.method === "render" || usage?.method === "unmount") return true;
+    const declaration = call.parent;
+    if (
+      !isNodeOfType(declaration, "VariableDeclarator") ||
+      !isNodeOfType(declaration.id, "Identifier")
+    ) {
+      return false;
+    }
+    const root = scopes.symbolFor(declaration.id);
+    return Boolean(
+      root &&
+      getDirectConstInitializer(root) === call &&
+      isConfinedRootBinding(root, program, scopes),
+    );
+  });
+};
+
 const isOwnedRootRender = (
   element: EsTreeNode,
   program: EsTreeNode,
@@ -99,29 +157,22 @@ const isOwnedRootRender = (
   if (isNamedProviderCall(receiver, "react-dom/client", "createRoot", scopes)) return true;
   if (!isNodeOfType(receiver, "Identifier")) return false;
   const root = scopes.symbolFor(receiver);
-  if (
-    !root ||
-    !isSymbolReadOnly(root) ||
-    root.references.some(({ identifier }) => isWithinAssignmentTarget(identifier)) ||
-    !hasCompleteSymbolReferences(root, program, scopes)
-  ) {
-    return false;
-  }
-  const owner = root.declarationNode.parent?.parent;
-  if (!isNodeOfType(owner, "Program") && !isNodeOfType(owner, "BlockStatement")) return false;
-  const initializer = getDirectConstInitializer(root);
-  return (
-    isNamedProviderCall(initializer, "react-dom/client", "createRoot", scopes) &&
-    root.references.every(({ identifier }) => {
-      const usage = getRootMethodCall(identifier);
-      return usage?.method === "render" || usage?.method === "unmount";
-    })
+  return Boolean(
+    root &&
+    isNamedProviderCall(
+      getDirectConstInitializer(root),
+      "react-dom/client",
+      "createRoot",
+      scopes,
+    ) &&
+    isConfinedRootBinding(root, program, scopes),
   );
 };
 
 export const hasPrivateReactDomRenderProps = (
   component: EsTreeNode,
   scopes: ScopeAnalysis,
+  options?: { requireConfinedRoots?: boolean },
 ): boolean => {
   const program = scopes.rootScope.node;
   if (!isNodeOfType(program, "Program")) return false;
@@ -173,7 +224,12 @@ export const hasPrivateReactDomRenderProps = (
         node.specifiers.length === 0 ||
         node.specifiers.some(
           (specifier) =>
-            !isNodeOfType(specifier, "ImportSpecifier") || getImportedName(specifier) === "default",
+            !isNodeOfType(specifier, "ImportSpecifier") ||
+            getImportedName(specifier) === "default" ||
+            (options?.requireConfinedRoots === true &&
+              node.source.value === "react-dom/client" &&
+              specifier.importKind !== "type" &&
+              !hasConfinedRootFactoryReferences(specifier, program, scopes)),
         )
       );
     })

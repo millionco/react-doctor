@@ -431,6 +431,35 @@ createRoot(document.body).render(createElement(Report, { committed: "ready" }));
     expect(lookup()).toBeNull();
   });
 
+  it("invalidates cached Hook scope results when an ignored renderer configuration changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "private-root-hook-scope", {
+      files: {
+        ".gitignore": "/src/.babelrc.json\n",
+        "src/App.tsx": String.raw`import { createElement, useState } from "react";
+import { createRoot } from "react-dom\x2fclient";
+function _3D() {
+  const [size] = useState(12);
+  return createElement("svg", { width: size });
+}
+createRoot(document.body).render(createElement(_3D, {}));`,
+      },
+    });
+    const babelConfig = path.join(projectDirectory, "src", ".babelrc.json");
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const cache = createScanResultCache(projectDirectory);
+    cache.store(key, basePayload(projectDirectory, { analyzedFiles: ["src/App.tsx"] }));
+    expect(cache.lookup(key)?.crossFileClosureSnapshot?.existencePaths).toContain(babelConfig);
+
+    fs.writeFileSync(babelConfig, "{}");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(cache.lookup(key)).toBeNull();
+    fs.unlinkSync(babelConfig);
+    expect(cache.lookup(key)).not.toBeNull();
+  });
+
   it("invalidates class listener results when an ignored React override changes", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "class-listener-provider-closure", {
       files: {

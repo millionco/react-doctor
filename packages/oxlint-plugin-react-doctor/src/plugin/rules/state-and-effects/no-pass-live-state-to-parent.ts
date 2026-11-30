@@ -7,6 +7,7 @@ import { isNamespacedApiCallee } from "../../utils/is-namespaced-api-call.js";
 import { isCallResultConsumedAsArgument } from "../../utils/is-call-result-consumed-as-argument.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
+import { isInsideStaticallyUnreachableBranch } from "../../utils/is-node-reachable-within-function.js";
 import {
   DATA_SINK_METHOD_NAMES,
   STRING_READ_METHOD_NAMES,
@@ -119,6 +120,7 @@ const isParentNotificationCallbackRef = (
   if (!isPropCallbackInvocationRef(analysis, ref)) return false;
   const callExpr = getCallExpr(ref);
   if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) return false;
+  if (isInsideStaticallyUnreachableBranch(callExpr)) return false;
   const hasUnresolvedCurrentSnapshot = Boolean(
     ref.resolved?.defs.some((definition) => {
       const definitionNode = definition.node as unknown as EsTreeNode;
@@ -206,7 +208,7 @@ const collectUpstreamStateRefs = (
   visited: Set<Reference>,
   scopes: RuleContext["scopes"],
 ): void => {
-  if (visited.has(ref)) return;
+  if (visited.has(ref) || isInsideStaticallyUnreachableBranch(ref.identifier as EsTreeNode)) return;
   visited.add(ref);
   if (isState(analysis, ref)) {
     stateRefs.push(ref);
@@ -477,6 +479,7 @@ export const noPassLiveStateToParent = defineRule({
       for (const ref of effectFnRefs) {
         const callExpr = getCallExpr(ref);
         if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) continue;
+        if (isInsideStaticallyUnreachableBranch(callExpr)) continue;
         const directLocalEffectHelper = getDirectLocalEffectHelper(callExpr, effectFn, context);
         const discardedDirectLocalEffectHelper =
           directLocalEffectHelper && !isCallResultCapturedToLocal(callExpr)

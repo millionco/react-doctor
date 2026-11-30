@@ -18,6 +18,7 @@ import { isNodeOfType } from "./is-node-of-type.js";
 import { isReactApiCall } from "./is-react-api-call.js";
 import { resolveExactLocalFunction } from "./resolve-exact-local-function.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
+import { stripThisParameter } from "./strip-this-parameter.js";
 import { walkAst } from "./walk-ast.js";
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
@@ -392,6 +393,7 @@ export const hasClosedPairOfSetListenerMethods = (
   receiverSymbol: SymbolDescriptor,
   ownerFunction: EsTreeNode,
   context: RuleContext,
+  listenerIndex: 0 | 1 = 0,
 ): boolean => {
   const value = getDirectConstInitializer(receiverSymbol);
   const literal = value ? stripParenExpression(value) : null;
@@ -411,10 +413,15 @@ export const hasClosedPairOfSetListenerMethods = (
     );
     if (!isNodeOfType(property, "Property")) return null;
     const method = stripParenExpression(property.value);
-    if (!isFunctionLike(method) || method.async || method.generator || method.params.length !== 1) {
+    if (!isFunctionLike(method) || method.async || method.generator) return null;
+    const parameters = stripThisParameter(method.params);
+    if (
+      parameters.length !== listenerIndex + 1 ||
+      parameters.some((parameter) => !isNodeOfType(parameter, "Identifier"))
+    ) {
       return null;
     }
-    const [parameter] = method.params;
+    const parameter = parameters[listenerIndex];
     const binding = isNodeOfType(parameter, "Identifier")
       ? context.scopes.symbolFor(parameter)
       : null;

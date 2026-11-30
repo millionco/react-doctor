@@ -84,6 +84,7 @@ import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { readStaticBoolean } from "../../utils/read-static-boolean.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
+import { resolveClosedLocalWatchMethod } from "./utils/resolve-closed-local-watch-method.js";
 import { resolveCrossFileFunctionExportWithFilePath } from "../../utils/resolve-cross-file-function-export.js";
 import {
   resolveReactRefCurrentOriginSymbol,
@@ -8509,6 +8510,15 @@ const hasClosedMappedNativeTimeoutCleanup = (
   return clear !== null && hasClosedMappedTimerProviders(effect, usage.node, clear, context);
 };
 
+const hasClosedLocalWatchCleanup = (
+  callback: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean =>
+  usage.kind === "subscribe" &&
+  usage.resourceName === "watch" &&
+  resolveClosedLocalWatchMethod(callback, usage.node, context) !== null;
+
 const findFirstUsageWithoutCleanup = (
   callback: EsTreeNode,
   usages: ReadonlyArray<SubscribeLikeUsage>,
@@ -8519,7 +8529,8 @@ const findFirstUsageWithoutCleanup = (
       !effectHasCleanupForUsage(callback, usage, context, usages) &&
       !hasClosedMappedNativeTimeoutCleanup(callback, usage, context) &&
       !hasSplitLifecycleCleanup(callback, usage, context) &&
-      !hasReturnedMotionScrollDisposer(callback, usage.node, context)
+      !hasReturnedMotionScrollDisposer(callback, usage.node, context) &&
+      !hasClosedLocalWatchCleanup(callback, usage, context)
     ) {
       return usage;
     }

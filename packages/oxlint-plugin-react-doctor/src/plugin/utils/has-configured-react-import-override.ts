@@ -244,6 +244,9 @@ export const mayUsePrivateMappedTimeoutCleanup = (sourceText: string): boolean =
     sourceText.includes("forEach")) ||
   sourceText.includes("\\");
 
+export const mayUseClosedLocalWatchCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("watch") && sourceText.includes("class")) || sourceText.includes("\\");
+
 export const mayUseTokenizedStringDependency = (sourceText: string): boolean =>
   (sourceText.includes("useMemo") && sourceText.includes("split") && sourceText.includes("Set")) ||
   sourceText.includes("\\");

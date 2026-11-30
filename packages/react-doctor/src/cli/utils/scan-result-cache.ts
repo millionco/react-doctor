@@ -22,6 +22,7 @@ import {
   mayUseSharedWindowTimeoutCleanup,
   mayUsePrivateMappedTimeoutCleanup,
   mayUseTokenizedStringDependency,
+  mayUseClosedLocalWatchCleanup,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import {
@@ -554,7 +555,8 @@ const collectReactProviderDirectories = (
         mayUseReturnedMemoListenerCleanup(sourceText) ||
         mayUseSharedWindowTimeoutCleanup(sourceText) ||
         mayUsePrivateMappedTimeoutCleanup(sourceText) ||
-        mayUseTokenizedStringDependency(sourceText)
+        mayUseTokenizedStringDependency(sourceText) ||
+        mayUseClosedLocalWatchCleanup(sourceText)
       ) {
         directories.add(path.dirname(filename));
       }

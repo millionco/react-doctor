@@ -534,18 +534,55 @@ describe("scan result cache", () => {
     expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
   });
 
-  it("revalidates memoized string tokens when ignored React configuration changes", async () => {
-    const projectDirectory = setupReactProject(tempDirectory, "tokenized-string-provider", {
-      files: {
-        ".gitignore": "src/tsconfig.json\n",
-        "src/App.tsx": `
+  it.each([
+    [
+      "memoized string tokens",
+      `
 import { useMemo } from "react";
 export function useSelectedTokens(value: unknown) {
   const raw = typeof value === "string" ? value : "";
   const tokens = raw.split(",").map((token) => token.trim()).filter(Boolean);
   return useMemo(() => new Set(tokens), [raw]);
 }
-        `,
+    `,
+    ],
+    [
+      "private watch cleanup",
+      `
+import { useEffect } from "react";
+interface Source {
+  on: (name: string, listener: () => void) => void;
+  off: (name: string, listener: () => void) => void;
+}
+class Watcher {
+  private current: Source | null = null;
+  watch(next: Source) {
+    this.current = next;
+    if (this.current) {
+      const source = this.current;
+      const handler = () => {};
+      source.on("update", handler);
+      return () => source.off("update", handler);
+    }
+    return undefined;
+  }
+}
+export function useUpdates() {
+  const listeners = new Set<() => void>();
+  const source = {
+    on(_event: string, listener: () => void) { listeners.add(listener); },
+    off(_event: string, listener: () => void) { listeners.delete(listener); },
+  };
+  const watcher = new Watcher();
+  useEffect(() => watcher.watch(source), [watcher, source]);
+}
+    `,
+    ],
+  ])("revalidates %s when ignored React configuration changes", async (_caseName, source) => {
+    const projectDirectory = setupReactProject(tempDirectory, "local-react-provider", {
+      files: {
+        ".gitignore": "src/tsconfig.json\n",
+        "src/App.tsx": source,
       },
     });
     initGitRepo(projectDirectory, { commit: true });

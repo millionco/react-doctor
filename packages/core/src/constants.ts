@@ -1,3 +1,5 @@
+import { RUNTIME_BUILD_CONFIG_FILENAMES } from "oxlint-plugin-react-doctor/core";
+
 // SOURCE_FILE_PATTERN, GIT_LS_FILES_MAX_BUFFER_BYTES, and
 // IGNORED_DIRECTORIES live in `./project-info/constants.js`
 // (the project-discovery subtree). Re-exported here so core
@@ -522,17 +524,22 @@ export const DISABLE_DIRECTIVE_BACKUP_DIRECTORY_SEGMENTS = [
   "audit-backups",
 ] as const;
 
+export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
+  ...TSCONFIG_FILENAMES,
+  "jsconfig.json",
+  "package.json",
+  "pnpm-workspace.yaml",
+  ...RUNTIME_BUILD_CONFIG_FILENAMES,
+] as const;
+
 /**
  * Project-config files that `StagedFiles.materialize` copies into
  * the temp directory alongside staged sources so oxlint resolves
  * `tsconfig` / `package.json` / lint configs the same way it would
- * in the working tree. Hoisted out of the staged-files helper so
- * the constant lives next to the rest of the IO budget knobs.
+ * in the working tree.
  */
 export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
-  "tsconfig.json",
-  "tsconfig.base.json",
-  "package.json",
+  ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   "doctor.config.ts",
   "doctor.config.mts",
   "doctor.config.cts",
@@ -555,10 +562,7 @@ export const CONFIG_FINGERPRINT_FILENAMES = [
   "doctor.config.json",
   "doctor.config.jsonc",
   "react-doctor.config.json",
-  "package.json",
-  "pnpm-workspace.yaml",
-  "tsconfig.json",
-  "tsconfig.base.json",
+  ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   ".oxlintrc.json",
   ".eslintrc.json",
   "pnpm-lock.yaml",

@@ -15,7 +15,11 @@ import {
 import { __clearParseSourceFileCacheForTests } from "./utils/parse-source-file.js";
 import { resetManifestCaches } from "./utils/read-nearest-package-manifest.js";
 import { resetCrossFileExportCaches } from "./utils/resolve-cross-file-function-export.js";
-import { resetTsconfigAliasCaches } from "./utils/resolve-tsconfig-alias.js";
+import { resetModuleResolutionCaches } from "./utils/resolve-relative-import-path.js";
+import {
+  resetTsconfigAliasCaches,
+  resolveTsconfigAliasPath,
+} from "./utils/resolve-tsconfig-alias.js";
 
 // The collectors' contract (see cross-file-dependencies.ts): for a given file,
 // the recorded probe set must contain every path whose existence or content
@@ -344,6 +348,34 @@ export const App = ({ items }) => {
 });
 
 describe("no-side-effect-in-state-updater-function collector", () => {
+  it("records the React alias lookup for a namespace import", () => {
+    const configPath = writeFixtureFile(
+      "tsconfig.json",
+      JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { react: ["src/provider.ts"] } } }),
+    );
+    const providerPath = fixturePath("src/provider.ts");
+    const componentPath = writeFixtureFile(
+      "src/App.tsx",
+      `import * as React from "react";
+export function App() {
+  const [value, setValue] = React.useState(0);
+  return <button onClick={() => setValue((previous) => previous + 1)}>{value}</button>;
+}`,
+    );
+    const ruleIds = ["no-side-effect-in-state-updater-function"];
+
+    const absent = collectFor(componentPath, ruleIds);
+    expect(absent?.contentPaths.has(configPath)).toBe(true);
+    expect(absent?.existencePaths.has(providerPath)).toBe(true);
+
+    writeFixtureFile("src/provider.ts", `export { useState } from "react-compatible";`);
+    resetModuleResolutionCaches();
+    resetTsconfigAliasCaches();
+    const present = collectFor(componentPath, ruleIds);
+    expect(present?.existencePaths.has(providerPath)).toBe(true);
+    expect(resolveTsconfigAliasPath(componentPath, "react")).toBe(providerPath);
+  });
+
   it("records an imported Day.js wrapper and its alias configuration", () => {
     writeFixtureFile("jsconfig.json", `{ "compilerOptions": { "baseUrl": "src" } }\n`);
     writeFixtureFile("src/utils/dayjs.ts", `import dayjs from "dayjs"; export default dayjs;\n`);

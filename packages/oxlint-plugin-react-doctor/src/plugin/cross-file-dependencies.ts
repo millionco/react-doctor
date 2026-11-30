@@ -42,6 +42,7 @@ import {
 import type { ResolvedCrossFileValueExport } from "./utils/resolve-cross-file-function-export.js";
 import { resolveRelativeImportPath } from "./utils/resolve-relative-import-path.js";
 import { resolveModulePath } from "./utils/resolve-module-path.js";
+import { resolveTsconfigAliasPath } from "./utils/resolve-tsconfig-alias.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
 import { isCreateRefResultWriteOnly } from "./rules/react-builtins/is-create-ref-result-write-only.js";
@@ -259,6 +260,8 @@ const collectRuntimeStaticDependencyGraph = (
 // The Day.js mutability proof can follow a full factory-wrapper chain, then a
 // fresh full configuration chain from every wrapper it reaches.
 const collectStateUpdaterDependencies: CrossFileDependencyCollector = (input) => {
+  // The immediate-entry proof checks the React alias independently of import syntax.
+  resolveTsconfigAliasPath(input.absoluteFilePath, "react");
   collectImportedValueDependencies(input);
   const program = input.getProgram();
   let mayUseDayjsImmutableMethod = false;

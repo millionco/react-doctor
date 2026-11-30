@@ -1,8 +1,10 @@
 import type { ScopeAnalysis, SymbolDescriptor } from "../semantic/scope-analysis.js";
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
+import { componentOrHookDisplayNameForFunction } from "./component-or-hook-display-name.js";
 import { findEnclosingFunction } from "./find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
+import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { getStaticKeyName } from "./get-static-key-name.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
@@ -13,6 +15,7 @@ import { isPureEventBlockerHandler } from "./is-pure-event-blocker-handler.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "./is-proven-unmodified-global-namespace-reference.js";
 import { isUppercaseName } from "./is-uppercase-name.js";
 import { resolveImportedApiReference } from "./resolve-imported-api-reference.js";
+import type { RuleContext } from "./rule-context.js";
 import { resolveModulePath } from "./resolve-module-path.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 import { walkAst } from "./walk-ast.js";
@@ -51,14 +54,16 @@ const ARRAY_PROTOCOL_NAMES = new Set([
   "window",
 ]);
 const stockArrayProtocolByScopes = new WeakMap<ScopeAnalysis, boolean>();
+const stockArrayConstructorByScopes = new WeakMap<ScopeAnalysis, boolean>();
 
 const isDirectCallCallee = (node: EsTreeNode): boolean =>
   isNodeOfType(node.parent, "CallExpression") &&
   node.parent.callee === node &&
   !node.parent.optional;
 
-const hasStockArrayProtocol = (scopes: ScopeAnalysis): boolean => {
-  const known = stockArrayProtocolByScopes.get(scopes);
+const hasStockArrayProtocol = (scopes: ScopeAnalysis, projectedRenderer = false): boolean => {
+  const cache = projectedRenderer ? stockArrayConstructorByScopes : stockArrayProtocolByScopes;
+  const known = cache.get(scopes);
   if (known !== undefined) return known;
   const root = scopes.rootScope.node;
   if (!isNodeOfType(root, "Program") || root.sourceType !== "module") return false;
@@ -68,13 +73,24 @@ const hasStockArrayProtocol = (scopes: ScopeAnalysis): boolean => {
     if (isNodeOfType(node, "WithStatement") || isNodeOfType(node, "ImportExpression"))
       stock = false;
     if (isNodeOfType(node, "Property")) {
-      stock = !node.computed && !ARRAY_PROTOCOL_NAMES.has(getStaticKeyName(node.key) ?? "");
+      const name = getStaticKeyName(node.key);
+      stock =
+        !node.computed &&
+        !ARRAY_PROTOCOL_NAMES.has(name ?? "") &&
+        (!projectedRenderer || name !== "type" || !isNodeOfType(node.parent, "ObjectPattern"));
     }
     if (isNodeOfType(node, "MemberExpression")) {
-      stock = !node.computed && !ARRAY_PROTOCOL_NAMES.has(getStaticPropertyName(node) ?? "");
+      const name = getStaticPropertyName(node);
+      stock =
+        !node.computed &&
+        !ARRAY_PROTOCOL_NAMES.has(name ?? "") &&
+        (!projectedRenderer || (name !== "type" && name !== "createElement"));
     }
     if (!isNodeOfType(node, "Identifier")) return;
-    if (ARRAY_PROTOCOL_NAMES.has(node.name)) {
+    if (
+      ARRAY_PROTOCOL_NAMES.has(node.name) ||
+      (projectedRenderer && node.name === "createElement")
+    ) {
       stock = false;
       return;
     }
@@ -82,6 +98,7 @@ const hasStockArrayProtocol = (scopes: ScopeAnalysis): boolean => {
       const member = node.parent;
       stock =
         isDirectCallCallee(node) ||
+        (projectedRenderer && isNodeOfType(member, "NewExpression") && member.callee === node) ||
         (isNodeOfType(member, "MemberExpression") &&
           member.object === node &&
           !member.computed &&
@@ -90,7 +107,7 @@ const hasStockArrayProtocol = (scopes: ScopeAnalysis): boolean => {
           isDirectCallCallee(member));
     }
   });
-  stockArrayProtocolByScopes.set(scopes, stock);
+  cache.set(scopes, stock);
   return stock;
 };
 
@@ -172,7 +189,30 @@ const getNativeJsxRoot = (iterator: EsTreeNode): EsTreeNode | null => {
   return isNodeOfType(child, "JSXElement") ? child : null;
 };
 
-const hasOnlyJsxComponentReads = (symbol: SymbolDescriptor, scopes: ScopeAnalysis): boolean =>
+const isDirectlyRenderedComponent = (element: EsTreeNode): boolean => {
+  let current = element;
+  while (isNativeJsxParent(current.parent)) {
+    const host = current.parent;
+    if (!isNodeOfType(host, "JSXElement") || !host.children.some((child) => child === current))
+      return false;
+    current = host;
+  }
+  const value = findTransparentExpressionRoot(current);
+  const parent = value.parent;
+  const owner = findEnclosingFunction(value);
+  const name = owner && componentOrHookDisplayNameForFunction(owner);
+  if (!name || !isUppercaseName(name)) return false;
+  return (
+    (isNodeOfType(parent, "ReturnStatement") && parent.argument === value) ||
+    (isNodeOfType(parent, "ArrowFunctionExpression") && parent.body === value)
+  );
+};
+
+const hasOnlyJsxComponentReads = (
+  symbol: SymbolDescriptor,
+  scopes: ScopeAnalysis,
+  requireDirectRender = false,
+): boolean =>
   hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes) &&
   symbol.references.every(({ identifier, flag }) => {
     const parent = identifier.parent;
@@ -180,7 +220,10 @@ const hasOnlyJsxComponentReads = (symbol: SymbolDescriptor, scopes: ScopeAnalysi
       flag === "read" &&
       isNodeOfType(identifier, "JSXIdentifier") &&
       (isNodeOfType(parent, "JSXOpeningElement") || isNodeOfType(parent, "JSXClosingElement")) &&
-      parent.name === identifier
+      parent.name === identifier &&
+      (!requireDirectRender ||
+        isNodeOfType(parent, "JSXClosingElement") ||
+        (isNodeOfType(parent.parent, "JSXElement") && isDirectlyRenderedComponent(parent.parent)))
     );
   });
 
@@ -248,6 +291,7 @@ const isDirectComponentRoot = (
   owner: EsTreeNode,
   scopes: ScopeAnalysis,
   filename: string | undefined,
+  requirePrivateRender = false,
 ): boolean => {
   if (!isFunctionLike(owner) || owner.async || owner.generator) return false;
   if (isNodeOfType(owner, "FunctionDeclaration")) {
@@ -258,13 +302,14 @@ const isDirectComponentRoot = (
     const inner = scopes.ownScopeFor(owner)?.symbolsByName.get(owner.id.name);
     return Boolean(
       outer &&
+      (!requirePrivateRender || outer.references.length > 0) &&
       inner &&
-      hasOnlyJsxComponentReads(outer, scopes) &&
-      hasOnlyJsxComponentReads(inner, scopes),
+      hasOnlyJsxComponentReads(outer, scopes, requirePrivateRender) &&
+      hasOnlyJsxComponentReads(inner, scopes, requirePrivateRender),
     );
   }
   const renderer = findTransparentExpressionRoot(owner);
-  const memo = getStockMemoCall(renderer, scopes, filename);
+  const memo = requirePrivateRender ? null : getStockMemoCall(renderer, scopes, filename);
   const value = findTransparentExpressionRoot(memo ?? renderer);
   const declarator = value.parent;
   if (
@@ -275,16 +320,20 @@ const isDirectComponentRoot = (
     !isNodeOfType(declarator.parent, "VariableDeclaration") ||
     declarator.parent.kind !== "const" ||
     !isModuleDeclaration(declarator.parent) ||
-    (!memo && !isNodeOfType(declarator.parent.parent, "Program"))
+    ((!memo || requirePrivateRender) && !isNodeOfType(declarator.parent.parent, "Program"))
   ) {
     return false;
   }
   if (isNodeOfType(owner, "FunctionExpression") && owner.id) {
     const inner = scopes.ownScopeFor(owner)?.symbolsByName.get(owner.id.name);
-    if (!inner || !hasOnlyJsxComponentReads(inner, scopes)) return false;
+    if (!inner || !hasOnlyJsxComponentReads(inner, scopes, requirePrivateRender)) return false;
   }
   const outer = scopes.symbolFor(declarator.id);
-  return outer !== null && hasOnlyJsxComponentReads(outer, scopes);
+  return (
+    outer !== null &&
+    (!requirePrivateRender || outer.references.length > 0) &&
+    hasOnlyJsxComponentReads(outer, scopes, requirePrivateRender)
+  );
 };
 
 const getRootFixedMapper = (
@@ -316,10 +365,12 @@ const isClosedOrdinalJsx = (
   indexes: ReadonlySet<SymbolDescriptor>,
   scopes: ScopeAnalysis,
   depth: number,
+  nativeProjection?: EsTreeNode,
 ): boolean => {
   if (depth > MAX_RENDER_DEPTH) return false;
+  if (node === nativeProjection) return true;
   const isClosedChild = (child: EsTreeNode): boolean =>
-    isClosedOrdinalJsx(child, indexes, scopes, depth + 1);
+    isClosedOrdinalJsx(child, indexes, scopes, depth + 1, nativeProjection);
   if (isNodeOfType(node, "Identifier")) {
     const symbol = scopes.symbolFor(node);
     return symbol !== null && indexes.has(symbol);
@@ -338,6 +389,7 @@ const isClosedOrdinalJsx = (
     const opening = node.openingElement;
     return (
       isNodeOfType(opening.name, "JSXIdentifier") &&
+      (!nativeProjection || isNativeJsxParent(node)) &&
       opening.attributes.every(isClosedChild) &&
       node.children.every(isClosedChild)
     );
@@ -371,7 +423,7 @@ const isClosedOrdinalJsx = (
       isPureEventBlockerHandler(node)
     );
   }
-  if (!isNodeOfType(node, "CallExpression")) return false;
+  if (nativeProjection || !isNodeOfType(node, "CallExpression")) return false;
   const nested = getFixedCountMapper(node, scopes);
   return (
     nested !== null &&
@@ -379,7 +431,7 @@ const isClosedOrdinalJsx = (
   );
 };
 
-export const isFixedArrayFromOrdinalKey = (
+const isFixedArrayFromOrdinalKey = (
   iteratorCall: EsTreeNode,
   key: EsTreeNode,
   scopes: ScopeAnalysis,
@@ -407,3 +459,186 @@ export const isFixedArrayFromOrdinalKey = (
     isProvenUnmodifiedGlobalNamespaceReference(root.array, "Array", scopes, "from", true)
   );
 };
+
+const getDirectMethodCall = (node: EsTreeNode | null, method: string) => {
+  if (
+    !isNodeOfType(node, "CallExpression") ||
+    node.optional ||
+    !isNodeOfType(node.callee, "MemberExpression") ||
+    node.callee.computed ||
+    node.callee.optional ||
+    getStaticPropertyName(node.callee) !== method
+  ) {
+    return null;
+  }
+  return { receiver: node.callee.object, args: node.arguments };
+};
+
+const getFixedOrdinalAllocation = (expression: EsTreeNode, scopes: ScopeAnalysis) => {
+  const projection = getDirectMethodCall(expression, "map");
+  if (!projection || projection.args.length !== 1) return null;
+  const [mapper] = projection.args;
+  if (
+    !isNodeOfType(mapper, "ArrowFunctionExpression") ||
+    mapper.async ||
+    mapper.params.length !== 2 ||
+    !isNodeOfType(mapper.params[0], "Identifier") ||
+    !isNodeOfType(mapper.params[1], "Identifier") ||
+    !isNodeOfType(mapper.body, "Identifier")
+  ) {
+    return null;
+  }
+  const value = scopes.symbolFor(mapper.params[0]);
+  const ordinal = scopes.symbolFor(mapper.params[1]);
+  if (
+    !value ||
+    value.references.length !== 0 ||
+    !hasCompleteSymbolReferences(value, scopes.rootScope.node, scopes) ||
+    !ordinal ||
+    scopes.symbolFor(mapper.body) !== ordinal
+  ) {
+    return null;
+  }
+  const fill = getDirectMethodCall(projection.receiver, "fill");
+  if (
+    !fill ||
+    fill.args.length !== 1 ||
+    !isNodeOfType(fill.args[0], "Literal") ||
+    fill.args[0].value !== null
+  ) {
+    return null;
+  }
+  const constructor = fill.receiver;
+  if (
+    (!isNodeOfType(constructor, "CallExpression") && !isNodeOfType(constructor, "NewExpression")) ||
+    (isNodeOfType(constructor, "CallExpression") && constructor.optional) ||
+    !isNodeOfType(constructor.callee, "Identifier") ||
+    constructor.callee.name !== "Array" ||
+    !scopes.isGlobalReference(constructor.callee) ||
+    constructor.arguments.length !== 1
+  ) {
+    return null;
+  }
+  const [count] = constructor.arguments;
+  if (!count) return null;
+  const symbol = isNodeOfType(count, "Identifier") ? scopes.symbolFor(count) : null;
+  const length = symbol ? getDirectConstInitializer(symbol) : count;
+  if (
+    !isNodeOfType(length, "Literal") ||
+    typeof length.value !== "number" ||
+    !Number.isInteger(length.value) ||
+    length.value < 0 ||
+    length.value > MAX_ARRAY_LENGTH
+  ) {
+    return null;
+  }
+  return { array: constructor.callee, lengthDeclaration: symbol?.declarationNode.parent };
+};
+
+const isFixedProjectedOrdinalKey = (
+  iteratorCall: EsTreeNode,
+  key: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  const map = getDirectMethodCall(iteratorCall, "map");
+  if (!map || map.args.length !== 1 || !isNodeOfType(map.receiver, "Identifier")) return false;
+  const [renderer] = map.args;
+  if (
+    !isNodeOfType(renderer, "ArrowFunctionExpression") ||
+    renderer.async ||
+    renderer.params.length !== 2
+  )
+    return false;
+  const [item, index] = renderer.params;
+  if (!isNodeOfType(item, "Identifier") || !isNodeOfType(index, "Identifier")) return false;
+  const itemSymbol = scopes.symbolFor(item);
+  const indexSymbol = scopes.symbolFor(index);
+  const returned = getSingleReturnExpression(renderer);
+  const row = returned && stripParenExpression(returned);
+  if (
+    !isNodeOfType(row, "JSXElement") ||
+    !isNodeOfType(key, "JSXAttribute") ||
+    key.parent !== row.openingElement ||
+    !isNodeOfType(key.value, "JSXExpressionContainer") ||
+    !isNodeOfType(key.value.expression, "Identifier") ||
+    !itemSymbol ||
+    !indexSymbol ||
+    scopes.symbolFor(key.value.expression) !== indexSymbol
+  ) {
+    return false;
+  }
+  const slots = scopes.symbolFor(map.receiver);
+  const initializer = slots && getDirectConstInitializer(slots);
+  if (
+    !slots ||
+    !initializer ||
+    slots.references.length !== 1 ||
+    slots.references[0]?.identifier !== map.receiver ||
+    !hasCompleteSymbolReferences(slots, scopes.rootScope.node, scopes)
+  ) {
+    return false;
+  }
+  const allocation = getFixedOrdinalAllocation(initializer, scopes);
+  const root = getNativeJsxRoot(iteratorCall);
+  const owner = root && findEnclosingFunction(root);
+  if (!allocation || !root || !isFunctionLike(owner) || !isNodeOfType(owner.body, "BlockStatement"))
+    return false;
+  const declaration = slots.declarationNode.parent;
+  if (!isNodeOfType(declaration, "VariableDeclaration") || declaration.declarations.length !== 1)
+    return false;
+  const statements = owner.body.body;
+  const lengthDeclaration = allocation.lengthDeclaration;
+  const returnStatement = statements.at(-1);
+  if (
+    statements.length !== (lengthDeclaration ? 3 : 2) ||
+    (lengthDeclaration &&
+      (statements[0] !== lengthDeclaration ||
+        !isNodeOfType(lengthDeclaration, "VariableDeclaration") ||
+        lengthDeclaration.declarations.length !== 1)) ||
+    statements.at(-2) !== declaration ||
+    !isNodeOfType(returnStatement, "ReturnStatement") ||
+    !returnStatement.argument ||
+    stripParenExpression(returnStatement.argument) !== root
+  ) {
+    return false;
+  }
+  const program = scopes.rootScope.node;
+  const sourceText = context.sourceText ?? context.sourceCode?.getText?.();
+  if (
+    sourceText === undefined ||
+    /@jsx(?:ImportSource|Runtime|Frag)?\b/.test(sourceText) ||
+    owner.params.length > 1 ||
+    owner.params.some((parameter) => !isNodeOfType(parameter, "Identifier")) ||
+    !isNodeOfType(program, "Program") ||
+    program.body.some((statement) => {
+      if (isNodeOfType(statement, "ImportDeclaration")) {
+        return statement.importKind !== "type";
+      }
+      return (
+        isNodeOfType(statement, "TSImportEqualsDeclaration") ||
+        isNodeOfType(statement, "ExportAllDeclaration") ||
+        (isNodeOfType(statement, "ExportNamedDeclaration") && statement.source != null)
+      );
+    })
+  ) {
+    return false;
+  }
+  // The producer makes each item equal to its ordinal. Restrict both renderer
+  // parameters to closed scalar JSX so neither can look up a row of other data.
+  return (
+    isDirectComponentRoot(owner, scopes, undefined, true) &&
+    isClosedOrdinalJsx(root, new Set(), scopes, 0, iteratorCall) &&
+    isClosedOrdinalJsx(row, new Set([itemSymbol, indexSymbol]), scopes, 0, iteratorCall) &&
+    hasStockArrayProtocol(scopes, true) &&
+    isProvenUnmodifiedGlobalNamespaceReference(allocation.array, "Array", scopes, undefined, true)
+  );
+};
+
+export const isFixedGeneratedOrdinalKey = (
+  iteratorCall: EsTreeNode,
+  key: EsTreeNode,
+  context: RuleContext,
+): boolean =>
+  isFixedArrayFromOrdinalKey(iteratorCall, key, context.scopes, context.filename) ||
+  isFixedProjectedOrdinalKey(iteratorCall, key, context);

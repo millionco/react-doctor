@@ -263,6 +263,41 @@ describe("scan result cache", () => {
     expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
   });
 
+  it("revalidates a guarded callback provider when an ignored test config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nested-callback-provider", {
+      files: {
+        ".gitignore": "src/vitest.config.ts\n",
+        "src/App.tsx": String.raw`
+          import { "use\x43allback" as memo, "use\x52ef" as ref } from "react";
+          export function App() {
+            const holder = ref(null);
+            if (!holder.current) holder.current = { items: [] };
+            const store = holder.current;
+            return memo(() => store.items, []);
+          }
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...basePayload(projectDirectory),
+      analyzedFiles: ["src/App.tsx"],
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const config = path.join(projectDirectory, "src", "vitest.config.ts");
+    fs.writeFileSync(config, "export default {};\n");
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    fs.unlinkSync(config);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

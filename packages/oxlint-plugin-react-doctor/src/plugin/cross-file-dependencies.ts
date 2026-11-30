@@ -20,7 +20,9 @@ import { collectImportedJsxComponentDependencies } from "./utils/collect-importe
 import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
 import {
   hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
   mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -396,6 +398,12 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   collectFunctionExportDependencies(input, CUSTOM_HOOK_DEPENDENCY_FORWARD_DEPTH);
   collectImportedValueDependencies(input);
   resolvePackageVersion(input.absoluteFilePath, "@xstate/react");
+  if (
+    mayUseGuardedRefCallback(input.sourceText) &&
+    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
+  ) {
+    hasConfiguredReactHookOverride(input.absoluteFilePath);
+  }
 };
 
 const collectCreateRefDependencies: CrossFileDependencyCollector = ({

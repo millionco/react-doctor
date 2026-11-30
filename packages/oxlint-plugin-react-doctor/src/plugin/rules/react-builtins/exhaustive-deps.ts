@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -59,6 +60,9 @@ import {
 } from "./exhaustive-deps-messages.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
+import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
+import { hasConfiguredReactHookOverride } from "../../utils/has-configured-react-import-override.js";
+import { isGuardedRefCallbackRead } from "./exhaustive-deps-guarded-ref-callback.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import {
   getFunctionValueNode,
@@ -441,6 +445,7 @@ const collectCaptureDepKeys = (
   filename?: string,
 ): CaptureCollection => {
   const keys = new Set<string>();
+  let stockReactProvider: boolean | undefined;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -483,6 +488,17 @@ const collectCaptureDepKeys = (
       depKey === symbol.name &&
       isBooleanGuardReference(reference.identifier) &&
       [...(declaredKeys ?? [])].some((declaredKey) => declaredKey.startsWith(`${symbol.name}.`))
+    ) {
+      continue;
+    }
+    if (
+      isGuardedRefCallbackRead(reference.identifier, symbol, callback, scopes) &&
+      ![...(declaredKeys ?? [])].some((key) => isMatchingDepOrPrefix(key, depKey)) &&
+      (stockReactProvider ??=
+        filename !== undefined &&
+        isAbsolute(filename) &&
+        hasClosedReactValueImports(scopes) &&
+        !hasConfiguredReactHookOverride(filename))
     ) {
       continue;
     }

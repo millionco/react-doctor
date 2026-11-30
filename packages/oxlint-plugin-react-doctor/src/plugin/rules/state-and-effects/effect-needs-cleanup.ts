@@ -85,6 +85,7 @@ import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-prove
 import { readStaticBoolean } from "../../utils/read-static-boolean.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { resolveClosedLocalWatchMethod } from "./utils/resolve-closed-local-watch-method.js";
+import { hasClosedExternalStoreDisposer } from "./utils/has-closed-external-store-disposer.js";
 import { resolveCrossFileFunctionExportWithFilePath } from "../../utils/resolve-cross-file-function-export.js";
 import {
   resolveReactRefCurrentOriginSymbol,
@@ -12429,7 +12430,11 @@ const findRetainedFunctionLeak = (
   );
   const hasReleaseForUsage = (usage: SubscribeLikeUsage): boolean => {
     if (isExternalStoreSubscribeFunction) {
-      return effectHasCleanupForUsage(retainedFunction, usage, context);
+      return (
+        effectHasCleanupForUsage(retainedFunction, usage, context) ||
+        (usage.kind === "subscribe" &&
+          hasClosedExternalStoreDisposer(retainedFunction, usage.node, context))
+      );
     }
     if (usage.kind !== "timer") {
       const isReactRef = isFunctionUsedAsReactRef(retainedFunction, context);

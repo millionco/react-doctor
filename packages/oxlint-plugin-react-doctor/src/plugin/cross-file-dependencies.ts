@@ -29,7 +29,8 @@ import {
   mayUseSharedWindowTimeoutCleanup,
   mayUsePrivateMappedTimeoutCleanup,
   mayUseTokenizedStringDependency,
-  mayUseClosedLocalWatchCleanup,
+  mayUseClosedSetCleanup,
+  mayUseClosedExternalStoreCleanup,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -224,7 +225,7 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     (mayUseReturnedMemoListenerCleanup(input.sourceText) ||
       mayUseSharedWindowTimeoutCleanup(input.sourceText) ||
       mayUsePrivateMappedTimeoutCleanup(input.sourceText) ||
-      mayUseClosedLocalWatchCleanup(input.sourceText))
+      mayUseClosedSetCleanup(input.sourceText))
   ) {
     hasConfiguredReactHookOverride(input.absoluteFilePath);
   }
@@ -722,6 +723,18 @@ export const collectCrossFileDependencyProbes = (input: {
       return program;
     };
   } catch {
+    return null;
+  }
+
+  // A file-level symlink can preserve its bytes while changing which relative
+  // React module is loaded. Content and existence probes cannot represent that.
+  if (
+    input.ruleIds.includes("effect-needs-cleanup") &&
+    mayUseClosedExternalStoreCleanup(input.sourceText) &&
+    flattenImportEntries(staticImports).some(
+      ({ source, exportedName }) => source === "react" && exportedName === "useSyncExternalStore",
+    )
+  ) {
     return null;
   }
 

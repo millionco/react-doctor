@@ -25,6 +25,7 @@ export const FRAMEWORK_SPECIFIC_RULE_KEYS: ReadonlySet<string> = new Set(
   ),
 );
 
+export { hasAlternateInstalledReactProvider } from "./plugin/utils/has-alternate-installed-react-provider.js";
 export { MOTION_LIBRARY_PACKAGES } from "./plugin/constants/style.js";
 export {
   hasConfiguredReactJsxOverride,
@@ -38,7 +39,8 @@ export {
   mayUseSharedWindowTimeoutCleanup,
   mayUsePrivateMappedTimeoutCleanup,
   mayUseTokenizedStringDependency,
-  mayUseClosedLocalWatchCleanup,
+  mayUseClosedSetCleanup,
+  mayUseClosedExternalStoreCleanup,
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
   MOTION_PROVIDER_CONFIG_FILENAMES,

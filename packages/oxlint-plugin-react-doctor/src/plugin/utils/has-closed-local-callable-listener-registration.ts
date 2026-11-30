@@ -389,6 +389,57 @@ const getSetOperationReceiver = (
   return isNodeOfType(receiver, "Identifier") ? receiver : null;
 };
 
+const isPrivateSetObservation = (identifier: EsTreeNode): boolean => {
+  const receiver = findTransparentExpressionRoot(identifier);
+  const parent = receiver.parent;
+  return (
+    (isNodeOfType(parent, "SpreadElement") &&
+      parent.argument === receiver &&
+      isNodeOfType(parent.parent, "ArrayExpression")) ||
+    (isNodeOfType(parent, "MemberExpression") &&
+      parent.object === receiver &&
+      !parent.optional &&
+      !parent.computed &&
+      isNodeOfType(parent.property, "Identifier") &&
+      parent.property.name === "size" &&
+      !isWithinAssignmentTarget(parent))
+  );
+};
+
+const hasSamePrivateSetRegistry = (
+  addReference: EsTreeNode,
+  deleteReference: EsTreeNode,
+  ownerFunction: EsTreeNode | null,
+  context: RuleContext,
+  allowObservations = false,
+): boolean => {
+  const registry = context.scopes.symbolFor(addReference);
+  if (
+    !registry ||
+    context.scopes.symbolFor(deleteReference) !== registry ||
+    findEnclosingFunction(registry.declarationNode) !== ownerFunction ||
+    !hasCompleteSymbolReferences(registry, context.scopes.rootScope.node, context.scopes) ||
+    !registry.references.every(
+      ({ flag, identifier }) =>
+        flag === "read" &&
+        (identifier === addReference ||
+          identifier === deleteReference ||
+          (allowObservations && isPrivateSetObservation(identifier))),
+    )
+  )
+    return false;
+  const initializer = getDirectConstInitializer(registry);
+  const construction = initializer ? stripParenExpression(initializer) : null;
+  if (!isNodeOfType(construction, "NewExpression") || construction.arguments.length) return false;
+  const constructor = stripParenExpression(construction.callee);
+  return (
+    isNodeOfType(constructor, "Identifier") &&
+    constructor.name === "Set" &&
+    hasOnlyPrivateSetConstructions(context.scopes) &&
+    isProvenUnmodifiedGlobalNamespaceReference(constructor, "Set", context.scopes, undefined, true)
+  );
+};
+
 export const hasClosedPairOfSetListenerMethods = (
   receiverSymbol: SymbolDescriptor,
   ownerFunction: EsTreeNode,
@@ -438,27 +489,66 @@ export const hasClosedPairOfSetListenerMethods = (
   };
   const addReference = findRegistryReference("on", "add");
   const deleteReference = findRegistryReference("off", "delete");
-  if (!addReference || !deleteReference) return false;
-  const registry = context.scopes.symbolFor(addReference);
+
+  return Boolean(
+    addReference &&
+    deleteReference &&
+    hasSamePrivateSetRegistry(addReference, deleteReference, ownerFunction, context),
+  );
+};
+
+export const hasClosedReturnedSetDisposer = (method: EsTreeNode, context: RuleContext): boolean => {
   if (
-    !registry ||
-    context.scopes.symbolFor(deleteReference) !== registry ||
-    findEnclosingFunction(registry.declarationNode) !== ownerFunction ||
-    !hasCompleteSymbolReferences(registry, context.scopes.rootScope.node, context.scopes) ||
-    !registry.references.every(
-      ({ flag, identifier }) =>
-        flag === "read" && (identifier === addReference || identifier === deleteReference),
-    )
-  )
+    !isFunctionLike(method) ||
+    method.async ||
+    method.generator ||
+    method.params.length !== 1 ||
+    !isNodeOfType(method.params[0], "Identifier") ||
+    !isNodeOfType(method.body, "BlockStatement") ||
+    method.body.body.length !== 2
+  ) {
     return false;
-  const initializer = getDirectConstInitializer(registry);
-  const construction = initializer ? stripParenExpression(initializer) : null;
-  if (!isNodeOfType(construction, "NewExpression") || construction.arguments.length) return false;
-  const constructor = stripParenExpression(construction.callee);
-  return (
-    isNodeOfType(constructor, "Identifier") &&
-    constructor.name === "Set" &&
-    hasOnlyPrivateSetConstructions(context.scopes) &&
-    isProvenUnmodifiedGlobalNamespaceReference(constructor, "Set", context.scopes, undefined, true)
+  }
+  const [added, returned] = method.body.body;
+  if (
+    !isNodeOfType(added, "ExpressionStatement") ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    !returned.argument
+  ) {
+    return false;
+  }
+  const value = stripParenExpression(returned.argument);
+  if (!isNodeOfType(value, "ObjectExpression") || value.properties.length !== 1) return false;
+  const [property] = value.properties;
+  if (
+    !isNodeOfType(property, "Property") ||
+    property.kind !== "init" ||
+    property.computed ||
+    getStaticPropertyKeyName(property) !== "unsubscribe"
+  ) {
+    return false;
+  }
+  const disposer = stripParenExpression(property.value);
+  if (
+    !isNodeOfType(disposer, "ArrowFunctionExpression") ||
+    disposer.async ||
+    disposer.params.length
+  ) {
+    return false;
+  }
+  let released = disposer.body;
+  if (isNodeOfType(released, "BlockStatement")) {
+    const [statement] = released.body;
+    if (released.body.length !== 1 || !isNodeOfType(statement, "ExpressionStatement")) return false;
+    released = statement.expression;
+  }
+  const listener = context.scopes.symbolFor(method.params[0]);
+  if (!listener) return false;
+  const addReference = getSetOperationReceiver(added.expression, "add", listener, context);
+  const deleteReference = getSetOperationReceiver(released, "delete", listener, context);
+  return Boolean(
+    addReference &&
+    deleteReference &&
+    hasSamePrivateSetRegistry(addReference, deleteReference, null, context, true),
   );
 };

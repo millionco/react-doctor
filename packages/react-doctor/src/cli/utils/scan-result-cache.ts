@@ -13,6 +13,7 @@ import type { ReactDoctorConfig } from "@react-doctor/core";
 import {
   hasConfiguredReactJsxOverride,
   hasConfiguredReactHookOverride,
+  hasAlternateInstalledReactProvider,
   hasStockMotionScrollProvider,
   MOTION_SCROLL_IMPORT_SOURCES,
   mayUseGuardedMotionScrollDisposer,
@@ -22,7 +23,8 @@ import {
   mayUseSharedWindowTimeoutCleanup,
   mayUsePrivateMappedTimeoutCleanup,
   mayUseTokenizedStringDependency,
-  mayUseClosedLocalWatchCleanup,
+  mayUseClosedSetCleanup,
+  mayUseClosedExternalStoreCleanup,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import {
@@ -48,7 +50,7 @@ interface PersistedScanResultCacheEntry {
   readonly key: string;
   readonly createdAtMs: number;
   readonly reactProviderFingerprint: string;
-  readonly reactProviderDirectories: ReadonlyArray<string>;
+  readonly reactProviderPaths: ReadonlyArray<string>;
   readonly payload: CachedScanPayload;
 }
 
@@ -384,8 +386,8 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         typeof entry.key !== "string" ||
         typeof entry.createdAtMs !== "number" ||
         typeof entry.reactProviderFingerprint !== "string" ||
-        !Array.isArray(entry.reactProviderDirectories) ||
-        !entry.reactProviderDirectories.every(
+        !Array.isArray(entry.reactProviderPaths) ||
+        !entry.reactProviderPaths.every(
           (directory: unknown) => typeof directory === "string" && path.isAbsolute(directory),
         )
       ) {
@@ -397,7 +399,7 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         key: entry.key,
         createdAtMs: entry.createdAtMs,
         reactProviderFingerprint: entry.reactProviderFingerprint,
-        reactProviderDirectories: entry.reactProviderDirectories,
+        reactProviderPaths: entry.reactProviderPaths,
         payload,
       });
     }
@@ -538,16 +540,18 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
-const collectReactProviderDirectories = (
-  payload: CachedScanPayload,
-): ReadonlyArray<string> | null => {
-  const directories = new Set<string>();
+const collectReactProviderPaths = (payload: CachedScanPayload): ReadonlyArray<string> | null => {
+  const providerPaths = new Set<string>();
   try {
     for (const source of payload.analyzedFiles ?? payload.scannedFilePaths) {
       if (!/\.[cm]?[jt]sx?$/iu.test(source)) continue;
       const filename = path.resolve(payload.directory, source);
       if (fs.statSync(filename).size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
       const sourceText = fs.readFileSync(filename, "utf8");
+      if (mayUseClosedExternalStoreCleanup(sourceText)) {
+        providerPaths.add(filename);
+        continue;
+      }
       if (
         mayUseConciseObserverCleanup(sourceText) ||
         mayUseGuardedRefCallback(sourceText) ||
@@ -556,27 +560,27 @@ const collectReactProviderDirectories = (
         mayUseSharedWindowTimeoutCleanup(sourceText) ||
         mayUsePrivateMappedTimeoutCleanup(sourceText) ||
         mayUseTokenizedStringDependency(sourceText) ||
-        mayUseClosedLocalWatchCleanup(sourceText)
+        mayUseClosedSetCleanup(sourceText)
       ) {
-        directories.add(path.dirname(filename));
+        providerPaths.add(path.join(path.dirname(filename), "probe.tsx"));
       }
     }
-    return [...directories].sort();
+    return [...providerPaths].sort();
   } catch {
     return null;
   }
 };
 
-const computeReactProviderFingerprint = (directories: ReadonlyArray<string>): string => {
-  if (directories.length) resetManifestCaches();
+const computeReactProviderFingerprint = (providerPaths: ReadonlyArray<string>): string => {
+  if (providerPaths.length) resetManifestCaches();
   return hashString(
     JSON.stringify(
-      directories.map((directory) => {
-        const filename = path.join(directory, "probe.tsx");
+      providerPaths.map((filename) => {
         return [
-          directory,
+          filename,
           hasConfiguredReactJsxOverride(filename),
           hasConfiguredReactHookOverride(filename),
+          hasAlternateInstalledReactProvider(filename),
           ...MOTION_SCROLL_IMPORT_SOURCES.map((source) =>
             hasStockMotionScrollProvider(filename, source),
           ),
@@ -620,19 +624,18 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
         resolveProjectIdentity(payload.directory) === resolveProjectIdentity(projectDirectory) &&
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
       return describesThisProject &&
-        computeReactProviderFingerprint(entry.reactProviderDirectories) ===
-          entry.reactProviderFingerprint
+        computeReactProviderFingerprint(entry.reactProviderPaths) === entry.reactProviderFingerprint
         ? payload
         : null;
     },
     store: (key, payload) => {
-      const reactProviderDirectories = collectReactProviderDirectories(payload);
-      if (reactProviderDirectories === null) return;
+      const reactProviderPaths = collectReactProviderPaths(payload);
+      if (reactProviderPaths === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
-        reactProviderDirectories,
-        reactProviderFingerprint: computeReactProviderFingerprint(reactProviderDirectories),
+        reactProviderPaths,
+        reactProviderFingerprint: computeReactProviderFingerprint(reactProviderPaths),
         payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
       });
       persist();

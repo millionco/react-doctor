@@ -578,6 +578,37 @@ export function useUpdates() {
 }
     `,
     ],
+    [
+      "private external-store cleanup",
+      `
+import { useCallback, useSyncExternalStore } from "react";
+
+const subscribers = new Set<() => void>();
+let currentCount = 0;
+
+const store = {
+  subscribe(listener: () => void) {
+    subscribers.add(listener);
+    return { unsubscribe: () => subscribers.delete(listener) };
+  },
+};
+
+const getCount = () => currentCount;
+
+export const updateCount = (count: number) => {
+  currentCount = count;
+  for (const notify of [...subscribers]) notify();
+};
+
+export const useCount = () => {
+  const subscribe = useCallback((notify: () => void) => {
+    const { unsubscribe: dispose } = store.subscribe(notify);
+    return dispose;
+  }, []);
+  return useSyncExternalStore(subscribe, getCount, getCount);
+};
+    `,
+    ],
   ])("revalidates %s when ignored React configuration changes", async (_caseName, source) => {
     const projectDirectory = setupReactProject(tempDirectory, "local-react-provider", {
       files: {
@@ -609,6 +640,50 @@ export function useUpdates() {
       diagnostic(projectDirectory),
     ]);
     fs.unlinkSync(nested);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+  });
+
+  it("revalidates an external-store diagnostic when the ignored installed React entry changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "installed-react-provider", {
+      files: {
+        ".gitignore": "node_modules/\n",
+        "src/App.tsx":
+          "import { useSyncExternalStore } from 'react'; const store = new Set(); const subscribe = () => () => {}; useSyncExternalStore(subscribe, () => store.size);",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const payload = { ...basePayload(projectDirectory), analyzedFiles: ["src/App.tsx"] };
+    createScanResultCache(projectDirectory).store(key, payload);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const installed = path.join(projectDirectory, "src", "node_modules", "react");
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(
+      path.join(installed, "package.json"),
+      JSON.stringify({
+        name: "react",
+        version: "19.2.5",
+        main: "index.js",
+        exports: { ".": "./index.js" },
+      }),
+    );
+    const entry = path.join(installed, "index.js");
+    fs.writeFileSync(entry, "exports.useSyncExternalStore = () => 0;");
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...payload,
+      diagnostics: [diagnostic(projectDirectory)],
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([
+      diagnostic(projectDirectory),
+    ]);
+    fs.rmSync(installed, { recursive: true, force: true });
     expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
   });
 

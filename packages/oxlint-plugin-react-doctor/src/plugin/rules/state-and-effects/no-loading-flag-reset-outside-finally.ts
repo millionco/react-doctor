@@ -15,6 +15,7 @@ import { findTransparentExpressionRoot } from "../../utils/find-transparent-expr
 import { getImportBindingForName } from "../../utils/find-import-source-for-name.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call.js";
 import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
@@ -573,6 +574,85 @@ const isCustomIteratorExecutionProvenNonThrowing = (
     : !subtreeContainsThrow(iteratorFunction, false);
 };
 
+const getImmediatelyConsumedPromiseArray = (
+  argument: EsTreeNode,
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): EsTreeNodeOfType<"ArrayExpression"> | null => {
+  if (!isNodeOfType(argument, "Identifier")) return null;
+  const symbol = scopes.symbolFor(argument);
+  const initializer = symbol && getDirectConstInitializer(symbol);
+  if (
+    !symbol ||
+    !initializer ||
+    symbol.references.length !== 1 ||
+    symbol.references[0].identifier !== argument ||
+    symbol.references[0].flag !== "read" ||
+    !hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes)
+  ) {
+    return null;
+  }
+  const array = stripParenExpression(initializer);
+  const declaration = symbol.declarationNode.parent;
+  const invocation = findTransparentExpressionRoot(call);
+  const awaited = invocation.parent;
+  const statement = awaited?.parent;
+  const block = statement?.parent;
+  if (
+    !isNodeOfType(array, "ArrayExpression") ||
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.declare ||
+    declaration.declarations.length !== 1 ||
+    !isNodeOfType(awaited, "AwaitExpression") ||
+    awaited.argument !== invocation ||
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.expression !== awaited ||
+    !isNodeOfType(block, "BlockStatement") ||
+    block.body[block.body.findIndex((sibling) => sibling === statement) - 1] !== declaration
+  ) {
+    return null;
+  }
+  return array;
+};
+
+const preservesClosedPrivateArrayProviders = (scopes: ScopeAnalysis): boolean => {
+  const program = scopes.rootScope.node;
+  if (!isNodeOfType(program, "Program")) return false;
+  // A declaration containing only inline type specifiers can still import its
+  // source for side effects when the compiler preserves module syntax.
+  return program.body.every((statement) => {
+    if (
+      !(
+        (isNodeOfType(statement, "ImportDeclaration") && statement.importKind !== "type") ||
+        (isNodeOfType(statement, "ExportNamedDeclaration") &&
+          statement.source &&
+          statement.exportKind !== "type")
+      )
+    ) {
+      return true;
+    }
+    return (
+      statement.source?.value === "react" || getRuntimeStaticDependencySource(statement) !== null
+    );
+  });
+};
+
+const isClosedAllSettledPromiseArray = (
+  argument: EsTreeNodeOfType<"ArrayExpression">,
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes?: ScopeAnalysis,
+): boolean =>
+  Boolean(
+    scopes &&
+    !call.optional &&
+    call.arguments.length === 1 &&
+    argument.elements.every((element) =>
+      Boolean(element && isEagerSafePromiseArrayElement(element, scopes)),
+    ) &&
+    isProvenPromiseExpression(call, scopes, { requireUnmodifiedGlobalPromise: true }) &&
+    hasClosedPromiseArrayIntrinsics(scopes),
+  );
+
 const isNeverRejectingPromiseCombinatorCall = (
   callNode: EsTreeNodeOfType<"CallExpression">,
   depth: number,
@@ -590,17 +670,17 @@ const isNeverRejectingPromiseCombinatorCall = (
     if (isNodeOfType(argument, "ArrayExpression")) {
       return (
         (!isComputedAllSettled && isAllSettledArrayExpressionEvaluationSafe(argument, scopes)) ||
-        Boolean(
-          scopes &&
-          !callNode.optional &&
-          callNode.arguments.length === 1 &&
-          argument.elements.every((element) =>
-            Boolean(element && isEagerSafePromiseArrayElement(element, scopes)),
-          ) &&
-          isProvenPromiseExpression(callNode, scopes, { requireUnmodifiedGlobalPromise: true }) &&
-          hasClosedPromiseArrayIntrinsics(scopes),
-        )
+        isClosedAllSettledPromiseArray(argument, callNode, scopes)
       );
+    }
+    const privateArray = scopes && getImmediatelyConsumedPromiseArray(argument, callNode, scopes);
+    if (
+      scopes &&
+      privateArray &&
+      preservesClosedPrivateArrayProviders(scopes) &&
+      isClosedAllSettledPromiseArray(privateArray, callNode, scopes)
+    ) {
+      return true;
     }
     if (isComputedAllSettled) return false;
     if (isProvenLocalArrayBinding(argument, scopes)) return true;

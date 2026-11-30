@@ -118,6 +118,15 @@ describe("isSupportedRuntimeScopeNode", () => {
     expect(unsupportedNodes(source)).toContain("JSXIdentifier");
   });
 
+  it.each([
+    ['import { View } from "runtime";', []],
+    ['import type { View } from "types";', ["JSXIdentifier"]],
+  ])("resolves deeply nested references for %s", (declaration, expected) => {
+    const depth = NATIVE_DELAY_MAX_SCOPE_ANCESTRY_DEPTH + 8;
+    const nestedJsx = `${"<main>".repeat(depth)}<View />${"</main>".repeat(depth)}`;
+    expect(unsupportedNodes(`${declaration} const node = ${nestedJsx};`)).toEqual(expected);
+  });
+
   it("refuses missing declaration ancestry", () => {
     const parsed = parseFixture("const local = 1; local;");
     attachParentReferences(parsed.program);

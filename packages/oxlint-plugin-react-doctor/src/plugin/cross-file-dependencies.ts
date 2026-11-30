@@ -33,6 +33,7 @@ import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
+import { hasAlternateInstalledReactProvider } from "./utils/has-alternate-installed-react-provider.js";
 import { hasConfiguredReactImportOverride } from "./utils/has-configured-react-import-override.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
@@ -219,10 +220,16 @@ const collectEffectNeedsCleanupDependencies: CrossFileDependencyCollector = (inp
 };
 
 const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = (input) => {
+  const entries = flattenImportEntries(input.staticImports);
+  if (!entries.some((entry) => entry.source === "react-dom/client")) return;
+  hasConfiguredReactImportOverride(input.absoluteFilePath, "react-dom/client");
+  const reactImports = entries.filter((entry) => entry.source === "react");
   if (
-    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react-dom/client")
+    reactImports.some((entry) => entry.exportedName === "useState") &&
+    reactImports.some((entry) => entry.exportedName === "useEffect")
   ) {
-    hasConfiguredReactImportOverride(input.absoluteFilePath, "react-dom/client");
+    hasAlternateInstalledReactProvider(input.absoluteFilePath);
+    hasAlternateInstalledReactProvider(input.absoluteFilePath, "react-dom");
   }
 };
 

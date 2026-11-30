@@ -9,6 +9,7 @@ import type { ReactDoctorError } from "./errors.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
+import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
 
 export interface MaterializedTree {
   readonly tempDirectory: string;
@@ -74,6 +75,7 @@ export const materializeSourceTree = (input: {
         ...projectSubdirectories,
         ...moduleResolutionSubdirectories,
       ]);
+      materializeReactProviderLinks(input.directory, resolvedTempDirectory, configSubdirectories);
       for (const subdirectory of configSubdirectories) {
         const configFilenames = projectSubdirectories.has(subdirectory)
           ? STAGED_FILES_PROJECT_CONFIG_FILENAMES

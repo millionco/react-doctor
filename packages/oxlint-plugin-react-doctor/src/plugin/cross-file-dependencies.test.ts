@@ -1024,3 +1024,25 @@ it("records React configuration for private mapped timer cleanup", () => {
   );
   expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
 });
+
+it("records React configuration for memoized string tokens", () => {
+  writeFixtureFile("package.json", JSON.stringify({ dependencies: { react: "19.2.7" } }));
+  const entry = writeFixtureFile(
+    "src/use-tokens.ts",
+    `
+import { useMemo } from "react";
+export function useSelectedTokens(value: unknown) {
+  const raw = typeof value === "string" ? value : "";
+  const tokens = raw.split(",").map((token) => token.trim()).filter(Boolean);
+  return useMemo(() => new Set(tokens), [raw]);
+}
+`,
+  );
+  const configFile = fixturePath("src/tsconfig.json");
+  expect(collectFor(entry, ["exhaustive-deps"])?.contentPaths.has(configFile)).toBe(true);
+  writeFixtureFile(
+    "src/tsconfig.json",
+    JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+  );
+  expect(collectFor(entry, ["exhaustive-deps"])?.contentPaths.has(configFile)).toBe(true);
+});

@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { readTokenizedStringDependency } from "./utils/read-tokenized-string-dependency.js";
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -509,6 +510,17 @@ const collectCaptureDepKeys = (
     if (depKey === symbol.name) {
       if (declaredExactBindingKeys?.has(depKey)) {
         keys.add(depKey);
+        continue;
+      }
+      const tokenInput = readTokenizedStringDependency(
+        callback,
+        reference.identifier,
+        symbol,
+        scopes,
+        filename,
+      );
+      if (tokenInput !== null) {
+        keys.add(tokenInput);
         continue;
       }
       const identitySourceKeys =

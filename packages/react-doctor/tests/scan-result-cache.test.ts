@@ -534,6 +534,47 @@ describe("scan result cache", () => {
     expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
   });
 
+  it("revalidates memoized string tokens when ignored React configuration changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "tokenized-string-provider", {
+      files: {
+        ".gitignore": "src/tsconfig.json\n",
+        "src/App.tsx": `
+import { useMemo } from "react";
+export function useSelectedTokens(value: unknown) {
+  const raw = typeof value === "string" ? value : "";
+  const tokens = raw.split(",").map((token) => token.trim()).filter(Boolean);
+  return useMemo(() => new Set(tokens), [raw]);
+}
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const stock = { ...basePayload(projectDirectory), analyzedFiles: ["src/App.tsx"] };
+    createScanResultCache(projectDirectory).store(key, stock);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+    const nested = path.join(projectDirectory, "src", "tsconfig.json");
+    fs.writeFileSync(
+      nested,
+      JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+    );
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...stock,
+      diagnostics: [diagnostic(projectDirectory)],
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([
+      diagnostic(projectDirectory),
+    ]);
+    fs.unlinkSync(nested);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

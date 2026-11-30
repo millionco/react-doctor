@@ -28,6 +28,7 @@ import {
   mayUseReturnedMemoListenerCleanup,
   mayUseSharedWindowTimeoutCleanup,
   mayUsePrivateMappedTimeoutCleanup,
+  mayUseTokenizedStringDependency,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -415,7 +416,8 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   collectImportedValueDependencies(input);
   resolvePackageVersion(input.absoluteFilePath, "@xstate/react");
   if (
-    mayUseGuardedRefCallback(input.sourceText) &&
+    (mayUseGuardedRefCallback(input.sourceText) ||
+      mayUseTokenizedStringDependency(input.sourceText)) &&
     flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
   ) {
     hasConfiguredReactHookOverride(input.absoluteFilePath);

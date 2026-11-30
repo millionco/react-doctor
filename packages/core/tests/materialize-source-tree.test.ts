@@ -51,6 +51,9 @@ describe("materializeSourceTree", () => {
       path.join(sourceDirectory, "packages/app/package.json"),
       '{"name":"app","dependencies":{"react":"19"}}\n',
     );
+    const intermediateConfig = "packages/rollup.config.mjs";
+    const configBytes = "export default {};\n";
+    fs.writeFileSync(path.join(sourceDirectory, intermediateConfig), configBytes);
     fs.mkdirSync(path.join(sourceDirectory, ".oxlintrc.json"));
     // The escape source exists and is readable, so only the containment guard
     // can keep it out of the snapshot.
@@ -74,11 +77,50 @@ describe("materializeSourceTree", () => {
       expect(
         fs.readFileSync(path.join(snapshotDirectory, "packages/app/package.json"), "utf8"),
       ).toContain('"react"');
+      expect(fs.readFileSync(path.join(snapshotDirectory, intermediateConfig), "utf8")).toBe(
+        configBytes,
+      );
       expect(fs.existsSync(path.join(snapshotDirectory, ".oxlintrc.json"))).toBe(false);
       expect(fs.existsSync(path.join(snapshotParent, "escape/package.json"))).toBe(false);
     } finally {
       fs.rmSync(sourceParent, { recursive: true, force: true });
       fs.rmSync(snapshotParent, { recursive: true, force: true });
+    }
+  });
+
+  it("takes changed provider configs from the selected Git view", async () => {
+    const sourceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "rd-provider-source-"));
+    const snapshotDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "rd-provider-snapshot-"));
+    try {
+      fs.mkdirSync(path.join(sourceDirectory, "src"));
+      fs.writeFileSync(path.join(sourceDirectory, "src/tsconfig.json"), "{}");
+      fs.writeFileSync(path.join(sourceDirectory, "src/.swcrc"), "{}");
+      const configuredProvider = '{"compilerOptions":{"jsxImportSource":"preact"}}';
+      const snapshot = await Effect.runPromise(
+        materializeSourceTree({
+          directory: sourceDirectory,
+          tempDirectory: snapshotDirectory,
+          files: ["src/App.tsx"],
+          snapshotConfigPaths: ["src/tsconfig.json", "src/.parcelrc"],
+          readContent: (path) =>
+            Effect.succeed(
+              path === "src/tsconfig.json"
+                ? configuredProvider
+                : path === "src/.parcelrc"
+                  ? "{}"
+                  : "export const App = () => <div />;",
+            ),
+        }),
+      );
+      expect(fs.readFileSync(path.join(snapshotDirectory, "src/tsconfig.json"), "utf8")).toBe(
+        configuredProvider,
+      );
+      expect(fs.existsSync(path.join(snapshotDirectory, "src/.parcelrc"))).toBe(true);
+      expect(fs.existsSync(path.join(snapshotDirectory, "src/.swcrc"))).toBe(false);
+      expect(snapshot.materializedFiles).toEqual(["src/App.tsx"]);
+    } finally {
+      fs.rmSync(sourceDirectory, { recursive: true, force: true });
+      fs.rmSync(snapshotDirectory, { recursive: true, force: true });
     }
   });
 });

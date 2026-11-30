@@ -18,6 +18,10 @@ import { REACT_ROUTER_RULE_IDS } from "./constants/react-router.js";
 import { classifyPackagePlatform } from "./utils/classify-package-platform.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
 import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
+import {
+  hasConfiguredReactJsxOverride,
+  mayUseConciseObserverCleanup,
+} from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
@@ -195,6 +199,16 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
   readNearestPackageManifest(absoluteFilePath);
   for (const entry of flattenImportEntries(staticImports)) {
     resolveCrossFileFunctionExport(absoluteFilePath, entry.source, entry.exportedName);
+  }
+};
+
+const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectValueHelperDependencies(input);
+  if (
+    mayUseConciseObserverCleanup(input.sourceText) &&
+    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
+  ) {
+    hasConfiguredReactJsxOverride(input.absoluteFilePath);
   }
 };
 
@@ -581,7 +595,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ]),
     ["ink-no-raw-text", collectInkNoRawTextDependencies],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
-    ["effect-needs-cleanup", collectEffectValueHelperDependencies],
+    ["effect-needs-cleanup", collectEffectCleanupDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["exhaustive-deps", collectForwardedHookDependencies],
     ["rules-of-hooks", collectImportedHookDependencies],

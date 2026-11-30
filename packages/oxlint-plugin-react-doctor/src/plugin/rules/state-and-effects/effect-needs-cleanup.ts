@@ -5,6 +5,7 @@ import { flattenLogicalAndChain } from "../../utils/flatten-logical-and-chain.js
 import { hasClosedLocalCallableListenerRegistration } from "../../utils/has-closed-local-callable-listener-registration.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { hasConfiguredReactJsxOverride } from "../../utils/has-configured-react-import-override.js";
 import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { isStableLogicalReceiver } from "../../utils/is-stable-logical-receiver.js";
 import { hasStableLogicalDataProperty } from "../../utils/has-stable-logical-data-property.js";
@@ -56,6 +57,7 @@ import { doNodesCoverEveryPathFromFunctionEntry } from "../../utils/do-nodes-cov
 import { getFunctionBindingIdentifier } from "../../utils/get-function-binding-name.js";
 import { getFunctionBindingSymbols } from "../../utils/get-function-binding-symbols.js";
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
 import { getNodeEndIndex } from "../../utils/get-node-end-index.js";
@@ -7315,12 +7317,70 @@ const getPrivateNativeObserverCalls = (
   return calls;
 };
 
+const isDirectNamedReactApiCall = (
+  call: EsTreeNode,
+  api: string | ReadonlySet<string>,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    !isNodeOfType(call.callee, "Identifier") ||
+    !isNodeOfType(context.scopes.symbolFor(call.callee)?.declarationNode, "ImportSpecifier")
+  )
+    return false;
+  const imported = resolveImportedApiReference(call.callee, context.scopes);
+  return (
+    imported?.source === "react" &&
+    imported.importedName !== null &&
+    (typeof api === "string" ? imported.importedName === api : api.has(imported.importedName))
+  );
+};
+
+const hasClosedObserverReactImports = (context: RuleContext): boolean => {
+  let closed = true;
+  walkAst(context.scopes.rootScope.node, (node) => {
+    if (!closed) return false;
+    if (isNodeOfType(node, "ImportDeclaration") && node.importKind !== "type") {
+      closed =
+        node.source.value === "react" &&
+        node.specifiers.length > 0 &&
+        node.specifiers.every(
+          (specifier) =>
+            isNodeOfType(specifier, "ImportSpecifier") && getImportedName(specifier) !== "default",
+        );
+    } else if (
+      isNodeOfType(node, "ImportExpression") ||
+      (isNodeOfType(node, "TSImportEqualsDeclaration") && node.importKind !== "type") ||
+      ((isNodeOfType(node, "ExportNamedDeclaration") ||
+        isNodeOfType(node, "ExportAllDeclaration")) &&
+        node.exportKind !== "type" &&
+        node.source !== null &&
+        node.source !== undefined)
+    ) {
+      closed = false;
+    } else if (
+      isNodeOfType(node, "Identifier") &&
+      (node.name === "require" ||
+        node.name === "module" ||
+        node.name === "exports" ||
+        node.name === "eval" ||
+        node.name === "Function") &&
+      context.scopes.isGlobalReference(node)
+    ) {
+      closed = false;
+    }
+  });
+  return closed;
+};
+
 const isPrivateIntrinsicChildrenObservation = (
   helper: EsTreeNode,
   observe: EsTreeNode,
   trigger: EsTreeNode,
   effect: EsTreeNode,
   context: RuleContext,
+  requireNamedReactRef: boolean,
 ): boolean => {
   if (
     !isFunctionLike(helper) ||
@@ -7397,7 +7457,8 @@ const isPrivateIntrinsicChildrenObservation = (
     ref.initializer?.type !== "CallExpression" ||
     ref.initializer.arguments.length !== 1 ||
     !isNodeOfType(ref.initializer.arguments[0], "Literal") ||
-    ref.initializer.arguments[0].value !== null
+    ref.initializer.arguments[0].value !== null ||
+    (requireNamedReactRef && !isDirectNamedReactApiCall(ref.initializer, "useRef", context))
   )
     return false;
   return ref.references.every(({ identifier, flag }) => {
@@ -7460,6 +7521,7 @@ const hasOwnedMutationObserverInvocation = (
     return false;
   let setupStatement: EsTreeNodeOfType<"ExpressionStatement"> | undefined;
   let trigger: SubscribeLikeUsage | undefined;
+  let hasConciseMutationCallback = false;
   let triggerAllocation: EsTreeNode | undefined;
   let triggerCalls: ReadonlyArray<EsTreeNodeOfType<"CallExpression">> | null = null;
   for (const reference of symbol.references) {
@@ -7469,15 +7531,14 @@ const hasOwnedMutationObserverInvocation = (
       !isNodeOfType(call, "CallExpression") ||
       call.optional ||
       call.arguments.length !== 0 ||
-      !isNodeOfType(call.parent, "ExpressionStatement") ||
       !isFunctionLike(caller) ||
       caller.async ||
-      caller.generator ||
-      !isNodeOfType(caller.body, "BlockStatement") ||
-      call.parent.parent !== caller.body
+      caller.generator
     )
       return false;
     if (caller === effect) {
+      if (!isNodeOfType(call.parent, "ExpressionStatement") || call.parent.parent !== effect.body)
+        return false;
       setupStatement = call.parent;
       continue;
     }
@@ -7485,11 +7546,16 @@ const hasOwnedMutationObserverInvocation = (
     if (
       !isNodeOfType(caller, "ArrowFunctionExpression") ||
       caller.params.length !== 0 ||
-      caller.body.body[0] !== call.parent ||
       !isNodeOfType(caller.parent, "NewExpression") ||
       caller.parent.arguments[0] !== caller
     )
       return false;
+    const callbackBody = caller.body;
+    const startsWithHelperCall = isNodeOfType(callbackBody, "BlockStatement")
+      ? isNodeOfType(call.parent, "ExpressionStatement") && callbackBody.body[0] === call.parent
+      : stripParenExpression(callbackBody) === call;
+    if (!startsWithHelperCall) return false;
+    hasConciseMutationCallback = !isNodeOfType(callbackBody, "BlockStatement");
     triggerAllocation = caller.parent.parent?.parent ?? undefined;
     triggerCalls = getPrivateNativeObserverCalls(
       caller.parent,
@@ -7507,9 +7573,36 @@ const hasOwnedMutationObserverInvocation = (
     !setupStatement ||
     !trigger ||
     !triggerCalls ||
-    !isPrivateIntrinsicChildrenObservation(helper, usage.node, trigger.node, effect, context)
+    !isPrivateIntrinsicChildrenObservation(
+      helper,
+      usage.node,
+      trigger.node,
+      effect,
+      context,
+      hasConciseMutationCallback,
+    )
   )
     return false;
+  if (hasConciseMutationCallback) {
+    const effectArgument = findTransparentExpressionRoot(effect);
+    const effectCall = effectArgument.parent;
+    if (
+      !isNodeOfType(effectCall, "CallExpression") ||
+      effectCall.arguments[0] !== effectArgument ||
+      !isDirectNamedReactApiCall(effectCall, CLEANUP_EFFECT_HOOK_NAMES, context) ||
+      !hasClosedObserverReactImports(context) ||
+      hasConfiguredReactJsxOverride(context.filename)
+    )
+      return false;
+    if (isNodeOfType(resizeObserver, "NewExpression")) {
+      const resizeCallback = resolveStableValue(resizeObserver.arguments[0], context);
+      if (
+        isNodeOfType(resizeCallback, "CallExpression") &&
+        !isDirectNamedReactApiCall(resizeCallback, "useCallback", context)
+      )
+        return false;
+    }
+  }
   const effectStatements = effect.body.body;
   const setupIndex = effectStatements.findIndex((statement) => statement === setupStatement);
   const cleanupReturn = effectStatements[setupIndex + 3];
@@ -7525,6 +7618,22 @@ const hasOwnedMutationObserverInvocation = (
     !cleanupReturns.includes(cleanupReturn)
   )
     return false;
+  const hasScopeDisposal = effectStatements.slice(0, setupIndex).some(
+    (statement) =>
+      isNodeOfType(statement, "VariableDeclaration") &&
+      (statement.kind === "using" || statement.kind === "await using") &&
+      statement.declarations.some(({ init }) => {
+        const value = init ? stripParenExpression(init) : null;
+        return !(
+          (isNodeOfType(value, "Literal") && value.value === null) ||
+          (isNodeOfType(value, "Identifier") &&
+            value.name === "undefined" &&
+            context.scopes.isGlobalReference(value)) ||
+          (isNodeOfType(value, "UnaryExpression") && value.operator === "void")
+        );
+      }),
+  );
+  if (hasScopeDisposal) return false;
   const sourceText = context.sourceCode?.getText?.();
   return (
     sourceText !== undefined &&
@@ -7545,6 +7654,7 @@ const hasAdjacentObserverDisconnects = (
     !isFunctionLike(cleanup) ||
     cleanup.async ||
     cleanup.generator ||
+    cleanup.params.some((parameter) => !isNodeOfType(parameter, "Identifier")) ||
     !isNodeOfType(cleanup.body, "BlockStatement")
   )
     return false;

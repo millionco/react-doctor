@@ -1,9 +1,13 @@
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
-import { STAGED_FILES_PROJECT_CONFIG_FILENAMES } from "./constants.js";
+import {
+  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+  STAGED_FILES_PROJECT_CONFIG_FILENAMES,
+} from "./constants.js";
 import type { ReactDoctorError } from "./errors.js";
 import { isFile } from "./project-info/fs-utils.js";
+import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
 
 export interface MaterializedTree {
@@ -34,6 +38,7 @@ export const materializeSourceTree = (input: {
    * resolves its own React version, tsconfig, and lint config.
    */
   readonly configSubdirectories?: ReadonlyArray<string>;
+  readonly snapshotConfigPaths?: ReadonlyArray<string>;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
@@ -56,19 +61,46 @@ export const materializeSourceTree = (input: {
       });
       materializedFiles.push(relativePath);
     }
-    yield* Effect.sync(() => {
-      for (const subdirectory of ["", ...(input.configSubdirectories ?? [])]) {
-        for (const configFilename of STAGED_FILES_PROJECT_CONFIG_FILENAMES) {
-          const sourcePath = path.join(input.directory, subdirectory, configFilename);
-          const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
-          if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
-          if (isFile(sourcePath) && !fs.existsSync(targetPath)) {
-            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-            fs.cpSync(sourcePath, targetPath);
-          }
+    const projectSubdirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
+    const moduleResolutionSubdirectories = new Set<string>();
+    for (const sourceFile of materializedFiles) {
+      const sourceDirectory = path.resolve(input.directory, path.dirname(sourceFile));
+      for (const ancestor of ancestorDirectories(sourceDirectory, { includeStart: true })) {
+        if (!isPathInsideDirectory(ancestor, input.directory)) break;
+        moduleResolutionSubdirectories.add(path.relative(input.directory, ancestor));
+      }
+    }
+    const configSubdirectories = new Set([
+      ...projectSubdirectories,
+      ...moduleResolutionSubdirectories,
+    ]);
+    const snapshotConfigPaths = new Set(input.snapshotConfigPaths);
+    const moduleResolutionNames = new Set<string>(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
+    for (const subdirectory of configSubdirectories) {
+      const configFilenames = projectSubdirectories.has(subdirectory)
+        ? STAGED_FILES_PROJECT_CONFIG_FILENAMES
+        : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES;
+      for (const configFilename of configFilenames) {
+        const sourcePath = path.join(input.directory, subdirectory, configFilename);
+        const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
+        if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
+        if (fs.existsSync(targetPath)) continue;
+        const relativePath = path.posix.join(subdirectory, configFilename);
+        const useSnapshotConfig =
+          input.snapshotConfigPaths !== undefined && moduleResolutionNames.has(configFilename);
+        const snapshotContent =
+          useSnapshotConfig && snapshotConfigPaths.has(relativePath)
+            ? yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null))
+            : null;
+        if (snapshotContent !== null) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, snapshotContent);
+        } else if (!useSnapshotConfig && isFile(sourcePath)) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.cpSync(sourcePath, targetPath);
         }
       }
-    });
+    }
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,

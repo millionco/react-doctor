@@ -16,6 +16,7 @@ interface ResolvedTsconfig {
 }
 
 const TSCONFIG_FILE_NAMES = ["tsconfig.json", "jsconfig.json"];
+const PROJECT_CONFIG_FILE_NAMES = [...TSCONFIG_FILE_NAMES, "tsconfig.base.json"];
 
 const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -88,7 +89,7 @@ const parseTsconfigFile = (
     return null;
   }
   try {
-    const parsed: unknown = JSON.parse(stripJsonComments(sourceText));
+    const parsed: unknown = JSON.parse(stripJsonComments(sourceText.replace(/^\uFEFF/u, "")));
     return isObjectRecord(parsed) ? parsed : null;
   } catch {
     return null;
@@ -331,6 +332,31 @@ const matchPathPattern = (source: string, pattern: string): string | null => {
   }
   return null;
 };
+
+export const hasConfiguredTsconfigImportResolution = (
+  directory: string,
+  source: string,
+  checkJsxFactory = false,
+): boolean =>
+  PROJECT_CONFIG_FILE_NAMES.some((filename) => {
+    const configPath = path.join(directory, filename);
+    const config = parseTsconfigFile(configPath, []);
+    if (!config) return checkJsxFactory && fs.existsSync(configPath);
+    if (Object.hasOwn(config, "extends")) return true;
+    const options = config.compilerOptions;
+    if (!isObjectRecord(options)) return false;
+    if (Object.hasOwn(options, "baseUrl")) return true;
+    if (
+      checkJsxFactory &&
+      ((Object.hasOwn(options, "jsxImportSource") && options.jsxImportSource !== "react") ||
+        Object.hasOwn(options, "jsxFactory") ||
+        Object.hasOwn(options, "jsxFragmentFactory"))
+    )
+      return true;
+    return [...parsePathsField(options.paths).keys()].some(
+      (pattern) => matchPathPattern(source, pattern) !== null,
+    );
+  });
 
 // Resolves a non-relative import `source` (e.g. `@/components/Search`)
 // through the nearest tsconfig/jsconfig `paths` + `baseUrl` to a

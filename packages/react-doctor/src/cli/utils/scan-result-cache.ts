@@ -11,6 +11,11 @@ import {
 } from "@react-doctor/core";
 import type { ReactDoctorConfig } from "@react-doctor/core";
 import {
+  hasConfiguredReactJsxOverride,
+  mayUseConciseObserverCleanup,
+  resetManifestCaches,
+} from "oxlint-plugin-react-doctor/core";
+import {
   HEAD_SHA_GIT_ARGUMENTS,
   REPOSITORY_ROOT_GIT_ARGUMENTS,
   SCAN_RESULT_CACHE_FILENAME,
@@ -32,6 +37,8 @@ export type { CachedScanPayload } from "./scan-result-cache-payload.js";
 interface PersistedScanResultCacheEntry {
   readonly key: string;
   readonly createdAtMs: number;
+  readonly observerProviderFingerprint: string;
+  readonly observerProviderDirectories: ReadonlyArray<string>;
   readonly payload: CachedScanPayload;
 }
 
@@ -365,13 +372,24 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
       if (
         !isRecord(entry) ||
         typeof entry.key !== "string" ||
-        typeof entry.createdAtMs !== "number"
+        typeof entry.createdAtMs !== "number" ||
+        typeof entry.observerProviderFingerprint !== "string" ||
+        !Array.isArray(entry.observerProviderDirectories) ||
+        !entry.observerProviderDirectories.every(
+          (directory: unknown) => typeof directory === "string" && path.isAbsolute(directory),
+        )
       ) {
         continue;
       }
       const payload = decodeCachedScanPayload(entry.payload);
       if (payload === null) continue;
-      entries.push({ key: entry.key, createdAtMs: entry.createdAtMs, payload });
+      entries.push({
+        key: entry.key,
+        createdAtMs: entry.createdAtMs,
+        observerProviderFingerprint: entry.observerProviderFingerprint,
+        observerProviderDirectories: entry.observerProviderDirectories,
+        payload,
+      });
     }
     return { version: SCAN_RESULT_CACHE_SCHEMA_VERSION, entries };
   } catch {
@@ -510,6 +528,36 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
+const collectObserverProviderDirectories = (
+  payload: CachedScanPayload,
+): ReadonlyArray<string> | null => {
+  const directories = new Set<string>();
+  try {
+    for (const source of payload.analyzedFiles ?? payload.scannedFilePaths) {
+      if (!/\.[cm]?[jt]sx?$/iu.test(source)) continue;
+      const filename = path.resolve(payload.directory, source);
+      if (fs.statSync(filename).size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
+      if (mayUseConciseObserverCleanup(fs.readFileSync(filename, "utf8"))) {
+        directories.add(path.dirname(filename));
+      }
+    }
+    return [...directories].sort();
+  } catch {
+    return null;
+  }
+};
+
+const computeObserverProviderFingerprint = (directories: ReadonlyArray<string>): string => {
+  if (directories.length) resetManifestCaches();
+  return hashString(
+    JSON.stringify(
+      directories.filter((directory) =>
+        hasConfiguredReactJsxOverride(path.join(directory, "observer.tsx")),
+      ),
+    ),
+  );
+};
+
 export const createScanResultCache = (projectDirectory: string): ScanResultCache => {
   const cacheFilePath = resolveCacheFilePath(projectDirectory);
   const persistedCache = readPersistedCache(cacheFilePath);
@@ -533,8 +581,9 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
 
   return {
     lookup: (key) => {
-      const payload = entries.get(key)?.payload;
-      if (payload === undefined) return null;
+      const entry = entries.get(key);
+      if (entry === undefined) return null;
+      const { payload } = entry;
       // Replay guard, independent of the key: a served payload must describe
       // THIS project — same directory identity and same manifest content as
       // when it was stored — so a keying bug degrades to a miss, never to
@@ -542,12 +591,22 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
       const describesThisProject =
         resolveProjectIdentity(payload.directory) === resolveProjectIdentity(projectDirectory) &&
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
-      return describesThisProject ? payload : null;
+      return describesThisProject &&
+        computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
+          entry.observerProviderFingerprint
+        ? payload
+        : null;
     },
     store: (key, payload) => {
+      const observerProviderDirectories = collectObserverProviderDirectories(payload);
+      if (observerProviderDirectories === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
+        observerProviderDirectories,
+        observerProviderFingerprint: computeObserverProviderFingerprint(
+          observerProviderDirectories,
+        ),
         payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
       });
       persist();

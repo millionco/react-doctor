@@ -168,6 +168,24 @@ describe("effect-needs-cleanup — native Node Timeout disposal", () => {
     check(makeSource(intervalAndDisposal), ">=22", 1, manifestFields);
   });
 
+  it("tracks a BOM-prefixed ancestor manifest that remaps the Node timer provider", () => {
+    const ancestorManifest = manifestPath;
+    writeFileSync(ancestorManifest, '\uFEFF{"browser":{"node:timers":"./browser-timers.mjs"}}');
+    const sourceDirectory = join(directory, "src");
+    mkdirSync(sourceDirectory);
+    filename = join(sourceDirectory, "Clock.mjs");
+    manifestPath = join(sourceDirectory, "package.json");
+    const source = makeSource(intervalAndDisposal);
+    check(source, ">=22", 1);
+    expect(
+      collectCrossFileDependencyProbes({
+        absoluteFilePath: filename,
+        sourceText: source,
+        ruleIds: ["effect-needs-cleanup"],
+      })?.contentPaths,
+    ).toContain(ancestorManifest);
+  });
+
   it("keeps the warning for a configured timer path alias and tracks the config", () => {
     const sourceDirectory = join(directory, "src");
     mkdirSync(sourceDirectory);

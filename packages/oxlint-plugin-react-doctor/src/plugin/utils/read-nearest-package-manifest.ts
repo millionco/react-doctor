@@ -140,7 +140,7 @@ export const readPackageManifest = (packageDirectory: string): PackageManifest |
 
   let manifest: PackageManifest | null = null;
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8").trimStart());
     if (typeof parsed === "object" && parsed !== null) {
       manifest = parsed as PackageManifest;
     }

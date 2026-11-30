@@ -1,6 +1,7 @@
 import { getFunctionExportNames } from "../../utils/get-function-export-names.js";
 import { getDirectFunctionBindingIdentifier } from "../../utils/get-direct-function-binding-identifier.js";
 import { findProgramRoot } from "../../utils/find-program-root.js";
+import { hasReturnedMotionScrollDisposer } from "./utils/has-returned-motion-scroll-disposer.js";
 import { flattenLogicalAndChain } from "../../utils/flatten-logical-and-chain.js";
 import { hasClosedLocalCallableListenerRegistration } from "../../utils/has-closed-local-callable-listener-registration.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
@@ -7967,7 +7968,8 @@ const findFirstUsageWithoutCleanup = (
   for (const usage of usages) {
     if (
       !effectHasCleanupForUsage(callback, usage, context, usages) &&
-      !hasSplitLifecycleCleanup(callback, usage, context)
+      !hasSplitLifecycleCleanup(callback, usage, context) &&
+      !hasReturnedMotionScrollDisposer(callback, usage.node, context)
     ) {
       return usage;
     }

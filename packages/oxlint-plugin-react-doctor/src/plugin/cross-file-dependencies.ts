@@ -21,6 +21,8 @@ import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
 import {
   hasConfiguredReactJsxOverride,
   hasConfiguredReactHookOverride,
+  hasStockMotionScrollProvider,
+  MOTION_SCROLL_IMPORT_SOURCES,
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
 } from "./utils/has-configured-react-import-override.js";
@@ -206,11 +208,14 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
 
 const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
-  if (
-    mayUseConciseObserverCleanup(input.sourceText) &&
-    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
-  ) {
+  const importSources = new Set(
+    flattenImportEntries(input.staticImports).map(({ source }) => source),
+  );
+  if (mayUseConciseObserverCleanup(input.sourceText) && importSources.has("react")) {
     hasConfiguredReactJsxOverride(input.absoluteFilePath);
+  }
+  for (const source of MOTION_SCROLL_IMPORT_SOURCES) {
+    if (importSources.has(source)) hasStockMotionScrollProvider(input.absoluteFilePath, source);
   }
 };
 

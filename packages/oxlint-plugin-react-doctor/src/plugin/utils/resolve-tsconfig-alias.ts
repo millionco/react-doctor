@@ -4,7 +4,7 @@ import {
   CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS,
   TSCONFIG_EXTENDS_MAX_DEPTH,
 } from "../constants/thresholds.js";
-import { recordContentProbe } from "./cross-file-probe-recorder.js";
+import { recordContentProbe, recordExistenceProbe } from "./cross-file-probe-recorder.js";
 import { resolveModuleFileFromAbsolutePath } from "./resolve-relative-import-path.js";
 
 interface ResolvedTsconfig {
@@ -337,11 +337,16 @@ export const hasConfiguredTsconfigImportResolution = (
   directory: string,
   source: string,
   checkJsxFactory = false,
+  rejectUnreadableConfig = false,
 ): boolean =>
   PROJECT_CONFIG_FILE_NAMES.some((filename) => {
     const configPath = path.join(directory, filename);
     const config = parseTsconfigFile(configPath, []);
-    if (!config) return checkJsxFactory && fs.existsSync(configPath);
+    if (!config) {
+      if (!checkJsxFactory && !rejectUnreadableConfig) return false;
+      recordExistenceProbe(configPath);
+      return fs.existsSync(configPath);
+    }
     if (Object.hasOwn(config, "extends")) return true;
     const options = config.compilerOptions;
     if (!isObjectRecord(options)) return false;

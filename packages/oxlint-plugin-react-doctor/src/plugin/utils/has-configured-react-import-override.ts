@@ -235,3 +235,11 @@ export const mayUseSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
     sourceText.includes("addEventListener") &&
     sourceText.includes("removeEventListener")) ||
   sourceText.includes("\\");
+
+export const mayUsePrivateMappedTimeoutCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("useEffect") &&
+    sourceText.includes("setTimeout") &&
+    sourceText.includes("clearTimeout") &&
+    sourceText.includes("map") &&
+    sourceText.includes("forEach")) ||
+  sourceText.includes("\\");

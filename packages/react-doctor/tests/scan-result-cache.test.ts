@@ -376,6 +376,56 @@ describe("scan result cache", () => {
     expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
   });
 
+  it("revalidates memoized listener cleanup when ignored React configuration changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "memo-listener-provider", {
+      files: {
+        ".gitignore": "src/tsconfig.json\n",
+        "src/App.tsx": `
+          import { useCallback, useEffect } from "react";
+          export function App() {
+            const attach = useCallback(() => {
+              const listeners = new Set<() => void>();
+              const channel = {
+                on(fn: () => void) { listeners.add(fn); },
+                off(fn: () => void) { listeners.delete(fn); },
+              };
+              const listener = () => {};
+              channel.on(listener);
+              return () => channel.off(listener);
+            }, []);
+            useEffect(() => attach(), [attach]);
+            return null;
+          }
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const stock = { ...basePayload(projectDirectory), analyzedFiles: ["src/App.tsx"] };
+    createScanResultCache(projectDirectory).store(key, stock);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+    const nested = path.join(projectDirectory, "src", "tsconfig.json");
+    fs.writeFileSync(
+      nested,
+      JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+    );
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...stock,
+      diagnostics: [diagnostic(projectDirectory)],
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([
+      diagnostic(projectDirectory),
+    ]);
+    fs.unlinkSync(nested);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

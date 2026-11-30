@@ -18,6 +18,7 @@ import {
   mayUseGuardedMotionScrollDisposer,
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
+  mayUseReturnedMemoListenerCleanup,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import {
@@ -546,7 +547,8 @@ const collectReactProviderDirectories = (
       if (
         mayUseConciseObserverCleanup(sourceText) ||
         mayUseGuardedRefCallback(sourceText) ||
-        mayUseGuardedMotionScrollDisposer(sourceText)
+        mayUseGuardedMotionScrollDisposer(sourceText) ||
+        mayUseReturnedMemoListenerCleanup(sourceText)
       ) {
         directories.add(path.dirname(filename));
       }

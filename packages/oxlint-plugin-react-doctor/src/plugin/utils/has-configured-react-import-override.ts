@@ -220,3 +220,10 @@ export const mayUseGuardedRefCallback = (sourceText: string): boolean =>
     sourceText.includes("useCallback") &&
     sourceText.includes("current")) ||
     sourceText.includes("\\"));
+
+export const mayUseReturnedMemoListenerCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("useCallback") &&
+    sourceText.includes("useEffect") &&
+    sourceText.includes("Set") &&
+    sourceText.includes("off")) ||
+  sourceText.includes("\\");

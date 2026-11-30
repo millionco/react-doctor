@@ -24,7 +24,15 @@ interface PinnedCorpusRepo {
 
 const repoCachePath = process.env.RDE_REPO_CACHE ?? path.join(os.homedir(), ".cache/rde/repos");
 const outputDirectory = path.join(import.meta.dirname, "..", "tmp", "corpus-repos");
-const syncLimit = Number(process.env.SYNC_LIMIT ?? Infinity);
+const syncLimit =
+  process.env.SYNC_LIMIT === undefined
+    ? undefined
+    : Number(process.env.SYNC_LIMIT);
+if (syncLimit !== undefined) {
+  if (!Number.isInteger(syncLimit) || syncLimit < 1) {
+    throw new Error("SYNC_LIMIT must be a positive integer when set");
+  }
+}
 
 const pinnedRepos: PinnedCorpusRepo[] = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "corpus-repos.json"), "utf8"),

@@ -52,9 +52,9 @@ describe("detectNextjsStaticExport", () => {
         withNextConfig("next.config.js", "module.exports = { reactStrictMode: true };\n"),
       ),
     ).toBe(false);
-    expect(detectNextjsStaticExport(fs.mkdtempSync(path.join(os.tmpdir(), "rd-no-config-")))).toBe(
-      false,
-    );
+    const emptyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "rd-no-config-"));
+    temporaryRoots.push(emptyDirectory);
+    expect(detectNextjsStaticExport(emptyDirectory)).toBe(false);
   });
 
   it("does not match a namespaced/member key whose name contains `output`", () => {

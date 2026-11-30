@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isRecord } from "./is-record.js";
 
 // "library" — the file ships as a published/consumable package: its nearest
 //             `package.json` declares both `name` and `exports`, the modern
@@ -72,8 +73,7 @@ interface PackageManifestView {
 const readManifest = (packageJsonPath: string): PackageManifestView | null => {
   try {
     const parsed = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
-    if (typeof parsed === "object" && parsed !== null) return parsed as PackageManifestView;
-    return null;
+    return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }

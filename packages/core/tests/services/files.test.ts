@@ -35,8 +35,7 @@ describe("Files.layerInMemory", () => {
         return yield* files.readLines({ filePath: "src/index.ts", rootDirectory: "/repo" });
       }),
     );
-    expect(lines).not.toBeNull();
-    expect((lines as string[]).length).toBeGreaterThan(0);
+    expect(lines).toEqual(["import {foo} from './foo';", "export const a = 1;", ""]);
   });
 
   it("readLines returns null when the path is absent", async () => {

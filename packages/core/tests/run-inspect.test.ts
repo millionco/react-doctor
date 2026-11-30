@@ -29,7 +29,7 @@ import {
   ScanDeadlineMs,
   SupplyChainOverlapTimeoutMs,
 } from "../src/refs.js";
-import { Config } from "../src/services/config.js";
+import { Config, type ResolvedConfig } from "../src/services/config.js";
 import { DeadCode } from "../src/services/dead-code.js";
 import { Files } from "../src/services/files.js";
 import { Git } from "../src/services/git.js";
@@ -1337,10 +1337,10 @@ describe("runInspect — Reporter sees post-filter diagnostics", () => {
     const layers = Layer.mergeAll(
       Project.layerOf(sampleProject),
       Config.layerOf({
-        config: { ignore: { files: ["src/ignored.*"] } } as never,
+        config: { ignore: { files: ["src/ignored.*"] } },
         resolvedDirectory: "/repo",
         configSourceDirectory: null,
-      }),
+      } satisfies ResolvedConfig),
       Files.layerInMemory(new Map()),
       Linter.layerOf([ignoredDiagnostic, lintDiagnostic]),
       LintPartialFailures.layerLive,

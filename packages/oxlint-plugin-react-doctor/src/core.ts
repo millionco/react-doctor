@@ -26,6 +26,10 @@ export const FRAMEWORK_SPECIFIC_RULE_KEYS: ReadonlySet<string> = new Set(
 );
 
 export { MOTION_LIBRARY_PACKAGES } from "./plugin/constants/style.js";
+export {
+  REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "./plugin/constants/fast-refresh.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
   CROSS_FILE_DEPENDENCY_COLLECTORS,

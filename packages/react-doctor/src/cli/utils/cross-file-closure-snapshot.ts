@@ -114,6 +114,12 @@ export const createCrossFileClosureSnapshot = (
       if (sourceText.includes("!") && sourceText.includes("export")) {
         ruleIds.push("no-adjust-state-on-prop-change");
       }
+      if (
+        (sourceText.includes("setTimeout") && sourceText.includes("addEventListener")) ||
+        sourceText.includes("\\")
+      ) {
+        ruleIds.push("effect-needs-cleanup");
+      }
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,
         sourceText,

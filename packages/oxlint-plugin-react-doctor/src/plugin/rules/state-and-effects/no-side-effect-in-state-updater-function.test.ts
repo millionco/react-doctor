@@ -1999,3 +1999,72 @@ describe("copy-on-write from an immutable seed", () => {
     );
   });
 });
+
+describe("consecutive writes to own fields of a guarded updater copy", () => {
+  const source = (
+    writes: string,
+    settings: {
+      seed?: string;
+      origin?: string;
+      binding?: string;
+      prelude?: string;
+    } = {},
+  ) => `
+    import { useState } from "react";
+
+    export function Summary({ group, readStatus, retain, uncertain }) {
+      const [cache, setCache] = useState({ group, rows: {} });
+      const edit = () => setCache((previous) => {
+        ${settings.prelude ?? ""}
+        const current = ${settings.origin ?? "(previous.group === group ? previous.rows || {} : {})"};
+        ${settings.binding ?? "let next = current;"}
+        if (next === current) next = { ...current, ${settings.seed ?? "status: 0, visible: false"} };
+        ${writes}
+        return next === current ? previous : { group, rows: next };
+      });
+      return <button onClick={edit}>{cache.group}</button>;
+    }
+  `;
+
+  it.each(["next.status = 1; next.visible = true;", "next['status'] = 1; next['visible'] = true;"])(
+    "recognizes consecutive writes to both own fields: %s",
+    (writes) => {
+      const result = runRule(noSideEffectInStateUpdaterFunction, source(writes));
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    },
+  );
+
+  it("recognizes a constant runtime key and leaves the original record warning", () => {
+    const code = source(
+      "next[key] = 1;\n        next.visible = true;\n        current.status = 2;",
+      {
+        prelude: 'const key = "status";',
+      },
+    );
+    const result = runRule(noSideEffectInStateUpdaterFunction, code, { includeLocations: true });
+    const originalLine =
+      code.split("\n").findIndex((line) => line.includes("current.status = 2;")) + 1;
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map(({ line }) => line)).toEqual([originalLine]);
+  });
+
+  it.each([
+    ["an unresolved key", "next[uncertain] = 1;", {}],
+    ["an erased key", "next[key] = 1;", { prelude: 'declare const key = "status";' }],
+    ["a property without own data", "next.status = 1; next.visible = true;", { seed: "status: 0" }],
+    ["an own getter", "next.status = 1;", { seed: "get status() { return readStatus(); }" }],
+    ["a destructured receiver", "next.status = 1;", { binding: "let { row: next } = current;" }],
+    [
+      "an unproven origin value",
+      "next.status = 1;",
+      { origin: "previous.group === group ? uncertain : {}" },
+    ],
+    ["a draft that escapes", "retain(next); next.status = 1;", {}],
+    ["a write beyond another statement", "next.status = 1; readStatus(); next.visible = true;", {}],
+  ])("keeps the warning with %s", (_description, writes, settings) => {
+    const result = runRule(noSideEffectInStateUpdaterFunction, source(writes, settings));
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.length).toBeGreaterThan(0);
+  });
+});

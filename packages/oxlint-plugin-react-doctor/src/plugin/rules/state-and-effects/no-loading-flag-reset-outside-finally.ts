@@ -18,6 +18,7 @@ import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { hasAlternateReactHookProvider } from "../../utils/has-alternate-installed-react-provider.js";
 import { hasConfiguredReactImportOverride } from "../../utils/has-configured-react-import-override.js";
 import {
   chainCarriesRejectionHandler,
@@ -29,7 +30,10 @@ import {
   subtreeContainsThrow,
 } from "../../utils/is-never-rejecting-expression.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
-import { isLocallyCancelledLoadingFinalizer } from "../../utils/is-locally-cancelled-loading-finalizer.js";
+import {
+  isLocallyCancelledLoadingFinalizer,
+  isLocallyCancelledMirroredLoadingReset,
+} from "../../utils/is-locally-cancelled-loading-finalizer.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isProvenNonThrowingBuiltInCall } from "../../utils/is-proven-non-throwing-built-in-call.js";
@@ -3223,6 +3227,20 @@ const analyzeFunction = (functionNode: EsTreeNode, context: RuleContext): void =
         ),
     );
     if (riskyAwaitsWithTruthySet.length === 0) continue;
+    if (
+      awaitSites.length === 1 &&
+      calls.length === 3 &&
+      truthySets.length === 1 &&
+      isLocallyCancelledMirroredLoadingReset(
+        functionNode,
+        truthySets[0].node,
+        awaitSites[0].node,
+        context.scopes,
+      ) &&
+      !hasAlternateReactHookProvider(context.filename)
+    ) {
+      continue;
+    }
     const conditionalExceptionalResets = calls.filter((call) => {
       if (
         call.value ||

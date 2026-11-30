@@ -23,6 +23,7 @@ import {
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
+import { resolveMirroredLoadingProviderStamp } from "./resolve-mirrored-loading-provider-stamp.js";
 import { decodeCachedScanPayload, type CachedScanPayload } from "./scan-result-cache-payload.js";
 import type { ResolvedInspectOptions } from "../../inspect-options.js";
 
@@ -32,6 +33,7 @@ export type { CachedScanPayload } from "./scan-result-cache-payload.js";
 interface PersistedScanResultCacheEntry {
   readonly key: string;
   readonly createdAtMs: number;
+  readonly mirroredLoadingProviderStamp?: string;
   readonly payload: CachedScanPayload;
 }
 
@@ -365,13 +367,20 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
       if (
         !isRecord(entry) ||
         typeof entry.key !== "string" ||
-        typeof entry.createdAtMs !== "number"
+        typeof entry.createdAtMs !== "number" ||
+        (entry.mirroredLoadingProviderStamp !== undefined &&
+          typeof entry.mirroredLoadingProviderStamp !== "string")
       ) {
         continue;
       }
       const payload = decodeCachedScanPayload(entry.payload);
       if (payload === null) continue;
-      entries.push({ key: entry.key, createdAtMs: entry.createdAtMs, payload });
+      entries.push({
+        key: entry.key,
+        createdAtMs: entry.createdAtMs,
+        mirroredLoadingProviderStamp: entry.mirroredLoadingProviderStamp,
+        payload,
+      });
     }
     return { version: SCAN_RESULT_CACHE_SCHEMA_VERSION, entries };
   } catch {
@@ -510,7 +519,10 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
-export const createScanResultCache = (projectDirectory: string): ScanResultCache => {
+export const createScanResultCache = (
+  projectDirectory: string,
+  validateLoadingProviders = false,
+): ScanResultCache => {
   const cacheFilePath = resolveCacheFilePath(projectDirectory);
   const persistedCache = readPersistedCache(cacheFilePath);
   const entries = new Map<string, PersistedScanResultCacheEntry>();
@@ -533,8 +545,9 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
 
   return {
     lookup: (key) => {
-      const payload = entries.get(key)?.payload;
-      if (payload === undefined) return null;
+      const entry = entries.get(key);
+      if (!entry) return null;
+      const { payload, mirroredLoadingProviderStamp } = entry;
       // Replay guard, independent of the key: a served payload must describe
       // THIS project — same directory identity and same manifest content as
       // when it was stored — so a keying bug degrades to a miss, never to
@@ -542,12 +555,26 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
       const describesThisProject =
         resolveProjectIdentity(payload.directory) === resolveProjectIdentity(projectDirectory) &&
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
-      return describesThisProject ? payload : null;
+      if (!describesThisProject) return null;
+      if (
+        (validateLoadingProviders || mirroredLoadingProviderStamp !== undefined) &&
+        (mirroredLoadingProviderStamp === undefined ||
+          resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles) !==
+            mirroredLoadingProviderStamp)
+      ) {
+        return null;
+      }
+      return payload;
     },
     store: (key, payload) => {
+      const mirroredLoadingProviderStamp = validateLoadingProviders
+        ? resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles)
+        : undefined;
+      if (mirroredLoadingProviderStamp === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
+        mirroredLoadingProviderStamp,
         payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
       });
       persist();

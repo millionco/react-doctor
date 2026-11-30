@@ -494,6 +494,48 @@ describe("scan result cache", () => {
   });
 
   describe("replay verification", () => {
+    it.each(["src/node_modules/react/package.json", "src/next.config.mjs"])(
+      "rechecks loading provider changes at the same whole-report key: %s",
+      async (alternate) => {
+        const projectDirectory = setupReactProject(tempDirectory, "loading-provider-drift", {
+          files: {
+            "src/App.tsx":
+              'import { useState, useEffect } from "react"; export const App = () => null;',
+            ".gitignore": "node_modules/\nsrc/next.config.mjs\n",
+          },
+        });
+        initGitRepo(projectDirectory, { commit: true });
+        const options = baseOptions({ lint: true });
+        const key = await cacheKey(projectDirectory, options);
+        expect(key).not.toBeNull();
+        if (key === null) return;
+        const payload = basePayload(projectDirectory, { analyzedFiles: ["src/App.tsx"] });
+        createScanResultCache(projectDirectory, true).store(key, payload);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+        const changedPath = path.join(projectDirectory, alternate);
+        fs.mkdirSync(path.dirname(changedPath), { recursive: true });
+        fs.writeFileSync(
+          changedPath,
+          alternate.endsWith(".json")
+            ? '{"name":"react","version":"19.2.5","exports":"./replacement.js"}'
+            : "export default { webpack(config) { return config; } };",
+        );
+        expect(await cacheKey(projectDirectory, options)).toBe(key);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+        createScanResultCache(projectDirectory, true).store(key, payload);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+        if (alternate.endsWith(".json")) {
+          fs.rmSync(path.dirname(changedPath), { recursive: true });
+        } else {
+          fs.unlinkSync(changedPath);
+        }
+        expect(await cacheKey(projectDirectory, options)).toBe(key);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+      },
+    );
+
     it("misses when the manifest content changed since the payload was stored", async () => {
       const projectDirectory = setupReactProject(tempDirectory, "manifest-drift", {
         files: { "src/App.tsx": "export const App = () => <div />;\n" },

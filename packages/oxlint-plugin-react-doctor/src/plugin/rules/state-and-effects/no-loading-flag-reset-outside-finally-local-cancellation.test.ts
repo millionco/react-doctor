@@ -26,7 +26,11 @@ const guardedRequest = `
   }
 `;
 
-const check = (source: string, expectedDiagnostics: number, filename = "Panel.tsx") => {
+const check = (
+  source: string,
+  expectedDiagnostics: number,
+  filename = path.resolve(os.tmpdir(), "react-doctor-lexical-loading-fixture", "Panel.tsx"),
+) => {
   const result = runRule(noLoadingFlagResetOutsideFinally, source, { filename });
   expect(result.parseErrors).toEqual([]);
   expect(result.diagnostics).toHaveLength(expectedDiagnostics);
@@ -203,5 +207,73 @@ describe("loading resets with private effect cancellation", () => {
       ),
       1,
     );
+  });
+});
+
+const mirroredRequest = `
+  import { useEffect, useState } from "react";
+
+  export function Panel({ run, available }: { run: () => Promise<void>; available: boolean }) {
+    const [loading, setLoading] = useState(false);
+    useEffect(() => {
+      let retired = false;
+      void (async () => {
+        setLoading(true);
+        try {
+          await run();
+          if (retired) return;
+          setLoading(false);
+        } catch {
+          if (retired) return;
+          setLoading(false);
+        }
+      })();
+      return () => { retired = true; };
+    }, [run, available]);
+    return <output>{String(loading)}</output>;
+  }
+`;
+
+describe("loading resets mirrored across a private effect generation", () => {
+  it("accepts mirrored support for active fulfillment and rejection", () => {
+    check(mirroredRequest, 0);
+  });
+
+  it.each([
+    [
+      "setup that can bypass the request",
+      "let retired = false;",
+      "if (!available) return; let retired = false;",
+    ],
+    [
+      "a request that can return before starting",
+      "setLoading(true);",
+      "if (!available) return; setLoading(true);",
+    ],
+    [
+      "cleanup that retires conditionally",
+      "retired = true; };",
+      "if (available) retired = true; };",
+    ],
+    ["a marker reset from inside the request", "await run();", "await run(); retired = available;"],
+    ["an escaped setter", "return <output>", "report(setLoading); return <output>"],
+    ["a catch that shadows the marker", "} catch {", "} catch (retired) {"],
+    ["destructuring a rejected value", "} catch {", "} catch ({ message }) {"],
+    ["an intervening formatter", "} catch {", "} catch (error) { String(error);"],
+  ])("retains a warning for %s", (_name, search, replacement) => {
+    check(mirroredRequest.replace(search, replacement), 1);
+  });
+
+  it("retains a warning when React is redirected by project configuration", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mirrored-load-provider-"));
+    try {
+      fs.writeFileSync(
+        path.join(directory, "package.json"),
+        '{"name":"loader-example","dependencies":{"react":"npm:preact@10.29.0"}}',
+      );
+      check(mirroredRequest, 1, path.join(directory, "Panel.tsx"));
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

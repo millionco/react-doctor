@@ -227,3 +227,11 @@ export const mayUseReturnedMemoListenerCleanup = (sourceText: string): boolean =
     sourceText.includes("Set") &&
     sourceText.includes("off")) ||
   sourceText.includes("\\");
+
+export const mayUseSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("useEffect") &&
+    sourceText.includes("setTimeout") &&
+    sourceText.includes("clearTimeout") &&
+    sourceText.includes("addEventListener") &&
+    sourceText.includes("removeEventListener")) ||
+  sourceText.includes("\\");

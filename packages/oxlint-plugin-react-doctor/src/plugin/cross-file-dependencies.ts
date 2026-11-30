@@ -26,6 +26,7 @@ import {
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
   mayUseReturnedMemoListenerCleanup,
+  mayUseSharedWindowTimeoutCleanup,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -215,7 +216,11 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
   if (mayUseConciseObserverCleanup(input.sourceText) && importSources.has("react")) {
     hasConfiguredReactJsxOverride(input.absoluteFilePath);
   }
-  if (importSources.has("react") && mayUseReturnedMemoListenerCleanup(input.sourceText)) {
+  if (
+    importSources.has("react") &&
+    (mayUseReturnedMemoListenerCleanup(input.sourceText) ||
+      mayUseSharedWindowTimeoutCleanup(input.sourceText))
+  ) {
     hasConfiguredReactHookOverride(input.absoluteFilePath);
   }
   for (const source of MOTION_SCROLL_IMPORT_SOURCES) {

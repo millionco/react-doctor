@@ -35,6 +35,7 @@ export {
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
   mayUseReturnedMemoListenerCleanup,
+  mayUseSharedWindowTimeoutCleanup,
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
   MOTION_PROVIDER_CONFIG_FILENAMES,

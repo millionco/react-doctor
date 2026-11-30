@@ -82,6 +82,7 @@ export const noAdjustStateOnPropChange = defineRule({
     "Remove the adjustment effect by deriving values during render, resetting the component with a key, or updating related state in the event that changes the prop. Avoid tracking the previous prop in more state, which preserves the duplication. See https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes",
   create: (context: RuleContext) => {
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
+    const reportedWriteNodes = new WeakSet<EsTreeNode>();
     return {
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
         if (!isReactHookCall(node, EFFECT_HOOK_NAMES, context.scopes)) return;
@@ -140,8 +141,11 @@ export const noAdjustStateOnPropChange = defineRule({
           if (writtenValueHasPropSource && !isEventOwnedPropDerivedAdjustment) {
             continue;
           }
+          const writeNode = fact.writeSite.node;
+          if (reportedWriteNodes.has(writeNode)) continue;
+          reportedWriteNodes.add(writeNode);
           context.report({
-            node: fact.writeSite.node,
+            node: writeNode,
             message: "Adjusting state in an effect after a prop changes costs an extra render.",
           });
         }

@@ -102,6 +102,48 @@ describe("no-adjust-state-on-prop-change forwarded setters", () => {
     ).toEqual(directLines);
   });
 
+  it("reports one shared write for two effects", () => {
+    const source = `
+      import { useCallback, useEffect, useState } from "react";
+      function Cursor({ active, expanded }) {
+        const [index, setIndex] = useState(-1);
+        const resetIndex = useCallback(() => {
+          setIndex(0);
+        }, []);
+        useEffect(() => {
+          if (active) resetIndex();
+        }, [active, resetIndex]);
+        useEffect(() => {
+          if (expanded) resetIndex();
+        }, [expanded, resetIndex]);
+        return <button onClick={() => setIndex(1)}>{index}</button>;
+      }
+    `;
+    expect(getDiagnosticLines(source)).toEqual([6]);
+  });
+
+  it("reports both distinct writes inside a callback shared by two effects", () => {
+    const source = `
+      import { useCallback, useEffect, useState } from "react";
+      function Selection({ active, expanded }) {
+        const [index, setIndex] = useState(-1);
+        const [open, setOpen] = useState(true);
+        const resetSelection = useCallback(() => {
+          setIndex(0);
+          setOpen(false);
+        }, []);
+        useEffect(() => {
+          if (active) resetSelection();
+        }, [active, resetSelection]);
+        useEffect(() => {
+          if (expanded) resetSelection();
+        }, [expanded, resetSelection]);
+        return <button onClick={() => { setIndex(1); setOpen(true); }}>{index}{open}</button>;
+      }
+    `;
+    expect(getDiagnosticLines(source)).toEqual([7, 8]);
+  });
+
   it("reports a forwarded functional updater where the direct updater is reported", () => {
     const buildSource = (write: string): string => `
       import { useState, useEffect } from "react";

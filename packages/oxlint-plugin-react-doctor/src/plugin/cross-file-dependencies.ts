@@ -213,8 +213,16 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
 
 const collectEffectNeedsCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
-  if (flattenImportEntries(input.staticImports).some((entry) => entry.source === "node:timers")) {
+  const imports = flattenImportEntries(input.staticImports);
+  if (imports.some((entry) => entry.source === "node:timers")) {
     hasConfiguredReactImportOverride(input.absoluteFilePath, "node:timers");
+  }
+  if (
+    input.sourceText.includes("class") &&
+    (input.sourceText.includes("watch") || input.sourceText.includes("\\")) &&
+    imports.some((entry) => entry.source === "react")
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
   }
 };
 

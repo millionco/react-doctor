@@ -26,6 +26,20 @@ export const RUNTIME_BUILD_CONFIG_FILENAMES = [
   "rollup.config.ts",
 ] as const;
 
+export const REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES = [
+  "babel.config.json",
+  "babel.config.js",
+  "babel.config.cjs",
+  "babel.config.mjs",
+  "babel.config.cts",
+  ".babelrc",
+  ".babelrc.json",
+  ".babelrc.js",
+  ".babelrc.cjs",
+  ".babelrc.mjs",
+  ".babelrc.cts",
+] as const;
+
 export const MINIMUM_FAST_REFRESH_VERSIONS = {
   dumi: { major: 2, minor: 0 },
   expo: { major: 36, minor: 0 },

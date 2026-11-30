@@ -105,8 +105,12 @@ export const createCrossFileClosureSnapshot = (
       if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {
         ruleIds.push("exhaustive-deps");
       }
-      // Module specifiers can spell "node:timers" with JavaScript escapes.
-      if (sourceText.includes("node:timers") || sourceText.includes("\\")) {
+      // HACK: escaped module or method names must still activate provider probes.
+      if (
+        sourceText.includes("node:timers") ||
+        (sourceText.includes("class") && sourceText.includes("watch")) ||
+        sourceText.includes("\\")
+      ) {
         ruleIds.push("effect-needs-cleanup");
       }
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\")) {

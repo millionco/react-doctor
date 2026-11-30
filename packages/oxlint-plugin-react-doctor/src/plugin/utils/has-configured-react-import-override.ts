@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   FAST_REFRESH_CONFIG_FILENAMES,
+  REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
   RUNTIME_BUILD_CONFIG_FILENAMES,
 } from "../constants/fast-refresh.js";
 import { CROSS_FILE_PARSE_MAX_BYTES } from "../constants/thresholds.js";
@@ -12,6 +13,10 @@ import {
 } from "./read-nearest-package-manifest.js";
 import { hasConfiguredTsconfigImportResolution } from "./resolve-tsconfig-alias.js";
 
+const REACT_RUNTIME_CONFIG_FILENAMES = [
+  ...RUNTIME_BUILD_CONFIG_FILENAMES,
+  ...REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+];
 const VITE_CONFIG_FILENAMES = FAST_REFRESH_CONFIG_FILENAMES.filter((name) =>
   name.startsWith("vite."),
 );
@@ -60,6 +65,8 @@ const hasManifestOverride = (directory: string, additionalSource?: string): bool
       packageNames.includes(manifest.name) &&
       manifest.exports !== undefined) ||
     [manifest?.browser, manifest?.overrides, manifest?.resolutions].some(isNonemptyMap) ||
+    (additionalSource === "react" &&
+      [manifest?.alias, manifest?.babel, manifest?.source].some(isNonemptyMap)) ||
     (typeof pnpm === "object" &&
       pnpm !== null &&
       "overrides" in pnpm &&
@@ -89,12 +96,18 @@ export const hasConfiguredReactImportOverride = (
   const packageDirectory = findNearestPackageDirectory(filename);
   if (!packageDirectory) return false;
   // HACK: a Vite config may replace React through its resolver without changing the import.
-  const configFilenames = additionalSource ? RUNTIME_BUILD_CONFIG_FILENAMES : VITE_CONFIG_FILENAMES;
+  const configFilenames =
+    additionalSource === "react"
+      ? REACT_RUNTIME_CONFIG_FILENAMES
+      : additionalSource
+        ? RUNTIME_BUILD_CONFIG_FILENAMES
+        : VITE_CONFIG_FILENAMES;
   let directory = additionalSource === undefined ? packageDirectory : path.dirname(filename);
   while (true) {
     if (
       hasConfiguredTsconfigImportResolution(directory, "react") ||
       (additionalSource !== undefined &&
+        additionalSource !== "react" &&
         hasConfiguredTsconfigImportResolution(directory, additionalSource)) ||
       hasManifestOverride(directory, additionalSource) ||
       hasWorkspaceOverrides(directory) ||

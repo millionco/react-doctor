@@ -1,4 +1,7 @@
-import { RUNTIME_BUILD_CONFIG_FILENAMES } from "oxlint-plugin-react-doctor/core";
+import {
+  REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "oxlint-plugin-react-doctor/core";
 
 // SOURCE_FILE_PATTERN, GIT_LS_FILES_MAX_BUFFER_BYTES, and
 // IGNORED_DIRECTORIES live in `./project-info/constants.js`
@@ -530,6 +533,7 @@ export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
   "package.json",
   "pnpm-workspace.yaml",
   ...RUNTIME_BUILD_CONFIG_FILENAMES,
+  ...REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
 ] as const;
 
 /**

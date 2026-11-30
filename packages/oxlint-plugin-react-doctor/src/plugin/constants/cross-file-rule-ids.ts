@@ -48,6 +48,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "exhaustive-deps",
   "no-barrel-import",
   "no-pass-live-state-to-parent",
+  "no-prop-callback-in-effect",
   "nextjs-async-dynamic-api-not-awaited",
   "nextjs-missing-metadata",
   "nextjs-no-img-element",

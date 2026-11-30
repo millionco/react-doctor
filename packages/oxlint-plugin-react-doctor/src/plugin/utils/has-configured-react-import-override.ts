@@ -43,9 +43,11 @@ const hasWorkspaceOverrides = (directory: string): boolean => {
   }
 };
 
-const hasManifestOverride = (directory: string, checkSelfReference: boolean): boolean => {
+const hasManifestOverride = (directory: string, additionalSource?: string): boolean => {
   const manifest = readPackageManifest(directory);
   const pnpm = manifest?.pnpm;
+  const checkSelfReference = additionalSource !== undefined;
+  const packageNames = additionalSource === "react-dom/client" ? ["react", "react-dom"] : ["react"];
   const dependencies = [
     manifest?.dependencies,
     manifest?.devDependencies,
@@ -53,16 +55,23 @@ const hasManifestOverride = (directory: string, checkSelfReference: boolean): bo
     manifest?.peerDependencies,
   ];
   return (
-    (checkSelfReference && manifest?.name === "react" && manifest.exports !== undefined) ||
+    (checkSelfReference &&
+      typeof manifest?.name === "string" &&
+      packageNames.includes(manifest.name) &&
+      manifest.exports !== undefined) ||
     [manifest?.browser, manifest?.overrides, manifest?.resolutions].some(isNonemptyMap) ||
     (typeof pnpm === "object" &&
       pnpm !== null &&
       "overrides" in pnpm &&
       isNonemptyMap(pnpm.overrides)) ||
-    dependencies.some((entries) => {
-      const react = entries?.react;
-      return typeof react === "string" && REACT_REPLACEMENT_SPECIFIER.test(react.trim());
-    }) ||
+    dependencies.some((entries) =>
+      packageNames.some((name) => {
+        const dependency = entries?.[name];
+        return (
+          typeof dependency === "string" && REACT_REPLACEMENT_SPECIFIER.test(dependency.trim())
+        );
+      }),
+    ) ||
     Object.values(manifest?.scripts ?? {}).some(
       (script) =>
         typeof script === "string" &&
@@ -87,7 +96,7 @@ export const hasConfiguredReactImportOverride = (
       hasConfiguredTsconfigImportResolution(directory, "react") ||
       (additionalSource !== undefined &&
         hasConfiguredTsconfigImportResolution(directory, additionalSource)) ||
-      hasManifestOverride(directory, additionalSource !== undefined) ||
+      hasManifestOverride(directory, additionalSource) ||
       hasWorkspaceOverrides(directory) ||
       configFilenames.some((name) => {
         const configPath = path.join(directory, name);

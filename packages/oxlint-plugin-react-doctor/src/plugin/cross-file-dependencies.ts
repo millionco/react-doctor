@@ -218,6 +218,14 @@ const collectEffectNeedsCleanupDependencies: CrossFileDependencyCollector = (inp
   }
 };
 
+const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = (input) => {
+  if (
+    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react-dom/client")
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react-dom/client");
+  }
+};
+
 const collectImportedHookDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   getProgram,
@@ -635,6 +643,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
     ["effect-needs-cleanup", collectEffectNeedsCleanupDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
+    ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["no-pass-live-state-to-parent", collectForwardedImperativeHandleDependencies],

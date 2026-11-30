@@ -109,6 +109,9 @@ export const createCrossFileClosureSnapshot = (
       if (sourceText.includes("node:timers") || sourceText.includes("\\")) {
         ruleIds.push("effect-needs-cleanup");
       }
+      if (sourceText.includes("react-dom/client") || sourceText.includes("\\")) {
+        ruleIds.push("no-prop-callback-in-effect");
+      }
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,
         sourceText,

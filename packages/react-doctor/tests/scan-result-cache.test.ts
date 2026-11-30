@@ -392,6 +392,45 @@ export function App() {
     expect(lookup()).toBeNull();
   });
 
+  it("invalidates cached parent snapshot results when their React renderer resolution changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "snapshot-renderer-closure", {
+      files: {
+        ".gitignore": "/src/report/tsconfig.json\n/src/report/package.json\n",
+        "src/report/App.tsx": String.raw`import { createElement } from "react";
+import { createRoot } from "react-dom\x2fclient";
+const Report = () => null;
+createRoot(document.body).render(createElement(Report, { committed: "ready" }));`,
+      },
+    });
+    const ownerDirectory = path.join(projectDirectory, "src", "report");
+    const resolver = path.join(ownerDirectory, "tsconfig.json");
+    const manifest = path.join(ownerDirectory, "package.json");
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const payload = basePayload(projectDirectory, { analyzedFiles: ["src/report/App.tsx"] });
+    const store = () => createScanResultCache(projectDirectory).store(key, payload);
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+    store();
+    expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(resolver);
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(manifest);
+
+    fs.writeFileSync(resolver, '{"compilerOptions":{"paths":{"react-dom/client":["./renderer"]}}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(resolver);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(manifest, '{"dependencies":{"react-dom":"npm:custom-renderer@1.0.0"}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    store();
+    expect(lookup()).not.toBeNull();
+    fs.unlinkSync(manifest);
+    expect(lookup()).toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

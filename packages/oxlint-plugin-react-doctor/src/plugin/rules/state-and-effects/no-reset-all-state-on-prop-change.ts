@@ -1269,6 +1269,50 @@ const areAllResetStateReadsHiddenUntilReset = (
   );
 };
 
+const isDirectAbruptCompletion = (statement: EsTreeNode): boolean =>
+  isNodeOfType(statement, "BreakStatement") ||
+  isNodeOfType(statement, "ContinueStatement") ||
+  isNodeOfType(statement, "ReturnStatement") ||
+  isNodeOfType(statement, "ThrowStatement");
+
+const getLiteralSwitchValue = (expression: EsTreeNode) => {
+  const value = stripParenExpression(expression);
+  if (!isNodeOfType(value, "Literal") || "regex" in value) return undefined;
+  const { value: literal } = value;
+  return literal === null ||
+    typeof literal === "string" ||
+    typeof literal === "number" ||
+    typeof literal === "boolean" ||
+    typeof literal === "bigint"
+    ? literal
+    : undefined;
+};
+
+const isUnselectedSwitchCase = (target: EsTreeNodeOfType<"SwitchCase">): boolean => {
+  const owner = target.parent;
+  if (!isNodeOfType(owner, "SwitchStatement")) return false;
+  const value = getLiteralSwitchValue(owner.discriminant);
+  if (
+    value === undefined ||
+    owner.cases.some(({ test }) => test && getLiteralSwitchValue(test) === undefined)
+  ) {
+    return false;
+  }
+  const targetIndex = owner.cases.findIndex((candidate) => candidate === target);
+  if (targetIndex < 0) return false;
+  const firstMatch = owner.cases.findIndex(
+    ({ test }) => test && getLiteralSwitchValue(test) === value,
+  );
+  const entry = firstMatch < 0 ? owner.cases.findIndex(({ test }) => test === null) : firstMatch;
+  return (
+    entry < 0 ||
+    targetIndex < entry ||
+    owner.cases
+      .slice(entry, targetIndex)
+      .some(({ consequent }) => consequent.some(isDirectAbruptCompletion))
+  );
+};
+
 // Use local syntax for the census. The CFG does not route every abrupt
 // completion through finally and cannot always distinguish switch/loop exits.
 const isStaticallyUnreachableResetCall = (call: EsTreeNode): boolean => {
@@ -1284,18 +1328,13 @@ const isStaticallyUnreachableResetCall = (call: EsTreeNode): boolean => {
         ? parent.consequent
         : null;
     const childIndex = siblings?.findIndex((statement) => statement === child) ?? -1;
+    if (childIndex >= 0 && isNodeOfType(parent, "SwitchCase") && isUnselectedSwitchCase(parent)) {
+      return true;
+    }
     if (
       siblings &&
       childIndex > 0 &&
-      siblings
-        .slice(0, childIndex)
-        .some(
-          (statement) =>
-            isNodeOfType(statement, "ReturnStatement") ||
-            isNodeOfType(statement, "ThrowStatement") ||
-            isNodeOfType(statement, "BreakStatement") ||
-            isNodeOfType(statement, "ContinueStatement"),
-        )
+      siblings.slice(0, childIndex).some(isDirectAbruptCompletion)
     ) {
       return true;
     }

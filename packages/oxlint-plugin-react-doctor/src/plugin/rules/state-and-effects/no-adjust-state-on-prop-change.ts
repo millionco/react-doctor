@@ -1,3 +1,4 @@
+import { isPrivateStorageInitializationWrite } from "./utils/is-private-storage-initialization-write.js";
 import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
 import { hasRootKeyedEffectDependency } from "./utils/has-root-keyed-effect-dependency.js";
 import { isDirectLiteralStateReset } from "./utils/is-direct-literal-state-reset.js";
@@ -122,6 +123,7 @@ export const noAdjustStateOnPropChange = defineRule({
         for (const fact of facts) {
           if (
             fact.isDeferred ||
+            isPrivateStorageInitializationWrite(fact.writeSite, context) ||
             isOwnedRequestMapReset(fact.writeSite, context) ||
             isClosedDomQueryAccumulatorWrite(node.arguments[0], fact.writeSite, context.scopes) ||
             isPortalMountStateWrite(fact.writeSite, context) ||

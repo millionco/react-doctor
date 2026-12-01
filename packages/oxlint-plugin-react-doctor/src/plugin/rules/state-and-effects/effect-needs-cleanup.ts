@@ -30,6 +30,7 @@ import { getSingleReturnExpression } from "../../utils/get-single-return-express
 import { hasGlobalIdentifierWriteBefore } from "../../utils/has-global-identifier-write-before.js";
 import { hasRuntimeValueBinding } from "../../utils/has-runtime-value-binding.js";
 import { NATIVE_INTERVAL_OBSERVER_CONSTRUCTION_COUNT } from "./utils/native-interval-observer/constants.js";
+import { resolveClosedLocalWatchMethod } from "./utils/resolve-closed-local-watch-method.js";
 import { hasReturnedMotionScrollDisposer } from "./utils/has-returned-motion-scroll-disposer.js";
 import {
   isClosedDirectMatchMediaCall,
@@ -11015,6 +11016,15 @@ const hasMappedNativeListenerCleanup = (
   });
 };
 
+const hasClosedLocalWatchCleanup = (
+  callback: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean =>
+  usage.kind === "subscribe" &&
+  usage.resourceName === "watch" &&
+  resolveClosedLocalWatchMethod(callback, usage.node, context) !== null;
+
 const findFirstUsageWithoutCleanup = (
   callback: EsTreeNode,
   usages: ReadonlyArray<SubscribeLikeUsage>,
@@ -11026,7 +11036,8 @@ const findFirstUsageWithoutCleanup = (
       !hasSplitLifecycleCleanup(callback, usage, context) &&
       !hasReturnedMotionScrollDisposer(callback, usage.node, context) &&
       !hasReturnedLocalListenerCleanup(callback, usage, context) &&
-      !hasMappedNativeListenerCleanup(callback, usage, context)
+      !hasMappedNativeListenerCleanup(callback, usage, context) &&
+      !hasClosedLocalWatchCleanup(callback, usage, context)
     ) {
       return usage;
     }

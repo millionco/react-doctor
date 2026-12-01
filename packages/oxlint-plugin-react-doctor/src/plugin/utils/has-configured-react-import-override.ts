@@ -106,3 +106,6 @@ export const hasConfiguredReactImportOverride = (
     directory = parent;
   }
 };
+
+export const mayUseClosedLocalWatchCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("watch") && sourceText.includes("class")) || sourceText.includes("\\");

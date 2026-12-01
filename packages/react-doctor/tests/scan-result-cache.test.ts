@@ -539,6 +539,59 @@ export class StencilPanel {
   });
 
   describe("replay verification", () => {
+    it("rechecks a private watch disposer after an ignored React override", async () => {
+      const projectDirectory = setupReactProject(tempDirectory, "watch-provider-drift", {
+        files: {
+          ".gitignore": "src/tsconfig.json\n",
+          "src/App.tsx": `
+import { useEffect } from "react";
+interface Source {
+  on: (name: string, listener: () => void) => void;
+  off: (name: string, listener: () => void) => void;
+}
+class Watcher {
+  private current: Source | null = null;
+  watch(next: Source) {
+    this.current = next;
+    if (this.current) {
+      const source = this.current;
+      const handler = () => {};
+      source.on("update", handler);
+      return () => source.off("update", handler);
+    }
+    return undefined;
+  }
+}
+export function useUpdates() {
+  const listeners = new Set<() => void>();
+  const source = {
+    on(_event: string, listener: () => void) { listeners.add(listener); },
+    off(_event: string, listener: () => void) { listeners.delete(listener); },
+  };
+  const watcher = new Watcher();
+  useEffect(() => watcher.watch(source), [watcher, source]);
+}`,
+        },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const options = baseOptions({ lint: true });
+      const key = await cacheKey(projectDirectory, options);
+      expect(key).not.toBeNull();
+      if (key === null) return;
+      createScanResultCache(projectDirectory, true).store(key, {
+        ...basePayload(projectDirectory),
+        analyzedFiles: ["src/App.tsx"],
+      });
+      expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+      fs.writeFileSync(
+        path.join(projectDirectory, "src", "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+      );
+      expect(await cacheKey(projectDirectory, options)).toBe(key);
+      expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+    });
+
     it.each(["src/node_modules/react/package.json", "src/next.config.mjs"])(
       "rechecks loading provider changes at the same whole-report key: %s",
       async (alternate) => {

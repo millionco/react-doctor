@@ -28,10 +28,13 @@ export const FRAMEWORK_SPECIFIC_RULE_KEYS: ReadonlySet<string> = new Set(
 export { MOTION_LIBRARY_PACKAGES } from "./plugin/constants/style.js";
 export {
   hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
   mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
   REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+  REACT_TEST_PROVIDER_CONFIG_FILENAMES,
   RUNTIME_BUILD_CONFIG_FILENAMES,
 } from "./plugin/constants/fast-refresh.js";
 export {

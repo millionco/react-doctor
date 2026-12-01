@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { findProgramRoot } from "../../utils/find-program-root.js";
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
@@ -97,6 +98,9 @@ import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
 import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
+import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
+import { hasConfiguredReactHookOverride } from "../../utils/has-configured-react-import-override.js";
+import { isGuardedRefCallbackRead } from "./exhaustive-deps-guarded-ref-callback.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import { getCoveredWindowListenerCaptures } from "./exhaustive-deps-window-listener-captures.js";
 import { resolveDeclaredEffectAliasSource } from "./exhaustive-deps-declared-effect-alias.js";
@@ -882,6 +886,7 @@ const collectCaptureDepKeys = (
   const projectedAliases = declaredAliasSymbols
     ? new Map<SymbolDescriptor, SymbolDescriptor | null>()
     : null;
+  let stockReactProvider: boolean | undefined;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -950,6 +955,17 @@ const collectCaptureDepKeys = (
       depKey === symbol.name &&
       isBooleanGuardReference(reference.identifier) &&
       [...(declaredKeys ?? [])].some((declaredKey) => declaredKey.startsWith(`${symbol.name}.`))
+    ) {
+      continue;
+    }
+    if (
+      isGuardedRefCallbackRead(reference.identifier, symbol, callback, scopes) &&
+      ![...(declaredKeys ?? [])].some((key) => isMatchingDepOrPrefix(key, depKey)) &&
+      (stockReactProvider ??=
+        filename !== undefined &&
+        isAbsolute(filename) &&
+        hasClosedReactValueImports(scopes) &&
+        !hasConfiguredReactHookOverride(filename))
     ) {
       continue;
     }

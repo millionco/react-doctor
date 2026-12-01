@@ -23,6 +23,8 @@ export interface PackageManifest {
   workspaces?: unknown;
   browser?: unknown;
   alias?: unknown;
+  jest?: unknown;
+  vitest?: unknown;
   babel?: unknown;
   overrides?: unknown;
   resolutions?: unknown;

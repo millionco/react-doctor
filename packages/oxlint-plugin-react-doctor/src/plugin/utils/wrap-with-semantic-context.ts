@@ -85,6 +85,10 @@ class SemanticRuleContext implements RuleContext {
     return this.baseContext.filename ?? this.baseContext.getFilename?.();
   }
 
+  get sourceCode(): BaseRuleContext["sourceCode"] {
+    return this.baseContext.sourceCode;
+  }
+
   getSourceText(): string | undefined {
     return this.baseContext.sourceCode?.getText?.();
   }

@@ -57,6 +57,7 @@ import {
   buildUnnecessaryDepMessage,
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
+import { resolvePrivateArrayReadSourceKeys } from "./exhaustive-deps-private-array-read.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
 import { endsWithDisabledTerminalStateGuard } from "./exhaustive-deps-disabled-terminal-state.js";
@@ -433,6 +434,11 @@ const resolveCalledArgumentPropertyKeys = (
   return keys;
 };
 
+interface PrivateArrayReadContext {
+  readonly hookCall: EsTreeNode;
+  readonly declaredSymbols: ReadonlySet<SymbolDescriptor>;
+}
+
 const collectCaptureDepKeys = (
   callback: EsTreeNode,
   scopes: ScopeAnalysis,
@@ -440,8 +446,12 @@ const collectCaptureDepKeys = (
   declaredKeys?: ReadonlySet<string>,
   allowSoleWriterEffectGuards = false,
   filename?: string,
+  privateArrayReads?: PrivateArrayReadContext,
 ): CaptureCollection => {
   const keys = new Set<string>();
+  const projectedArrays = privateArrayReads
+    ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
+    : null;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -490,6 +500,32 @@ const collectCaptureDepKeys = (
     if (isStableRefContainerCapture(symbol, depKey, scopes)) {
       stableCapturedNames.add(depKey);
       continue;
+    }
+    if (
+      privateArrayReads &&
+      projectedArrays &&
+      symbol.kind === "const" &&
+      !declaredExactBindingKeys?.has(symbol.name)
+    ) {
+      if (!projectedArrays.has(symbol)) {
+        projectedArrays.set(
+          symbol,
+          [...(declaredKeys ?? [])].some((key) => key.startsWith(`${symbol.name}.`))
+            ? null
+            : resolvePrivateArrayReadSourceKeys(
+                symbol,
+                callback,
+                privateArrayReads.hookCall,
+                privateArrayReads.declaredSymbols,
+                scopes,
+              ),
+        );
+      }
+      const sourceKeys = projectedArrays.get(symbol);
+      if (sourceKeys) {
+        for (const sourceKey of sourceKeys) keys.add(sourceKey);
+        continue;
+      }
     }
     if (depKey === symbol.name) {
       if (declaredExactBindingKeys?.has(depKey)) {
@@ -2355,6 +2391,14 @@ If the missing value is recreated every render, move it inside the hook or stabi
 
         const declaredKeys = new Set<string>();
         const declaredExactBindingKeys = new Set<string>();
+        const declaredSymbols =
+          hookName === "useMemo" &&
+          depsArgument.elements.every(
+            (element) => element && !isNodeOfType(element, "SpreadElement"),
+          ) &&
+          isReactApiCall(node, "useMemo", context.scopes, { resolveNamedAliases: true })
+            ? new Set<SymbolDescriptor>()
+            : null;
         const declaredKeyToReportNode = new Map<string, EsTreeNode>();
         const seenDeclaredKeys = new Set<string>();
         let didReportRefCurrentDep = false;
@@ -2429,7 +2473,13 @@ If the missing value is recreated every render, move it inside the hook or stabi
           }
           seenDeclaredKeys.add(key);
           declaredKeys.add(key);
-          if (isNodeOfType(stripped, "Identifier")) declaredExactBindingKeys.add(key);
+          if (isNodeOfType(stripped, "Identifier")) {
+            declaredExactBindingKeys.add(key);
+            if (declaredSymbols) {
+              const declaredSymbol = context.scopes.symbolFor(stripped);
+              if (declaredSymbol) declaredSymbols.add(declaredSymbol);
+            }
+          }
           declaredKeyToReportNode.set(key, elementNode);
         }
         const {
@@ -2444,6 +2494,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           declaredKeys,
           SOLE_WRITER_GUARD_HOOKS.has(hookName),
           context.filename,
+          declaredSymbols ? { hookCall: node, declaredSymbols } : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

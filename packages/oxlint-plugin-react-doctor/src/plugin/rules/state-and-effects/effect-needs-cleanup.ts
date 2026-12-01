@@ -6,6 +6,8 @@ import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declare
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { hasOwnedDocumentListenerPair } from "../../utils/has-owned-document-listener-pair.js";
 import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
+import { isKeyedDraftTypeReference } from "../../utils/is-keyed-draft-type-reference.js";
+import { hasPossibleStaticPropertyMutationOrEscape } from "../../utils/has-static-property-write-before.js";
 import { isStableLogicalReceiver } from "../../utils/is-stable-logical-receiver.js";
 import { hasStableLogicalDataProperty } from "../../utils/has-stable-logical-data-property.js";
 import { hasLogicalReceiverOrigin } from "../../utils/has-logical-receiver-origin.js";
@@ -7799,6 +7801,286 @@ const hasEffectLocalStoredDisposerCleanup = (
       isFunctionLike(functionNode) && doesCleanupFunctionReleaseUsage(functionNode, usage, context),
   });
 
+const getDirectUnaryListenerInvocation = (
+  statement: EsTreeNode | undefined,
+  methodName: "addListener" | "removeListener",
+) => {
+  const guard = isNodeOfType(statement, "IfStatement") ? statement : null;
+  if (guard?.alternate) return null;
+  const branch = guard ? guard.consequent : statement;
+  const invocation = isNodeOfType(branch, "BlockStatement")
+    ? branch.body.length === 1
+      ? branch.body[0]
+      : null
+    : branch;
+  const expression = isNodeOfType(invocation, "ExpressionStatement")
+    ? invocation.expression
+    : invocation;
+  if (
+    !isNodeOfType(expression, "CallExpression") ||
+    expression.optional ||
+    expression.arguments.length !== UNARY_LISTENER_ARGUMENT_COUNT ||
+    getCalleeName(expression) !== methodName ||
+    !isNodeOfType(expression.callee, "MemberExpression") ||
+    expression.callee.computed ||
+    expression.callee.optional ||
+    !isNodeOfType(expression.callee.object, "Identifier") ||
+    !isNodeOfType(expression.arguments[0], "Identifier")
+  ) {
+    return null;
+  }
+  return {
+    call: expression,
+    receiver: expression.callee.object,
+    handler: expression.arguments[0],
+    guard,
+  };
+};
+
+const getUnaryListenerBackingSet = (
+  property: EsTreeNode | undefined,
+  operation: "add" | "delete",
+  context: RuleContext,
+): EsTreeNodeOfType<"Identifier"> | null => {
+  if (
+    !isNodeOfType(property, "Property") ||
+    property.computed ||
+    property.kind !== "init" ||
+    !isNodeOfType(property.value, "FunctionExpression") ||
+    property.value.async ||
+    property.value.generator ||
+    property.value.params.length !== 1 ||
+    !isNodeOfType(property.value.params[0], "Identifier")
+  ) {
+    return null;
+  }
+  const statements = property.value.body.body;
+  const statement = statements.length === 1 ? statements[0] : null;
+  const call = isNodeOfType(statement, "ExpressionStatement") ? statement.expression : null;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments.length !== 1 ||
+    !isNodeOfType(call.arguments[0], "Identifier") ||
+    !isNodeOfType(call.callee, "MemberExpression") ||
+    call.callee.computed ||
+    call.callee.optional ||
+    !isNodeOfType(call.callee.object, "Identifier") ||
+    !isNodeOfType(call.callee.property, "Identifier") ||
+    call.callee.property.name !== operation
+  ) {
+    return null;
+  }
+  const parameter = context.scopes.symbolFor(property.value.params[0]);
+  return parameter && context.scopes.symbolFor(call.arguments[0]) === parameter
+    ? call.callee.object
+    : null;
+};
+
+const hasClosedUnaryListenerReceiver = (
+  addition: NonNullable<ReturnType<typeof getDirectUnaryListenerInvocation>>,
+  removal: NonNullable<ReturnType<typeof getDirectUnaryListenerInvocation>>,
+  context: RuleContext,
+): boolean => {
+  const receiver = context.scopes.symbolFor(addition.receiver);
+  if (
+    !receiver ||
+    receiver.kind !== "const" ||
+    receiver !== context.scopes.symbolFor(removal.receiver) ||
+    receiver.declarationNode.parent?.parent?.type === "ExportNamedDeclaration" ||
+    !hasCompleteSymbolReferences(receiver, context.scopes.rootScope.node, context.scopes) ||
+    receiver.references.length !== 2 ||
+    !receiver.references.every(
+      ({ identifier }) => identifier === addition.receiver || identifier === removal.receiver,
+    )
+  ) {
+    return false;
+  }
+  const initializer = getDirectUnreassignedInitializer(receiver);
+  if (!isNodeOfType(initializer, "ObjectExpression") || initializer.properties.length !== 2)
+    return false;
+  const additionProperty = initializer.properties.find(
+    (property) =>
+      isNodeOfType(property, "Property") && getStaticPropertyKeyName(property) === "addListener",
+  );
+  const removalProperty = initializer.properties.find(
+    (property) =>
+      isNodeOfType(property, "Property") && getStaticPropertyKeyName(property) === "removeListener",
+  );
+  const addSet = getUnaryListenerBackingSet(additionProperty, "add", context);
+  const removeSet = getUnaryListenerBackingSet(removalProperty, "delete", context);
+  if (!addSet || !removeSet) return false;
+  const set = context.scopes.symbolFor(addSet);
+  if (
+    !set ||
+    set.kind !== "const" ||
+    set !== context.scopes.symbolFor(removeSet) ||
+    set.declarationNode.parent?.parent?.type === "ExportNamedDeclaration" ||
+    !hasCompleteSymbolReferences(set, context.scopes.rootScope.node, context.scopes) ||
+    !set.references.every(
+      ({ identifier, flag }) =>
+        identifier === addSet ||
+        identifier === removeSet ||
+        (flag === "read" &&
+          isNodeOfType(identifier.parent, "ForOfStatement") &&
+          identifier.parent.right === identifier),
+    )
+  ) {
+    return false;
+  }
+  const allocation = getDirectUnreassignedInitializer(set);
+  return (
+    isNodeOfType(allocation, "NewExpression") &&
+    allocation.arguments.length === 0 &&
+    isNodeOfType(allocation.callee, "Identifier") &&
+    allocation.callee.name === "Set" &&
+    context.scopes.isGlobalReference(allocation.callee) &&
+    !hasOpenUnaryListenerRuntime(allocation.callee, context)
+  );
+};
+
+const isDirectNamedReactHook = (
+  callee: EsTreeNode,
+  name: "useEffect" | "useCallback",
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(callee, "Identifier") ||
+    !isNodeOfType(context.scopes.symbolFor(callee)?.declarationNode, "ImportSpecifier")
+  ) {
+    return false;
+  }
+  const symbol = context.scopes.symbolFor(callee);
+  const api = resolveImportedApiReference(callee, context.scopes);
+  return (
+    !!symbol && isSymbolReadOnly(symbol) && api?.source === "react" && api.importedName === name
+  );
+};
+
+const hasOpenUnaryListenerRuntime = (
+  setConstructor: EsTreeNodeOfType<"Identifier">,
+  context: RuleContext,
+): boolean => {
+  let hasOpenProvider = false;
+  walkAst(context.scopes.rootScope.node, (node) => {
+    if (hasOpenProvider) return false;
+    if (
+      isNodeOfType(node, "ImportDeclaration") &&
+      node.source.value === "react" &&
+      node.importKind !== "type"
+    ) {
+      hasOpenProvider = node.specifiers.some(
+        (specifier) =>
+          !isNodeOfType(specifier, "ImportSpecifier") &&
+          ["useEffect", "useCallback"].some((name) =>
+            hasPossibleStaticPropertyMutationOrEscape(specifier.local, name, context.scopes),
+          ),
+      );
+    }
+    if (!isNodeOfType(node, "Identifier") || !context.scopes.isGlobalReference(node)) return;
+    if (
+      [
+        "require",
+        "eval",
+        "Function",
+        "globalThis",
+        "global",
+        "window",
+        "self",
+        "document",
+      ].includes(node.name)
+    ) {
+      hasOpenProvider = true;
+    }
+    if (node.name === "Set" && node !== setConstructor && !isKeyedDraftTypeReference(node)) {
+      hasOpenProvider = true;
+    }
+    return !hasOpenProvider;
+  });
+  return hasOpenProvider;
+};
+
+const hasDirectMemoizedUnaryListenerCleanup = (
+  callback: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean => {
+  if (usage.kind !== "subscribe" || usage.registrationVerbName !== "addListener") return false;
+  if (!isFunctionLike(callback) || callback.async || callback.generator) return false;
+  const effectCall = callback.parent;
+  const owner = findEnclosingFunction(callback);
+  if (
+    !isNodeOfType(effectCall, "CallExpression") ||
+    effectCall.optional ||
+    effectCall.arguments[0] !== callback ||
+    !isFunctionLike(owner) ||
+    !isNodeOfType(owner.body, "BlockStatement") ||
+    !isNodeOfType(effectCall.parent, "ExpressionStatement") ||
+    effectCall.parent.parent !== owner.body ||
+    !isNodeOfType(callback.body, "BlockStatement") ||
+    callback.body.body.length !== 2
+  ) {
+    return false;
+  }
+  if (!isDirectNamedReactHook(effectCall.callee, "useEffect", context)) return false;
+  const [setup, exit] = callback.body.body;
+  if (!isNodeOfType(exit, "ReturnStatement") || !exit.argument) return false;
+  const cleanup = stripParenExpression(exit.argument);
+  if (!isFunctionLike(cleanup) || cleanup.async || cleanup.generator || cleanup.params.length > 0)
+    return false;
+  const cleanupStatement = isNodeOfType(cleanup.body, "BlockStatement")
+    ? cleanup.body.body.length === 1
+      ? cleanup.body.body[0]
+      : undefined
+    : cleanup.body;
+  const addition = getDirectUnaryListenerInvocation(setup, "addListener");
+  const removal = getDirectUnaryListenerInvocation(cleanupStatement, "removeListener");
+  if (!addition || addition.call !== usage.node || !removal) return false;
+
+  const handler = context.scopes.symbolFor(addition.handler);
+  if (
+    !handler ||
+    handler !== context.scopes.symbolFor(removal.handler) ||
+    handler.kind !== "const" ||
+    handler.declarationNode.parent?.parent !== owner.body ||
+    handler.declarationNode.range[0] >= effectCall.range[0] ||
+    !isSymbolReadOnly(handler) ||
+    !hasCompleteSymbolReferences(handler, context.scopes.rootScope.node, context.scopes)
+  ) {
+    return false;
+  }
+  const memoizer = getDirectUnreassignedInitializer(handler);
+  if (
+    !isNodeOfType(memoizer, "CallExpression") ||
+    memoizer.optional ||
+    memoizer.arguments.length !== 2 ||
+    !isFunctionLike(memoizer.arguments[0]) ||
+    !isNodeOfType(memoizer.arguments[1], "ArrayExpression") ||
+    !isDirectNamedReactHook(memoizer.callee, "useCallback", context)
+  )
+    return false;
+  if (Boolean(addition.guard) !== Boolean(removal.guard)) return false;
+  if (removal.guard) {
+    const setupTest = addition.guard?.test;
+    const removalTest = removal.guard.test;
+    if (!isNodeOfType(setupTest, "Identifier") || !isNodeOfType(removalTest, "Identifier"))
+      return false;
+    const guard = context.scopes.symbolFor(setupTest);
+    if (
+      !guard ||
+      guard !== context.scopes.symbolFor(removalTest) ||
+      (guard.kind !== "parameter" && guard.kind !== "const") ||
+      findEnclosingFunction(guard.bindingIdentifier) !== owner ||
+      !isSymbolReadOnly(guard) ||
+      !hasCompleteSymbolReferences(guard, context.scopes.rootScope.node, context.scopes) ||
+      guard.references.some((reference) => isWithinAssignmentTarget(reference.identifier))
+    ) {
+      return false;
+    }
+  }
+  return hasClosedUnaryListenerReceiver(addition, removal, context);
+};
+
 const effectHasCleanupForUsage = (
   callback: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -7840,6 +8122,13 @@ const effectHasCleanupForUsage = (
       !hasGuaranteedLocalReceiverAllocations(usage, context))
   )
     return false;
+  if (
+    !hasLogicalReceiver &&
+    !hasLocalCallableResult &&
+    hasDirectMemoizedUnaryListenerCleanup(callback, usage, context)
+  ) {
+    return true;
+  }
   if (
     !hasLogicalReceiver &&
     usage.kind === "subscribe" &&

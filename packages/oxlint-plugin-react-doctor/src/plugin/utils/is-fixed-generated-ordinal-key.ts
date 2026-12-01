@@ -8,6 +8,7 @@ import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { getStaticKeyName } from "./get-static-key-name.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
+import { hasStockJsxRuntime } from "./has-configured-jsx-runtime.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
 import { isFunctionLike } from "./is-function-like.js";
 import { isNodeOfType } from "./is-node-of-type.js";
@@ -535,6 +536,30 @@ const getFixedOrdinalAllocation = (expression: EsTreeNode, scopes: ScopeAnalysis
   return { array: constructor.callee, lengthDeclaration: symbol?.declarationNode.parent };
 };
 
+const hasClosedJsxRuntime = (context: RuleContext): boolean => {
+  const { scopes } = context;
+  const program = scopes.rootScope.node;
+  const sourceText = context.sourceText ?? context.sourceCode?.getText?.();
+  if (
+    sourceText === undefined ||
+    /@jsx(?:ImportSource|Runtime|Frag)?\b/i.test(sourceText) ||
+    !isNodeOfType(program, "Program") ||
+    program.body.some((statement) => {
+      if (isNodeOfType(statement, "ImportDeclaration")) {
+        return statement.importKind !== "type";
+      }
+      return (
+        isNodeOfType(statement, "TSImportEqualsDeclaration") ||
+        isNodeOfType(statement, "ExportAllDeclaration") ||
+        (isNodeOfType(statement, "ExportNamedDeclaration") && statement.source != null)
+      );
+    })
+  ) {
+    return false;
+  }
+  return true;
+};
+
 const isFixedProjectedOrdinalKey = (
   iteratorCall: EsTreeNode,
   key: EsTreeNode,
@@ -603,24 +628,10 @@ const isFixedProjectedOrdinalKey = (
   ) {
     return false;
   }
-  const program = scopes.rootScope.node;
-  const sourceText = context.sourceText ?? context.sourceCode?.getText?.();
   if (
-    sourceText === undefined ||
-    /@jsx(?:ImportSource|Runtime|Frag)?\b/.test(sourceText) ||
+    !hasClosedJsxRuntime(context) ||
     owner.params.length > 1 ||
-    owner.params.some((parameter) => !isNodeOfType(parameter, "Identifier")) ||
-    !isNodeOfType(program, "Program") ||
-    program.body.some((statement) => {
-      if (isNodeOfType(statement, "ImportDeclaration")) {
-        return statement.importKind !== "type";
-      }
-      return (
-        isNodeOfType(statement, "TSImportEqualsDeclaration") ||
-        isNodeOfType(statement, "ExportAllDeclaration") ||
-        (isNodeOfType(statement, "ExportNamedDeclaration") && statement.source != null)
-      );
-    })
+    owner.params.some((parameter) => !isNodeOfType(parameter, "Identifier"))
   ) {
     return false;
   }
@@ -635,10 +646,215 @@ const isFixedProjectedOrdinalKey = (
   );
 };
 
+const getStaticListFields = (pattern: EsTreeNode, scopes: ScopeAnalysis) => {
+  if (!isNodeOfType(pattern, "ObjectPattern")) return null;
+  const fields = new Map<string, SymbolDescriptor>();
+  for (const property of pattern.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.computed ||
+      !isNodeOfType(property.value, "Identifier")
+    ) {
+      return null;
+    }
+    const name = getStaticKeyName(property.key);
+    const symbol = scopes.symbolFor(property.value);
+    if (!name || fields.has(name) || ARRAY_PROTOCOL_NAMES.has(name) || !symbol) return null;
+    fields.set(name, symbol);
+  }
+  return fields;
+};
+
+const isScalarListLiteral = (
+  node: EsTreeNode | null | undefined,
+): node is EsTreeNodeOfType<"Literal"> =>
+  isNodeOfType(node, "Literal") &&
+  (typeof node.value === "string" || typeof node.value === "number");
+
+const hasFixedListField = (
+  row: EsTreeNode | null,
+  fields: ReadonlyMap<string, SymbolDescriptor>,
+  listName: string,
+  keyName: string | undefined,
+  usedKeys: Set<string>,
+): boolean => {
+  if (!isNodeOfType(row, "ObjectExpression")) return false;
+  const seen = new Set<string>();
+  for (const property of row.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.computed ||
+      property.kind !== "init" ||
+      property.method
+    ) {
+      return false;
+    }
+    const name = getStaticKeyName(property.key);
+    if (!name || ARRAY_PROTOCOL_NAMES.has(name) || seen.has(name)) return false;
+    seen.add(name);
+    if (name === listName) {
+      if (
+        !isNodeOfType(property.value, "ArrayExpression") ||
+        !property.value.elements.every(isScalarListLiteral)
+      ) {
+        return false;
+      }
+    } else {
+      if (!isScalarListLiteral(property.value)) return false;
+      if (name === keyName) {
+        const keyValue = String(property.value.value);
+        if (usedKeys.has(keyValue)) return false;
+        usedKeys.add(keyValue);
+      }
+    }
+  }
+  return [...fields.keys()].every((name) => seen.has(name));
+};
+
+const isOnlyReadOf = (
+  symbol: SymbolDescriptor,
+  reference: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean =>
+  symbol.references.length === 1 &&
+  symbol.references[0]?.identifier === reference &&
+  symbol.references[0].flag === "read" &&
+  hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes);
+
+const getOnlyJsxKey = (element: EsTreeNodeOfType<"JSXElement">) => {
+  const keys = element.openingElement.attributes.filter(
+    (attribute) =>
+      isNodeOfType(attribute, "JSXAttribute") &&
+      isNodeOfType(attribute.name, "JSXIdentifier") &&
+      attribute.name.name === "key",
+  );
+  return keys.length === 1 ? keys[0] : null;
+};
+
+const isFixedNestedLiteralKey = (
+  iteratorCall: EsTreeNode,
+  key: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  const innerMap = getDirectMethodCall(iteratorCall, "map");
+  if (!innerMap || innerMap.args.length !== 1 || !isNodeOfType(innerMap.receiver, "Identifier")) {
+    return false;
+  }
+  const [innerRenderer] = innerMap.args;
+  if (
+    !isNodeOfType(innerRenderer, "ArrowFunctionExpression") ||
+    innerRenderer.async ||
+    innerRenderer.params.length !== 2 ||
+    innerRenderer.params.some((parameter) => !isNodeOfType(parameter, "Identifier"))
+  ) {
+    return false;
+  }
+  const [entry, index] = innerRenderer.params;
+  const entrySymbol = scopes.symbolFor(entry);
+  const indexSymbol = scopes.symbolFor(index);
+  const innerReturn = getSingleReturnExpression(innerRenderer);
+  const innerRow = innerReturn && stripParenExpression(innerReturn);
+  if (
+    !entrySymbol ||
+    !indexSymbol ||
+    !isNodeOfType(innerRow, "JSXElement") ||
+    !isNodeOfType(key, "JSXAttribute") ||
+    key.parent !== innerRow.openingElement ||
+    getOnlyJsxKey(innerRow) !== key ||
+    !isNodeOfType(key.value, "JSXExpressionContainer") ||
+    !isNodeOfType(key.value.expression, "Identifier") ||
+    scopes.symbolFor(key.value.expression) !== indexSymbol
+  ) {
+    return false;
+  }
+
+  const outerRenderer = findEnclosingFunction(iteratorCall);
+  if (!isNodeOfType(outerRenderer, "ArrowFunctionExpression") || outerRenderer.async) return false;
+  const outerCall = outerRenderer.parent;
+  const outerMap = getDirectMethodCall(outerCall ?? null, "map");
+  if (
+    !outerMap ||
+    outerMap.args.length !== 1 ||
+    outerMap.args[0] !== outerRenderer ||
+    !isNodeOfType(outerMap.receiver, "Identifier") ||
+    outerRenderer.params.length === 0 ||
+    outerRenderer.params.length > 2 ||
+    (outerRenderer.params[1] && !isNodeOfType(outerRenderer.params[1], "Identifier"))
+  ) {
+    return false;
+  }
+  const fields = getStaticListFields(outerRenderer.params[0], scopes);
+  const list = scopes.symbolFor(innerMap.receiver);
+  const listName = fields && [...fields].find(([, symbol]) => symbol === list)?.[0];
+  const indexParameter = outerRenderer.params[1];
+  const outerIndex = indexParameter ? scopes.symbolFor(indexParameter) : null;
+  const outerReturn = getSingleReturnExpression(outerRenderer);
+  const outerRow = getNativeJsxRoot(iteratorCall);
+  if (
+    !fields ||
+    !list ||
+    !listName ||
+    !outerReturn ||
+    !isNodeOfType(outerRow, "JSXElement") ||
+    stripParenExpression(outerReturn) !== outerRow ||
+    !isOnlyReadOf(list, innerMap.receiver, scopes)
+  ) {
+    return false;
+  }
+  const outerKey = getOnlyJsxKey(outerRow);
+  if (
+    !isNodeOfType(outerKey, "JSXAttribute") ||
+    !isNodeOfType(outerKey.value, "JSXExpressionContainer") ||
+    !isNodeOfType(outerKey.value.expression, "Identifier")
+  ) {
+    return false;
+  }
+  const outerKeySymbol = scopes.symbolFor(outerKey.value.expression);
+  const keyName = [...fields].find(([, symbol]) => symbol === outerKeySymbol)?.[0];
+  if (!outerKeySymbol || (outerKeySymbol !== outerIndex && (!keyName || keyName === listName))) {
+    return false;
+  }
+
+  const usedKeys = new Set<string>();
+  const table = scopes.symbolFor(outerMap.receiver);
+  const rows = table && getDirectConstInitializer(table);
+  if (
+    !table ||
+    !isNodeOfType(table.declarationNode.parent?.parent, "Program") ||
+    !isOnlyReadOf(table, outerMap.receiver, scopes) ||
+    !isNodeOfType(rows, "ArrayExpression") ||
+    !rows.elements.every((row) => hasFixedListField(row, fields, listName, keyName, usedKeys))
+  ) {
+    return false;
+  }
+  const root = outerCall && getNativeJsxRoot(outerCall);
+  const owner = root && findEnclosingFunction(root);
+  const ownerReturn = owner && getSingleReturnExpression(owner);
+  if (!root || !owner || !ownerReturn || stripParenExpression(ownerReturn) !== root) return false;
+
+  const scalarFields = new Set(fields.values());
+  if (outerIndex) scalarFields.add(outerIndex);
+  scalarFields.delete(list);
+  return (
+    hasClosedJsxRuntime(context) &&
+    isFunctionLike(owner) &&
+    owner.params.length <= 1 &&
+    owner.params.every((parameter) => isNodeOfType(parameter, "Identifier")) &&
+    isDirectComponentRoot(owner, scopes, undefined, true) &&
+    hasStockJsxRuntime(context) &&
+    isClosedOrdinalJsx(root, new Set(), scopes, 0, outerCall) &&
+    isClosedOrdinalJsx(outerRow, scalarFields, scopes, 0, iteratorCall) &&
+    isClosedOrdinalJsx(innerRow, new Set([entrySymbol, indexSymbol]), scopes, 0, iteratorCall) &&
+    hasStockArrayProtocol(scopes, true)
+  );
+};
+
 export const isFixedGeneratedOrdinalKey = (
   iteratorCall: EsTreeNode,
   key: EsTreeNode,
   context: RuleContext,
 ): boolean =>
   isFixedArrayFromOrdinalKey(iteratorCall, key, context.scopes, context.filename) ||
-  isFixedProjectedOrdinalKey(iteratorCall, key, context);
+  isFixedProjectedOrdinalKey(iteratorCall, key, context) ||
+  isFixedNestedLiteralKey(iteratorCall, key, context);

@@ -22,6 +22,7 @@ import {
   WORKTREE_STATUS_GIT_ARGUMENTS,
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
+import { canContainJsx, isCurrentJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
 import { decodeCachedScanPayload, type CachedScanPayload } from "./scan-result-cache-payload.js";
 import type { ResolvedInspectOptions } from "../../inspect-options.js";
@@ -47,6 +48,7 @@ interface ScanResultCache {
 
 interface ScanResultCacheKeyInput {
   readonly projectDirectory: string;
+  readonly baselineHasExternalJsxRuntimeConfig?: boolean;
   readonly version: string;
   readonly nodeBinaryPath: string | null;
   readonly options: ResolvedInspectOptions;
@@ -436,7 +438,12 @@ export const resolveScanResultToolchainFingerprint = (
 export const buildScanResultCacheKey = async (
   input: ScanResultCacheKeyInput,
 ): Promise<string | null> => {
-  if (isCacheGloballyDisabled() || input.options.baselineReport) return null;
+  if (
+    isCacheGloballyDisabled() ||
+    input.options.baselineReport ||
+    input.options.jsxRuntimeConfigRoot
+  )
+    return null;
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(
     input.projectDirectory,
@@ -489,6 +496,7 @@ export const buildScanResultCacheKey = async (
       // lookup at the same commit.
       lintBatchOrdering: resolveLintBatchOrdering(),
       baselineRef: input.options.baseline?.ref,
+      baselineHasExternalJsxRuntimeConfig: input.baselineHasExternalJsxRuntimeConfig,
       // `null` (not a `lines` scope) and an omitted field hash identically, so a
       // non-lines lookup matches a non-lines store; only real ranges shift the key.
       changedLineRanges: input.options.changedLineRanges ?? undefined,
@@ -542,13 +550,29 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
       const describesThisProject =
         resolveProjectIdentity(payload.directory) === resolveProjectIdentity(projectDirectory) &&
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
-      return describesThisProject ? payload : null;
+      return describesThisProject &&
+        payload.jsxRuntimeConfigSnapshot &&
+        isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot)
+        ? payload
+        : null;
     },
     store: (key, payload) => {
+      // Never reconstruct the compiler decision after analysis. An ignored
+      // config may have changed since the lint worker received its settings.
+      const jsxRuntimeConfigSnapshot = payload.jsxRuntimeConfigSnapshot;
+      if (
+        jsxRuntimeConfigSnapshot === undefined &&
+        (payload.analyzedFiles ?? payload.scannedFilePaths).some(canContainJsx)
+      )
+        return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
-        payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
+        payload: {
+          ...payload,
+          manifestContentHash: resolveManifestContentHash(projectDirectory),
+          jsxRuntimeConfigSnapshot: jsxRuntimeConfigSnapshot ?? [],
+        },
       });
       persist();
     },

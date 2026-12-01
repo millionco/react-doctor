@@ -21,6 +21,10 @@ import {
   warmOxlintWorkerPool,
   yieldToEventLoop,
 } from "@react-doctor/core";
+import {
+  hasConfiguredJsxRuntimeAbove,
+  type JsxRuntimeConfigSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import { CliInputError } from "./cli/utils/cli-input-error.js";
 import { computeSourceFilterConfigHash } from "./cli/utils/compute-source-filter-config-hash.js";
 import { activeScanAbortRegistry } from "./cli/utils/active-scan-abort-registry.js";
@@ -249,8 +253,13 @@ const runInspectWithRuntime = async (
   );
   const lintBindingMissing = options.lint && !resolvedNodeBinaryPath;
   await yieldToEventLoop();
+  // The base tree and the whole-scan cache key use the same observation of
+  // configuration inherited from outside the selected Git tree.
+  const baselineHasExternalJsxRuntimeConfig =
+    options.baseline && isDiffMode ? hasConfiguredJsxRuntimeAbove(directory) : undefined;
   const scanResultCacheLifecycle = await createScanResultCacheLifecycle({
     directory,
+    baselineHasExternalJsxRuntimeConfig,
     options,
     userConfig,
     hasConfigOverride,
@@ -306,11 +315,13 @@ const runInspectWithRuntime = async (
     progressLayer: options.uiLayers?.progress,
   });
 
+  let jsxRuntimeConfigSnapshot: JsxRuntimeConfigSnapshot | undefined;
   const program = runInspectEffect(
     {
       directory,
       precomputedSourceFileCount: options.precomputedSourceFileCount,
       precomputedSourceFiles: options.precomputedSourceFiles,
+      jsxRuntimeConfigRoot: options.jsxRuntimeConfigRoot,
       includePaths: options.includePaths,
       changedLineRanges: options.changedLineRanges ?? undefined,
       customRulesOnly: options.customRulesOnly,
@@ -334,6 +345,9 @@ const runInspectWithRuntime = async (
       retainExcludedProjectDeadCodeDiagnostics: options.retainExcludedProjectDeadCodeDiagnostics,
     },
     {
+      onJsxRuntimeConfigSnapshot: (snapshot) => {
+        jsxRuntimeConfigSnapshot = snapshot;
+      },
       beforeLint: (projectInfo) =>
         Effect.sync(() => {
           // Attach the discovered project shape to Sentry as early as possible
@@ -466,6 +480,7 @@ const runInspectWithRuntime = async (
       headDiagnostics,
       resolvedNodeBinaryPath,
       baselineRef: options.baseline.ref,
+      hasExternalJsxRuntimeConfig: baselineHasExternalJsxRuntimeConfig,
       baseFiles: options.baseline.baseFiles,
       headFiles: options.baseline.headFiles,
       headAnalyzedFiles: output.analyzedFiles,
@@ -515,6 +530,7 @@ const runInspectWithRuntime = async (
     scannedFileCount: output.scannedFileCount,
     scannedFilePaths: output.scannedFilePaths,
     analyzedFiles: output.analyzedFiles,
+    jsxRuntimeConfigSnapshot,
     scanElapsedMilliseconds: output.scanElapsedMilliseconds,
     scanConcurrency: output.scanConcurrency,
     baselineDelta,

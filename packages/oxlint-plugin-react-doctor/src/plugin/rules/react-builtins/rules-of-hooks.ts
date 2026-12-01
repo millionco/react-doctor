@@ -4,6 +4,7 @@ import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { isReactComponentOrHookName } from "../../utils/is-react-component-or-hook-name.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import {
@@ -16,6 +17,7 @@ import {
   getImportBindingForName,
   getImportSourceForName,
 } from "../../utils/find-import-source-for-name.js";
+import { isAliasedHookFreeDataFunction } from "../../utils/is-aliased-hook-free-data-function.js";
 import { isImportedStaticDataGetter } from "../../utils/is-imported-static-data-getter.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNonReactEffectEventCallee } from "../../utils/is-non-react-effect-event-callee.js";
@@ -26,6 +28,7 @@ import { getGlobalRequireModuleSource } from "../../utils/get-global-require-mod
 import { getImportedName } from "../../utils/get-imported-name.js";
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getPlainClassHookFieldName } from "../../utils/get-plain-class-hook-field-name.js";
 import {
   hasPossibleStaticPropertyMutationOrEscape,
   hasPossibleStaticPropertyWriteBefore,
@@ -38,6 +41,7 @@ import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { getModuleNamespaceSource } from "../r3f/utils/get-module-namespace-source.js";
 import { isRulesOfHooksSuppressedAt } from "./rules-of-hooks-suppression.js";
+import { isImportedHttpMiddlewareAdapter } from "./utils/is-imported-http-middleware-adapter.js";
 import { isLocalNonHookMemberCallee } from "./utils/is-local-non-hook-member-callee.js";
 
 // Port of `oxc_linter::rules::react::rules_of_hooks`. Enforces React's
@@ -57,6 +61,8 @@ const buildTopLevelMessage = (hookName: string): string =>
   `\`${hookName}\` can only run inside a React component or custom Hook because React needs that render scope to track Hook state.`;
 const buildNonComponentMessage = (hookName: string, functionName: string): string =>
   `\`${hookName}\` runs inside \`${functionName}\`, which is not a component or Hook, so React cannot attach Hook state to a render.`;
+const buildNestedCallbackMessage = (hookName: string): string =>
+  `\`${hookName}\` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.`;
 const buildConditionalMessage = (hookName: string): string =>
   `\`${hookName}\` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.`;
 const buildLoopMessage = (hookName: string): string =>
@@ -168,6 +174,8 @@ const resolveSettings = (
   };
 };
 
+const readonlyVidstackLayoutUtilityImports = new WeakMap<SymbolDescriptor, boolean>();
+
 // Mirrors OXC's `is_react_hook` — matches:
 //   useFoo(...)                 (bare identifier with use prefix)
 //   React.useFoo(...)           (the React namespace)
@@ -200,6 +208,23 @@ const isHookCall = (
     //     stance on `useBasename` from `history` etc.
     const symbol = scopes.symbolFor(callee);
     if (symbol) {
+      if (symbol.kind === "import") {
+        const importedApi = resolveImportedApiReference(callee, scopes);
+        if (
+          importedApi?.source === "vidstack" &&
+          importedApi.importedName === "usePlyrLayoutClasses"
+        ) {
+          let isReadOnlyImport = readonlyVidstackLayoutUtilityImports.get(symbol);
+          if (isReadOnlyImport === undefined) {
+            isReadOnlyImport = symbol.references.every(
+              (reference) =>
+                reference.flag === "read" && !isWithinAssignmentTarget(reference.identifier),
+            );
+            readonlyVidstackLayoutUtilityImports.set(symbol, isReadOnlyImport);
+          }
+          if (isReadOnlyImport) return null;
+        }
+      }
       if (symbol.kind === "parameter" || symbol.kind === "catch-clause-parameter") {
         return null;
       }
@@ -603,7 +628,9 @@ const getCallExpressionCalleeName = (
 // Best-effort name inference: looks at the function's parent for a
 // VariableDeclarator / AssignmentExpression / Property / CallExpression
 // that gives the function a usable name.
-const inferFunctionName = (functionNode: EsTreeNode): string | null => {
+const inferFunctionName = (functionNode: EsTreeNode, scopes: ScopeAnalysis): string | null => {
+  const classHookFieldName = getPlainClassHookFieldName(functionNode, scopes);
+  if (classHookFieldName !== null) return classHookFieldName;
   if (
     (isNodeOfType(functionNode, "FunctionDeclaration") ||
       isNodeOfType(functionNode, "FunctionExpression")) &&
@@ -727,8 +754,9 @@ const isLocalNonHookFunctionCallee = (
   if (!symbol) return false;
   const localFunction =
     symbol.initializer && isFunctionLike(symbol.initializer) ? symbol.initializer : null;
-  if (!localFunction) return false;
-  return countOwnScopeHookCalls(localFunction, scopes, settings, countedFunctionNodes) === 0;
+  return localFunction
+    ? countOwnScopeHookCalls(localFunction, scopes, settings, countedFunctionNodes) === 0
+    : isAliasedHookFreeDataFunction(call, scopes);
 };
 
 // Path-alias prefixes (`@/`, `~/`) resolve to project-local files, which
@@ -839,7 +867,7 @@ const findEnclosingFunctionInfo = (
       isNodeOfType(current, "FunctionExpression") ||
       isNodeOfType(current, "ArrowFunctionExpression")
     ) {
-      const resolvedName = inferFunctionName(current);
+      const resolvedName = inferFunctionName(current, scopes);
       const displayName = resolvedName ?? "anonymous";
       return {
         node: current,
@@ -918,7 +946,7 @@ const findEnclosingComponentOrHookFunction = (
   while (current) {
     if (isFunctionLike(current)) {
       if (isReactHocCallbackArgument(current, scopes)) return current;
-      const resolvedName = inferFunctionName(current);
+      const resolvedName = inferFunctionName(current, scopes);
       if (resolvedName !== null && isComponentOrHookDisplayName(resolvedName, current)) {
         return current;
       }
@@ -997,7 +1025,7 @@ const isUseEffectEventInitializer = (node: EsTreeNodeOfType<"CallExpression">): 
 export const rulesOfHooks = defineRule({
   id: "rules-of-hooks",
   diffScope: "function",
-  title: "Hook called conditionally",
+  title: "Invalid Hook placement",
   severity: "error",
   tags: ["test-noise", "react-jsx-only"],
   recommendation:
@@ -1072,7 +1100,10 @@ export const rulesOfHooks = defineRule({
           return;
         }
 
-        if (isInsideClassComponent(node)) {
+        if (
+          isInsideClassComponent(node) &&
+          getPlainClassHookFieldName(enclosing.node, context.scopes) === null
+        ) {
           if (
             isPackageImportedNonReactHookCallee(node) ||
             isDefaultImportedClassApiMemberCallee(node)
@@ -1084,6 +1115,11 @@ export const rulesOfHooks = defineRule({
         }
 
         if (enclosing.isAsync) {
+          if (
+            !enclosing.isComponentOrHook &&
+            isImportedHttpMiddlewareAdapter(node, enclosing.node, context)
+          )
+            return;
           context.report({ node: node.callee, message: buildAsyncMessage(hookName) });
           return;
         }
@@ -1156,7 +1192,7 @@ export const rulesOfHooks = defineRule({
               outerWalker = outerInfo.node;
             }
             if (!outerIsComponentOrHook) return;
-            context.report({ node: node.callee, message: buildConditionalMessage(hookName) });
+            context.report({ node: node.callee, message: buildNestedCallbackMessage(hookName) });
             return;
           }
 

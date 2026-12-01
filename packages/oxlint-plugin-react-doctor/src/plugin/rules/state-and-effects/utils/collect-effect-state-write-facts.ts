@@ -10,9 +10,11 @@ import { getCallbackStatements } from "../../../utils/get-callback-statements.js
 import { functionReturnsMatchingExpression } from "../../../utils/function-returns-matching-expression.js";
 import { resolveImportedExportName } from "../../../utils/find-exported-function-body.js";
 import { hasPossibleStaticPropertyWriteBefore } from "../../../utils/has-static-property-write-before.js";
+import { isRetainedOptionalStringProp } from "./is-retained-optional-string-prop.js";
 import { isAstDescendant } from "../../../utils/is-ast-descendant.js";
 import { isEarlyExitIfStatement } from "../../../utils/is-early-exit-if-statement.js";
 import { isFunctionLike } from "../../../utils/is-function-like.js";
+import { isRetainedEffectInput } from "./is-retained-effect-input.js";
 import { isNodeReachableWithinFunction } from "../../../utils/is-node-reachable-within-function.js";
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { isReactHookCall } from "../../../utils/is-react-hook-call.js";
@@ -2548,7 +2550,8 @@ const computeEffectStateWriteFacts = (
         !valueEvidence.hasUnknownSource &&
         !valueEvidence.hasDeferredIntroducedValue &&
         !valueEvidence.readsExternalValue &&
-        !hasIndependentWriter;
+        !hasIndependentWriter &&
+        !isRetainedOptionalStringProp(effectNode, callExpression, context);
       facts.push({
         callExpression,
         writeSite: getFrameStateWriteSite(analysis, frame, callExpression),
@@ -2613,7 +2616,8 @@ const computeEffectStateWriteFacts = (
       isRenderKnownCopy:
         fact.isRenderKnownCopy &&
         !cleanupManagedStateDeclarators.has(fact.stateDeclarator) &&
-        !resetsSourceState,
+        !resetsSourceState &&
+        !isRetainedEffectInput(effectNode, fact.callExpression, context),
     };
   });
   return collectedFacts;

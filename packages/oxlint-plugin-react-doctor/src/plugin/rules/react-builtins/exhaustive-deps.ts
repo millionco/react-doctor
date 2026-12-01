@@ -67,6 +67,7 @@ import {
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
 import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callback-ref.js";
+import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned-ref.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
@@ -655,7 +656,21 @@ const collectCaptureDepKeys = (
     }
     if (
       isStableRefContainerCapture(symbol, depKey, scopes) ||
-      isClosedStringMemberCapture({ reference, dependencyKey: depKey, callback, hookCall, scopes })
+      isClosedStringMemberCapture({
+        reference,
+        dependencyKey: depKey,
+        callback,
+        hookCall,
+        scopes,
+      }) ||
+      (!declaredExactBindingKeys?.has(depKey) &&
+        isLocalReturnedRefCurrentWrite(
+          reference,
+          callback,
+          componentOrHookFunction,
+          scopes,
+          filename,
+        ))
     ) {
       stableCapturedNames.add(depKey);
       continue;

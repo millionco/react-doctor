@@ -65,6 +65,7 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
+import { getOwnedStructuredCloneWrites } from "./utils/get-owned-structured-clone-writes.js";
 
 const MESSAGE =
   "This side-effecting call runs inside a state updater, which React may invoke more than once. Move it outside the setter after computing the next state.";
@@ -2507,6 +2508,11 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
         if (!updaterArgument || isNodeOfType(updaterArgument, "SpreadElement")) return;
         const updaterFunction = resolveLocalFunction(updaterArgument, context);
         if (!updaterFunction) return;
+        const ownedCloneWrites = getOwnedStructuredCloneWrites(
+          updaterFunction,
+          node,
+          context.scopes,
+        );
         const updaterParameterIsArray = stateValueIsArray(node, context);
         const executedFunctionAnalysis = collectExecutedFunctions(
           updaterFunction,
@@ -2537,7 +2543,11 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
               executedFunctions,
               context,
             );
-            if (propertyWrite && !privateReduceWrites.has(propertyWrite)) {
+            if (
+              propertyWrite &&
+              !privateReduceWrites.has(propertyWrite) &&
+              !ownedCloneWrites?.has(propertyWrite)
+            ) {
               if (isPrimitiveArraySliceCopyWrite(propertyWrite, updaterFunction, node, context))
                 return;
               if (!reportedSideEffectNodes.has(propertyWrite)) {

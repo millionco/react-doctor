@@ -1853,6 +1853,160 @@ describe("conditional fresh updater containers", () => {
   });
 });
 
+describe("private structured clones in state updaters", () => {
+  const render = (update: string, setup = "", initial = "{ panel: { enabled: false } }") => `
+    import { useState } from "react";
+    export function View({ expose, supplied, field }) {
+      const [state, setState] = useState(${initial});
+      ${setup}
+      function toggle() {
+        setState((previous) => {
+          ${update}
+        });
+      }
+      return <button onClick={toggle}>{String(state.panel.enabled)}</button>;
+    }
+  `;
+
+  it.each([
+    "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+    "const next = structuredClone({ panel: { enabled: false } }); next.panel.enabled = true; return next;",
+    "const next = structuredClone(previous); next['panel'].enabled = true; next.panel['enabled'] = false; return next;",
+  ])("accepts scalar writes to an owned closed record: %s", (update) => {
+    const result = runRule(noSideEffectInStateUpdaterFunction, render(update));
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    ["const next = { ...previous }; next.panel.enabled = true; return next;", "", undefined],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "supplied",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "{ get panel() { return supplied.panel; } }",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "{ panel: { enabled: false }, ...supplied }",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "{ panel: { enabled: /preview/ } }",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "expose(state.panel);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "state.panel = supplied.panel;",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "setState(supplied);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "const structuredClone = (value) => value;",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "globalThis.structuredClone = (value) => value;",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "[globalThis.structuredClone] = [supplied.clone];",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "[structuredClone] = [supplied.clone];",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "eval(supplied.setup);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "const builtinIterator = Array.prototype[Symbol.iterator]; expose(builtinIterator);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "expose((() => {}).constructor);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous, supplied); next.panel.enabled = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.missing = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next[field].enabled = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); expose(next); next.panel.enabled = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel = supplied.panel; next.panel.enabled = true; return next;",
+      "",
+      undefined,
+    ],
+  ])("keeps the write visible when clone ownership is unproven: %s", (update, setup, initial) => {
+    const source = render(update, setup, initial);
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    const write = update.match(/next(?:\.panel|\[field\])\.(?:enabled|missing) = true/)?.[0];
+    expect(write).toBeDefined();
+    const offset = source.lastIndexOf(write ?? "");
+    const prefix = source.slice(0, offset).split("\n");
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        line: prefix.length,
+        column: prefix.at(-1)?.length,
+        nodeType: "AssignmentExpression",
+      }),
+    );
+  });
+
+  it.each([
+    'import "./compatibility.js";',
+    'import { type Compatibility } from "./compatibility.js";',
+    'export { type Compatibility } from "./compatibility.js";',
+    'import CompatReact from "react";',
+  ])("keeps the write visible with a possible runtime dependency: %s", (dependency) => {
+    const source =
+      dependency +
+      render("const next = structuredClone(previous); next.panel.enabled = true; return next;");
+    const result = runRule(noSideEffectInStateUpdaterFunction, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
 describe("copy-on-write updater containers", () => {
   it.each([
     ["next === previous.entries", "", "", 0],

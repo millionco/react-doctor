@@ -57,7 +57,7 @@ import {
   buildUnnecessaryDepMessage,
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
-import { resolvePrivateArrayReadSourceKeys } from "./exhaustive-deps-private-array-read.js";
+import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
 import { endsWithDisabledTerminalStateGuard } from "./exhaustive-deps-disabled-terminal-state.js";
@@ -434,7 +434,7 @@ const resolveCalledArgumentPropertyKeys = (
   return keys;
 };
 
-interface PrivateArrayReadContext {
+interface PrivateLiteralReadContext {
   readonly hookCall: EsTreeNode;
   readonly declaredSymbols: ReadonlySet<SymbolDescriptor>;
 }
@@ -446,10 +446,10 @@ const collectCaptureDepKeys = (
   declaredKeys?: ReadonlySet<string>,
   allowSoleWriterEffectGuards = false,
   filename?: string,
-  privateArrayReads?: PrivateArrayReadContext,
+  privateLiteralReads?: PrivateLiteralReadContext,
 ): CaptureCollection => {
   const keys = new Set<string>();
-  const projectedArrays = privateArrayReads
+  const projectedLiterals = privateLiteralReads
     ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
     : null;
   const stableCapturedNames = new Set<string>();
@@ -502,26 +502,26 @@ const collectCaptureDepKeys = (
       continue;
     }
     if (
-      privateArrayReads &&
-      projectedArrays &&
+      privateLiteralReads &&
+      projectedLiterals &&
       symbol.kind === "const" &&
       !declaredExactBindingKeys?.has(symbol.name)
     ) {
-      if (!projectedArrays.has(symbol)) {
-        projectedArrays.set(
+      if (!projectedLiterals.has(symbol)) {
+        projectedLiterals.set(
           symbol,
           [...(declaredKeys ?? [])].some((key) => key.startsWith(`${symbol.name}.`))
             ? null
-            : resolvePrivateArrayReadSourceKeys(
+            : resolvePrivateLiteralReadSourceKeys(
                 symbol,
                 callback,
-                privateArrayReads.hookCall,
-                privateArrayReads.declaredSymbols,
+                privateLiteralReads.hookCall,
+                privateLiteralReads.declaredSymbols,
                 scopes,
               ),
         );
       }
-      const sourceKeys = projectedArrays.get(symbol);
+      const sourceKeys = projectedLiterals.get(symbol);
       if (sourceKeys) {
         for (const sourceKey of sourceKeys) keys.add(sourceKey);
         continue;

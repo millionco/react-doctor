@@ -85,6 +85,7 @@ import {
   OBSERVER_REGISTRATION_METHOD_NAME,
 } from "./utils/is-subscribe-like-call-expression.js";
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
+import { isClosedPrimitiveSubscriptionCall } from "./utils/is-closed-primitive-subscription-call.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -11097,6 +11098,7 @@ const findRetainedFunctionLeak = (
 
     if (
       isSubscribeOrObserveCallExpression(child) &&
+      !isClosedPrimitiveSubscriptionCall(child, context.scopes) &&
       (!doesResourceResultEscape(
         child,
         allowReturnedResourceEscape,

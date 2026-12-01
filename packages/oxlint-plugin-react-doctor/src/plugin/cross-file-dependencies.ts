@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
 import { hasAlternateReactHookProvider } from "./utils/has-alternate-installed-react-provider.js";
 import { mayUseClosedLocalWatchCleanup } from "./utils/has-configured-react-import-override.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
@@ -1062,6 +1064,17 @@ const collectClassWindowListenerDependencies: CrossFileDependencyCollector = (in
   });
 };
 
+const getPossibleViteKeyboardConfigs = (filename: string, source: string): readonly string[] =>
+  filename.endsWith(".ts") && (source.includes("useEffect") || source.includes("\\u"))
+    ? getSourceRootCompilerConfigs(filename, "vite.config.mts")
+    : [];
+
+const collectLiveStateDependencies: CrossFileDependencyCollector = (input) => {
+  for (const config of getPossibleViteKeyboardConfigs(input.absoluteFilePath, input.sourceText)) {
+    recordExistenceProbe(config);
+  }
+};
+
 export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDependencyCollector> =
   new Map([
     ...INK_RULE_IDS.map((ruleId): [string, CrossFileDependencyCollector] => [
@@ -1084,6 +1097,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["hook-use-state", collectPropTypesObjectValidatorDependencies],
     ["no-ref-current-in-render", collectTypedReduxStoreInitializationDependencies],
     ["no-promise-then-side-effect-in-effect-without-catch", collectOidcUserManagerDependencies],
+    ["no-pass-live-state-to-parent", collectLiveStateDependencies],
     ["no-barrel-import", collectNoBarrelImportDependencies],
     ["nextjs-async-dynamic-api-not-awaited", collectNearestManifestDependencies],
     ["nextjs-missing-metadata", collectNextjsMissingMetadataDependencies],
@@ -1201,6 +1215,19 @@ export const collectCrossFileDependencyProbes = (input: {
     };
   } catch {
     return null;
+  }
+
+  if (input.ruleIds.includes("no-pass-live-state-to-parent")) {
+    try {
+      if (
+        getPossibleViteKeyboardConfigs(absoluteFilePath, input.sourceText).some(
+          (config) => lstatSync(config, { throwIfNoEntry: false }) !== undefined,
+        )
+      )
+        return null;
+    } catch {
+      return null;
+    }
   }
 
   // The DotLottie workspace proof follows the installed package bytes and the

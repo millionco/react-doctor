@@ -62,5 +62,6 @@ export const resolveInspectOptions = (
     precomputedSourceFileCount: inputOptions.precomputedSourceFileCount,
     precomputedSourceFiles: inputOptions.precomputedSourceFiles,
     jsxRuntimeConfigRoot: inputOptions.jsxRuntimeConfigRoot,
+    reactStateProviderScope: inputOptions.reactStateProviderScope,
   };
 };

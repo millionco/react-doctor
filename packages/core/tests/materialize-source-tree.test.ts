@@ -249,7 +249,7 @@ describe("materializeSourceTree", () => {
         tempDirectory: temporary,
         readContent: () =>
           Effect.succeed("export const App = () => <p>{rows.map(row => row)}</p>;"),
-        readSnapshotConfig: () => Effect.succeed(selected),
+        readSnapshotConfig: () => Effect.succeed(selected === null ? null : { configs: selected }),
       }),
     );
     expect(fs.readFileSync(path.join(temporary, "tsconfig.json"), "utf8")).toBe("{}\n");
@@ -270,7 +270,7 @@ describe("materializeSourceTree", () => {
         tempDirectory,
         readContent: () =>
           Effect.succeed("export const App = () => <main>{items.map(render)}</main>;"),
-        readSnapshotConfig: () => Effect.succeed(new Map()),
+        readSnapshotConfig: () => Effect.succeed({ configs: new Map() }),
       }),
     );
     expect(fs.existsSync(path.join(tempDirectory, ".react-doctor-unverified-jsx-config"))).toBe(
@@ -290,9 +290,9 @@ describe("materializeSourceTree", () => {
         readContent: () =>
           Effect.succeed("export const App = () => <p>{rows.map(row => row)}</p>;"),
         readSnapshotConfig: () =>
-          Effect.succeed(
-            new Map([["nested/package.json", '{"babel":{"presets":["alternate-jsx"]}}']]),
-          ),
+          Effect.succeed({
+            configs: new Map([["nested/package.json", '{"babel":{"presets":["alternate-jsx"]}}']]),
+          }),
       }),
     );
     expect(fs.readFileSync(path.join(tempDirectory, "package.json"), "utf8")).toBe(workingManifest);

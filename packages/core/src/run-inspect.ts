@@ -664,6 +664,8 @@ export const runInspect = <HooksR = never>(
         includePaths: lintIncludePaths ?? undefined,
         precomputedSourceFiles: precomputedLintSourceFiles,
         jsxRuntimeConfigRoot: input.jsxRuntimeConfigRoot,
+        reactStateProviderScope: input.reactStateProviderScope,
+        onReactStateProviderSnapshot: hooks.onReactStateProviderSnapshot,
         nodeBinaryPath: input.nodeBinaryPath,
         customRulesOnly: input.customRulesOnly,
         respectInlineDisables: input.respectInlineDisables,

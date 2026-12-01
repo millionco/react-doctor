@@ -33,6 +33,7 @@
 export interface CrossFileProbeTrace {
   /** Paths whose existence classification (file / dir / none) was consulted. */
   readonly existencePaths: Set<string>;
+  readonly directoryPaths: Set<string>;
   /** Paths whose content (bytes, exports, parse) was consulted. */
   readonly contentPaths: Set<string>;
   /** Paths whose canonical resolution or link topology was consulted. */
@@ -54,6 +55,10 @@ export const recordContentProbe = (absolutePath: string): void => {
   activeProbeTrace?.contentPaths.add(absolutePath);
 };
 
+export const recordDirectoryProbe = (absolutePath: string): void => {
+  activeProbeTrace?.directoryPaths.add(absolutePath);
+};
+
 export const recordRealpathProbe = (absolutePath: string): void => {
   activeProbeTrace?.realpathPaths.add(absolutePath);
 };
@@ -68,6 +73,7 @@ export const captureCrossFileProbes = <Value>(
   const previousTrace = activeProbeTrace;
   const trace: CrossFileProbeTrace = {
     existencePaths: new Set<string>(),
+    directoryPaths: new Set<string>(),
     contentPaths: new Set<string>(),
     realpathPaths: new Set<string>(),
   };
@@ -82,6 +88,9 @@ export const captureCrossFileProbes = <Value>(
       }
       for (const contentPath of trace.contentPaths) {
         previousTrace.contentPaths.add(contentPath);
+      }
+      for (const directoryPath of trace.directoryPaths) {
+        previousTrace.directoryPaths.add(directoryPath);
       }
       for (const realpathPath of trace.realpathPaths) {
         previousTrace.realpathPaths.add(realpathPath);
@@ -99,6 +108,9 @@ export const replayCrossFileProbes = (trace: CrossFileProbeTrace): void => {
   }
   for (const contentPath of trace.contentPaths) {
     activeProbeTrace.contentPaths.add(contentPath);
+  }
+  for (const directoryPath of trace.directoryPaths) {
+    activeProbeTrace.directoryPaths.add(directoryPath);
   }
   for (const realpathPath of trace.realpathPaths) {
     activeProbeTrace.realpathPaths.add(realpathPath);

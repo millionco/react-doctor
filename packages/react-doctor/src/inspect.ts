@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import type { ReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import { performance } from "node:perf_hooks";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -316,12 +317,14 @@ const runInspectWithRuntime = async (
   });
 
   let jsxRuntimeConfigSnapshot: JsxRuntimeConfigSnapshot | undefined;
+  let reactStateProviderSnapshot: ReactStateProviderSnapshot | undefined;
   const program = runInspectEffect(
     {
       directory,
       precomputedSourceFileCount: options.precomputedSourceFileCount,
       precomputedSourceFiles: options.precomputedSourceFiles,
       jsxRuntimeConfigRoot: options.jsxRuntimeConfigRoot,
+      reactStateProviderScope: options.reactStateProviderScope,
       includePaths: options.includePaths,
       changedLineRanges: options.changedLineRanges ?? undefined,
       customRulesOnly: options.customRulesOnly,
@@ -347,6 +350,9 @@ const runInspectWithRuntime = async (
     {
       onJsxRuntimeConfigSnapshot: (snapshot) => {
         jsxRuntimeConfigSnapshot = snapshot;
+      },
+      onReactStateProviderSnapshot: (snapshot) => {
+        reactStateProviderSnapshot = snapshot;
       },
       beforeLint: (projectInfo) =>
         Effect.sync(() => {
@@ -422,6 +428,7 @@ const runInspectWithRuntime = async (
   let inspectDiagnostics: ReadonlyArray<Diagnostic> = headDiagnostics;
   let baselineDelta: InspectResult["baselineDelta"];
   let hasUnfingerprintableBaseLintInput = false;
+  let hasProviderSensitiveBaseLint = false;
   // A head lint that dropped or deadline-skipped files is incomplete, so the
   // delta would silently miss findings in the unlinted files — degrade to a
   // plain diff exactly like a failed head lint.
@@ -492,6 +499,7 @@ const runInspectWithRuntime = async (
       inspectDiagnostics = comparison.displayDiagnostics;
       baselineDelta = comparison.baselineDelta;
       hasUnfingerprintableBaseLintInput = comparison.hasUnfingerprintableLintInput;
+      hasProviderSensitiveBaseLint = comparison.hasProviderSensitiveBaseLint;
     }
   } else if (options.changedLineRanges !== null && isDiffMode) {
     // Contextual filtering expands selected rules beyond their diagnostic span.
@@ -533,6 +541,7 @@ const runInspectWithRuntime = async (
     scannedFilePaths: output.scannedFilePaths,
     analyzedFiles: output.analyzedFiles,
     jsxRuntimeConfigSnapshot,
+    reactStateProviderSnapshot,
     scanElapsedMilliseconds: output.scanElapsedMilliseconds,
     scanConcurrency: output.scanConcurrency,
     baselineDelta,
@@ -546,6 +555,7 @@ const runInspectWithRuntime = async (
   };
   return scanResultCacheLifecycle.complete({
     payload,
+    hasProviderSensitiveBaseLint,
     scanMode: baselineDelta ? "baseline" : isDiffMode ? "diff" : "full",
     baselineDegraded,
     hasUnfingerprintableBaseLintInput,

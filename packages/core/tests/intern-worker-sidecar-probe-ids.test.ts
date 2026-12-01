@@ -12,15 +12,17 @@ it("replays a pooled sidecar hit until a shared content/existence path changes b
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rd-pooled-sidecar-"));
   try {
     const dependency = "dependency.ts";
+    const watchedDirectory = "watched";
     const source = "src/app.tsx";
     const sourceKey = source + " same-source-hash";
     const dependencyPath = path.join(root, dependency);
     const cacheDirectory = path.join(root, "cache");
     fs.mkdirSync(cacheDirectory);
-    const trace = { file: source, content: [0], existence: [0], realpath: [0] };
+    fs.mkdirSync(path.join(root, watchedDirectory));
+    const trace = { file: source, content: [0], existence: [0], directory: [1], realpath: [0] };
     const result: OxlintWorkerProbeResult = {
-      paths: [dependency],
-      existenceAnswers: ["file"],
+      paths: [dependency, watchedDirectory],
+      existenceAnswers: ["file", "directory"],
       traces: [trace],
     };
 
@@ -71,6 +73,11 @@ it("replays a pooled sidecar hit until a shared content/existence path changes b
     expect(existing?.probeIds.map((id) => cache.probeAt(id))).toEqual([
       { kind: "content", path: dependency, answer: resolver.answerFor("content", dependency) },
       { kind: "exists", path: dependency, answer: "file" },
+      {
+        kind: "directory",
+        path: watchedDirectory,
+        answer: resolver.answerFor("directory", watchedDirectory),
+      },
       { kind: "realpath", path: dependency, answer: resolver.answerFor("realpath", dependency) },
     ]);
     expect(scan()[0]?.message).toBe("export const label = 'old';");

@@ -235,6 +235,27 @@ describe("scan result cache", () => {
     expect(cache.lookup(key)?.diagnostics).toEqual([diagnostic(projectDirectory)]);
   });
 
+  it("skips whole-result storage when a Stencil compiler collector cannot fingerprint the file", () => {
+    const directory = setupReactProject(tempDirectory, "stencil-compiler-cache", {
+      files: {
+        "src/StencilPanel.tsx": `import { Component, h } from "@stencil/core";
+@Component({ tag: "stencil-panel" })
+export class StencilPanel {
+  render() { return <div class="panel" />; }
+}
+`,
+        "src/ReactPanel.tsx": "export const ReactPanel = () => <div />;\n",
+      },
+    });
+    const cache = createScanResultCache(directory);
+    cache.store("stencil", basePayload(directory, { analyzedFiles: ["src/StencilPanel.tsx"] }));
+    cache.store("react", basePayload(directory, { analyzedFiles: ["src/ReactPanel.tsx"] }));
+
+    const reloaded = createScanResultCache(directory);
+    expect(reloaded.lookup("stencil")).toBeNull();
+    expect(reloaded.lookup("react")?.diagnostics).toEqual([diagnostic(directory)]);
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

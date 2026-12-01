@@ -9,6 +9,8 @@ Triggers: "why did this rule fire", "I disagree with this rule", "turn this rule
 
 ## Workflow
 
+For `no-array-index-as-key`, `fixedIndexKeyLists` can describe a caller-owned list whose length and item at each position stay fixed for every mounted instance. Each entry names an exact project-relative `file`, a `componentExport` (use `"default"` for the default export), and a `propPath` array. It applies to direct maps to text-only spans with index-based positioning.
+
 1. Identify the rule key from the diagnostic (e.g. `react-doctor/no-array-index-as-key`).
 2. Explain it before changing anything:
 

@@ -3,7 +3,7 @@ import type { RuleContext } from "./rule-context.js";
 
 // Extracted helpers for reading typed entries out of the `react-doctor`
 // settings bag that core writes into the oxlint config (see
-// `createOxlintConfig` in `@react-doctor/core`). Both functions:
+// `createOxlintConfig` in `@react-doctor/core`). These helpers:
 //   - Guard against the settings bag being missing, an array, or `null`.
 //   - Use `Object.getOwnPropertyDescriptor` instead of bracket access
 //     so that prototype-pollution-style keys (`__proto__`, …) can't
@@ -35,6 +35,15 @@ export const getReactDoctorStringSetting = (
   if (!bag) return undefined;
   const settingValue = readOwnPropertyValue(bag, settingName);
   return typeof settingValue === "string" ? settingValue : undefined;
+};
+
+export const getReactDoctorArraySetting = (
+  settings: RuleContext["settings"],
+  settingName: string,
+): ReadonlyArray<unknown> => {
+  const bag = readReactDoctorSettingsBag(settings);
+  const value = bag && readOwnPropertyValue(bag, settingName);
+  return Array.isArray(value) ? value : [];
 };
 
 export const getReactDoctorNumberSetting = (

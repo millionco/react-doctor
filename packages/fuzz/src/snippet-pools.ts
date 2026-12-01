@@ -10,6 +10,10 @@
 // Effects — listener pairs (matched and mismatched), observers, rAF loops,
 // timers, async IIFEs with and without cancellation, body mutations.
 export const EFFECT_SNIPPET_POOL = [
+  `{ function createFuzzNavigationDisposer() { return () => {}; } createFuzzNavigationDisposer = () => ({ remove() {} }); const navigation = { addListener: () => createFuzzNavigationDisposer() }; useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return () => unsubscribe(); }, [navigation]); }`,
+  `{ const navigation = { addListener: (_event, _callback) => () => {} }; useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return () => unsubscribe(); }, [navigation]); }`,
+  `{ const navigation = { addListener: (_event, _callback) => () => {} }; useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return unsubscribe; }, [navigation]); }`,
+  `{ const navigation = { addListener: (_event, _callback) => () => {} }; try { throw {}; } catch ({ ignored = Object.assign(navigation, { addListener: () => ({ remove() {} }) }) }) {} useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return () => unsubscribe(); }, [navigation]); }`,
   `const useFuzzEscapedDraftSetter = (selectedValue) => { const [draft, setDraft] = useState(selectedValue); useEffect(() => setDraft(selectedValue), [selectedValue]); const edit = setDraft; const update = edit; return { draft, update }; }; const { draft: fuzzEscapedDraft, update: updateFuzzEscapedDraft } = useFuzzEscapedDraftSetter(value); const fuzzEscapedDraftInput = <input value={fuzzEscapedDraft} onChange={(event) => updateFuzzEscapedDraft(event.target.value)} />;`,
   `const FuzzPostSuspensionLocationRemoval = () => { const [revision, setRevision] = useState(0); const onPopState = () => setRevision((previous) => previous + 1); const unregister = () => window.removeEventListener("popstate", onPopState); const registerTemporarily = async () => { window.addEventListener("popstate", onPopState); await Promise.resolve(); unregister(); }; useEffect(() => { void registerTemporarily(); }, []); return <output>{location.pathname}</output>; }; const fuzzPostSuspensionLocationRemovalNode = <FuzzPostSuspensionLocationRemoval />;`,
   `const FuzzIndeterminateLocationListener = ({ shouldCapture }) => { const [revision, setRevision] = useState(0); useEffect(() => { const onPopState = () => setRevision((previous) => previous + 1); window.addEventListener("popstate", onPopState, { capture: true }); window.removeEventListener("popstate", onPopState, { capture: shouldCapture }); }, [shouldCapture]); return <output>{location.pathname}</output>; }; const fuzzIndeterminateLocationListenerNode = <FuzzIndeterminateLocationListener shouldCapture={condition} />;`,
@@ -194,6 +198,7 @@ export const STATE_SNIPPET_POOL = [
   `const deferredValue = useDeferredValue(state);`,
   `const [isPending, startTransition] = useTransition();`,
   `const subscribeHydrationSnapshot = () => () => {}; const useServerReady = () => useSyncExternalStore(subscribeHydrationSnapshot, () => true, () => false); const serverReady = useServerReady(); const hydratedDocumentTitle = serverReady && document.title;`,
+  `const snapshotReady = useSyncExternalStore(() => () => {}, () => true, () => false); if (!snapshotReady) { do { try { return null; } finally { break; } } while (false); } return typeof window === 'undefined' ? <aside /> : <main />;`,
   `const [counterState, dispatchCounter] = useReducer((state, action) => { state.count += 1; return state; }, { count: 0 });`,
   `const [persistedCount, setPersistedCount] = useState(0); const incrementPersistedCount = () => setPersistedCount((previousCount) => { localStorage.setItem("count", String(previousCount + 1)); return previousCount + 1; });`,
   `const [parsedItems, setParsedItems] = useState(parseItems(value));`,
@@ -204,6 +209,8 @@ export const STATE_SNIPPET_POOL = [
 // Handlers — async submits with loading flags, keyboard commit paths,
 // numeric input parsing, window.open, clipboard, toggles.
 export const HANDLER_SNIPPET_POOL = [
+  `const FuzzOpaqueCallbackResult = ({ value }) => { const { prepare } = useFuzzOpaqueAdapter(value); prepare(value); return <div />; }; const fuzzOpaqueCallbackResultNode = <FuzzOpaqueCallbackResult value={value} />;`,
+  `const FuzzDirectCallbackProp = ({ onSave }) => { onSave(); return <div />; }; const fuzzDirectCallbackPropNode = <FuzzDirectCallbackProp onSave={handle} />;`,
   `const latestRequest = { current: 0 }; const latestReview = { current: 0 }; const handleFreshRequest = async () => { const requestId = latestRequest.current; const reviewVersion = latestReview.current; const response = await fetch(url); if (requestId !== latestRequest.current || reviewVersion !== latestReview.current) return; setState(await response.json()); };`,
   `const handleSyncRequest = () => { const request = new XMLHttpRequest(); request.open("GET", String(url), false); request.send(); };`,
   `const handleSubmit = async () => { setLoading(true); try { await fetch(url, { method: "POST", body: JSON.stringify(values) }); setState(true); } catch (submitError) { setError(submitError); } finally { setLoading(false); } };`,
@@ -256,6 +263,8 @@ export const HANDLER_SNIPPET_POOL = [
 // Guards / nullability — find/match/get derefs, optional chains, splits,
 // alias-then-guard, canUseDOM aliases, JSON.parse.
 export const GUARD_SNIPPET_POOL = [
+  `const fuzzFormatQuantity = (value) => value < 0 ? undefined : value; const FuzzNumericQuantity = () => { const itemCount = fuzzFormatQuantity(count); return <div>{itemCount && <span>Ready</span>}</div>; }; const fuzzNumericQuantity = <FuzzNumericQuantity />;`,
+  `const fuzzLabelQuantity = (value) => { if (value < 0) return undefined; return value + " pieces"; }; const FuzzLabeledQuantity = () => { const itemCount = fuzzLabelQuantity(count); return <div>{itemCount && <span>Ready</span>}</div>; }; const fuzzLabeledQuantity = <FuzzLabeledQuantity />;`,
   `if (!useState || !useRef || !useEffect) return null;`,
   `const found = items.find((item) => item.id === value); if (!found) return null;`,
   `const label = items.find((item) => item.active)?.name ?? "none";`,
@@ -316,6 +325,7 @@ export const LIBRARY_SNIPPET_POOL = [
 export const MODULE_SCOPE_SNIPPET_POOL = [
   `class FuzzTypedStateDeclaration extends React.Component { state: { ready: boolean }; constructor(props) { super(props); this.state = { ready: false }; } }`,
   `class FuzzExplicitStateInitializer extends React.Component { state: undefined = undefined; }`,
+  `import { Dimensions as FuzzViewportDimensions, View as FuzzViewportView } from "react-native"; const fuzzViewportSubscription = FuzzViewportDimensions.addEventListener("change", () => {}); const stopFuzzViewportSubscription = () => fuzzViewportSubscription.remove(); const FuzzViewportPanel = () => <FuzzViewportView style={{ width: FuzzViewportDimensions.get("window").width }} />;`,
   `import { create as createFuzzZustandStore } from "zustand"; export const useFuzzZustandStore = createFuzzZustandStore(() => ({ items: [] })); export const fuzzZustandSelection = useFuzzZustandStore((state) => ({ items: state.items }));`,
   `import { create as createFuzzZustandTarget } from "zustand"; const useFuzzZustandTarget = createFuzzZustandTarget(() => ({ value: 0, other: 0 })); export const FuzzZustandWholeStoreTarget = () => { const { value: fuzzZustandValue } = useFuzzZustandTarget(); return <output>{fuzzZustandValue}</output>; };`,
   `import { create as createFuzzZustandGetStore } from "zustand"; const useFuzzZustandGetStore = createFuzzZustandGetStore((_set, get) => ({ count: get().count }));`,
@@ -601,6 +611,8 @@ export const JSX_ATTRIBUTE_POOL = [
 // JSX leaves — conditional renders (incl. the leaked-0 shape), controlled
 // inputs, radios, providers, portals, list keys.
 export const JSX_LEAF_POOL = [
+  `<section style={{ height: 96 }}>{condition ? <img src="/sample.png" alt="Sample" /> : null}</section>`,
+  `<section>{condition ? <img src="/sample.png" alt="Sample" /> : null}</section>`,
   `{state}`,
   `{items.map((item, index) => <li key={index}>{item}</li>)}`,
   `{items.map((item, index) => <Row key={item.id ?? index} item={item} />)}`,
@@ -652,6 +664,8 @@ export const JSX_LEAF_POOL = [
   `<button onClick={handleClick}>Click here…</button>`,
   `<div onClick={condition ? undefined : () => setIsOpen(true)}>{!condition && <Button aria-label="Open" onPress={() => setIsOpen(true)}>Open</Button>}</div>`,
   `<button>Submit — now...</button>`,
+  `<button children={"Continue"} />`,
+  `<button children={""} />`,
   `<h2></h2>`,
   `<img src={url} onError={(event) => { event.currentTarget.src = "/fallback.png"; }} />`,
   `<div role="button" onClick={handleClick}>{state}</div>`,
@@ -736,6 +750,8 @@ export const JSX_LEAF_POOL = [
 // Rare-but-parseable weirdness kept from the original generator, plus
 // trace-mined oddities (unicode, globalThis gymnastics, labels).
 export const EDGE_CASE_STATEMENT_POOL = [
+  `class FuzzMarkedCounterPanel { useCounter = () => useState(0); render = this.useCounter; } FuzzMarkedCounterPanel.prototype.isReactComponent = {};`,
+  `class FuzzCounterModel { useCounter = () => useState(0); useConditionalCounter = (enabled) => { if (enabled) return useState(0); return null; }; } const fuzzCounterModel = new FuzzCounterModel(); const { useCounter: useFuzzCounter } = fuzzCounterModel; const fuzzCounter = useFuzzCounter();`,
   `const contextCallback = config.onSelect; const effectiveCallback = onSelect ?? contextCallback; const derivedHandler = useCallback(() => effectiveCallback?.(), [effectiveCallback]);`,
   `const membershipCandidates = [1, 2, 3, 4, 5, 6, 7, 8, 9]; const membershipValues = [1, 2, 3, 4, 5, 6, 7, 8, 9]; for (const membershipCandidate of membershipCandidates) { membershipValues.includes(membershipCandidate); }`,
   `const numericMembershipValues: number[] = []; const numericMembershipAllowed: number[] = []; numericMembershipValues.reduce((count, value) => numericMembershipAllowed.indexOf(value) !== -1 ? count + 1 : count, 0);`,
@@ -780,6 +796,7 @@ export const EDGE_CASE_STATEMENT_POOL = [
 ] as const;
 
 export const IMPORT_LINE_POOL = [
+  `import { useFuzzOpaqueAdapter } from "fuzz-adapter";`,
   `import { compile as compileFuzzMdx } from "@mdx-js/mdx"; const fuzzCompiledMdx = await compileFuzzMdx(tenantContent);`,
   `import { proxy as createFuzzValtioProxy, useSnapshot as useFuzzValtioSnapshot } from "valtio"; const fuzzValtioState = createFuzzValtioProxy({ count: 0 });`,
   `import fetch from "node-fetch";`,

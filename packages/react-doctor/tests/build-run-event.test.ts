@@ -694,6 +694,7 @@ describe("buildRunEventAttributes", () => {
     );
     expect(attributes["scan.mode"]).toBe("full");
     expect(attributes["scan.rulesConfigured"]).toBe(2);
+    expect(attributes["scan.unknownBundledRuleCount"]).toBe(2);
     expect(attributes["scan.rulesDisabled"]).toBe(1);
     expect(attributes["scan.projectAnalysisRuleCount"]).toBe(0);
     expect(attributes["scan.ignoredTagCount"]).toBe(2);
@@ -723,6 +724,15 @@ describe("buildRunEventAttributes", () => {
   it("records customRulesOnly as false when no config is provided", () => {
     const attributes = buildRunEventAttributes(baseInput({ result: buildResult() }));
     expect(attributes["scan.customRulesOnly"]).toBe(false);
+  });
+
+  it("records whether only-export-components options are configured", () => {
+    const configured = buildRunEventAttributes(
+      baseInput({ userConfig: { onlyExportComponents: { customHOCs: ["withErrorBoundary"] } } }),
+    );
+    const unconfigured = buildRunEventAttributes(baseInput({ result: buildResult() }));
+    expect(configured["scan.onlyExportComponentsConfigured"]).toBe(true);
+    expect(unconfigured["scan.onlyExportComponentsConfigured"]).toBe(false);
   });
 
   it("counts analyzed non-JSX source files for partial-scan coverage telemetry", () => {

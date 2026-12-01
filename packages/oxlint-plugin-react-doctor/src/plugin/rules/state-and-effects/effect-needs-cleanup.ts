@@ -1,5 +1,6 @@
 import { hasStockDotLottiePeerProvider } from "../../utils/has-stock-dotlottie-peer-provider.js";
 import { isDotLottieRefCallbackReceiver } from "../../utils/is-dotlottie-ref-callback-receiver.js";
+import { hasMatchingCachedBroadcastChannelReceivers } from "./utils/has-matching-cached-broadcast-channel-receivers.js";
 import { flattenLogicalAndChain } from "../../utils/flatten-logical-and-chain.js";
 import { areNodesInMutuallyExclusiveBranches } from "../../utils/are-nodes-in-mutually-exclusive-branches.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
@@ -9909,6 +9910,61 @@ const hasSafeForEachProjectionCleanup = (
   );
 };
 
+const hasGuaranteedCachedChannelListenerCleanup = (
+  registration: EsTreeNodeOfType<"CallExpression">,
+  release: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean => {
+  if (!hasMatchingCachedBroadcastChannelReceivers(registration, release, context.scopes)) {
+    return false;
+  }
+  const setup = findEnclosingFunction(registration);
+  const cleanup = findEnclosingFunction(release);
+  if (
+    !isFunctionLike(setup) ||
+    !isNodeOfType(setup.body, "BlockStatement") ||
+    !isFunctionLike(cleanup) ||
+    cleanup.async ||
+    cleanup.generator ||
+    cleanup.params.length !== 0
+  ) {
+    return false;
+  }
+  const registrationExpression = findTransparentExpressionRoot(registration);
+  const registrationStatement = registrationExpression.parent;
+  const cleanupExpression = findTransparentExpressionRoot(cleanup);
+  const cleanupReturn = cleanupExpression.parent;
+  if (
+    !isNodeOfType(registrationStatement, "ExpressionStatement") ||
+    registrationStatement.expression !== registrationExpression ||
+    registrationStatement.parent !== setup.body ||
+    !isNodeOfType(cleanupReturn, "ReturnStatement") ||
+    cleanupReturn.argument !== cleanupExpression
+  ) {
+    return false;
+  }
+  // Pair only a direct registration followed by its cleanup return in the same setup.
+  const registrationIndex = setup.body.body.findIndex(
+    (statement) => statement === registrationStatement,
+  );
+  if (
+    registrationIndex === -1 ||
+    setup.body.body[registrationIndex + 1] !== cleanupReturn ||
+    !isReturnedEffectCleanupFunction(cleanup, context)
+  ) {
+    return false;
+  }
+  const releaseExpression = findTransparentExpressionRoot(release);
+  if (cleanup.body === releaseExpression) return true;
+  if (!isNodeOfType(cleanup.body, "BlockStatement") || cleanup.body.body.length !== 1) {
+    return false;
+  }
+  const [statement] = cleanup.body.body;
+  return (
+    isNodeOfType(statement, "ExpressionStatement") && statement.expression === releaseExpression
+  );
+};
+
 const doesReleaseCallMatchUsage = (
   node: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -10177,7 +10233,11 @@ const doesReleaseCallMatchUsage = (
     registrationReceiverCollectionKey === releaseReceiverCollectionKeyForPair;
   if (
     !hasMatchingIteratorReceivers &&
-    (usage.receiverKey === null || releaseReceiverKey !== usage.receiverKey)
+    (usage.receiverKey === null || releaseReceiverKey !== usage.receiverKey) &&
+    !(
+      isNodeOfType(usage.node, "CallExpression") &&
+      hasGuaranteedCachedChannelListenerCleanup(usage.node, callNode, context)
+    )
   ) {
     return false;
   }

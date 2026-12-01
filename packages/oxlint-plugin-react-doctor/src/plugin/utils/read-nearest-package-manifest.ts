@@ -19,6 +19,7 @@ export interface PackageManifest {
   name?: unknown;
   main?: unknown;
   module?: unknown;
+  type?: unknown;
   exports?: unknown;
   workspaces?: unknown;
   browser?: unknown;

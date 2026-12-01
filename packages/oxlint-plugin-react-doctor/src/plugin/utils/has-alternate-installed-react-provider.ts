@@ -10,6 +10,7 @@ import { REACT_RUNTIME_DIGESTS } from "../constants/react-runtime-digests.js";
 import { CROSS_FILE_PARSE_MAX_BYTES } from "../constants/thresholds.js";
 import {
   recordContentProbe,
+  recordDirectoryProbe,
   recordExistenceProbe,
   recordRealpathProbe,
 } from "./cross-file-probe-recorder.js";
@@ -42,7 +43,19 @@ const usesStockDomBrowserEntries = (browser: unknown, isReact18: boolean): boole
   browser["./server.js"] === "./server.browser.js" &&
   (isReact18 || ("./static.js" in browser && browser["./static.js"] === "./static.browser.js"));
 
-const hasStockRuntime = (directory: string, packageName: "react" | "react-dom"): boolean => {
+const hasDefaultCjsPackageScope = (directory: string): boolean => {
+  const cjs = path.join(directory, "cjs");
+  // The compiler must see a dangling package.json symlink as a scope ambiguity.
+  // Directory membership makes that transition visible to stat-based caches.
+  recordDirectoryProbe(cjs);
+  return fs.lstatSync(path.join(cjs, "package.json"), { throwIfNoEntry: false }) === undefined;
+};
+
+const hasStockRuntime = (
+  directory: string,
+  packageName: "react" | "react-dom",
+  requireClosedCjsScope = false,
+): boolean => {
   recordRealpathProbe(directory);
   const manifest = readPackageManifest(directory);
   if (
@@ -104,10 +117,12 @@ const hasStockRuntime = (directory: string, packageName: "react" | "react-dom"):
   }
 
   const physicalDirectory = fs.realpathSync.native(directory);
+  if (requireClosedCjsScope && !hasDefaultCjsPackageScope(physicalDirectory)) return false;
   const combined = createHash("sha256");
   for (const relative of [...files].sort()) {
     const file = path.join(physicalDirectory, relative);
     recordContentProbe(path.join(directory, relative));
+    if (requireClosedCjsScope) recordRealpathProbe(file);
     const info = fs.statSync(file, { throwIfNoEntry: false });
     if (
       !info?.isFile() ||
@@ -123,24 +138,35 @@ const hasStockRuntime = (directory: string, packageName: "react" | "react-dom"):
   return combined.digest("hex") === expected;
 };
 
-const hasAlternateProviderNear = (
+// A bare file can win module resolution before the package directory.
+const findInstalledProvider = (
   filename: string,
-  packageName: "react" | "react-dom",
-): boolean => {
+  packageName: "react" | "react-dom" | "scheduler",
+): { readonly path: string; readonly standalone: boolean } | null => {
   let directory = path.dirname(filename);
   while (true) {
     const candidate = path.join(directory, "node_modules", packageName);
     for (const suffix of [".js", ".json", ".node"]) {
       const standaloneEntry = candidate + suffix;
       recordExistenceProbe(standaloneEntry);
-      if (fs.existsSync(standaloneEntry)) return true;
+      if (fs.existsSync(standaloneEntry)) return { path: standaloneEntry, standalone: true };
     }
     recordExistenceProbe(candidate);
-    if (fs.existsSync(candidate)) return !hasStockRuntime(candidate, packageName);
+    if (fs.existsSync(candidate)) return { path: candidate, standalone: false };
     const parent = path.dirname(directory);
-    if (parent === directory) return false;
+    if (parent === directory) return null;
     directory = parent;
   }
+};
+
+const hasAlternateProviderNear = (
+  filename: string,
+  packageName: "react" | "react-dom",
+): boolean => {
+  const installed = findInstalledProvider(filename, packageName);
+  return Boolean(
+    installed && (installed.standalone || !hasStockRuntime(installed.path, packageName)),
+  );
 };
 
 export const hasAlternateInstalledReactProvider = (
@@ -162,5 +188,105 @@ export const hasAlternateInstalledReactProvider = (
     );
   } catch {
     return true;
+  }
+};
+
+// The first batching-dependent proof is covered by the measured 18.3.1 client.
+const STOCK_BATCHED_CLIENT_VERSION = "18.3.1";
+const STOCK_SCHEDULER_VERSION = "0.23.2";
+const STOCK_SCHEDULER_ENTRY_DIGESTS = new Map([
+  ["index.js", "b413b3aac7bd209fd82cbe2241fda1467558daaef830744f45ed8396fac9185e"],
+  [
+    "cjs/scheduler.development.js",
+    "22e3d959dc9f9cd59fca4e1fc95fecb9fde4d2cb8ecadbd279137ada995983ac",
+  ],
+  [
+    "cjs/scheduler.production.min.js",
+    "f6cb8cf42696980c702f6b879417ab8bd489660485eb012b46f67e92e18a78ee",
+  ],
+]);
+
+const resolveStockBatchedClientPackage = (
+  filename: string,
+  packageName: "react" | "react-dom",
+): string | null => {
+  const installed = findInstalledProvider(filename, packageName);
+  const manifest = installed && !installed.standalone ? readPackageManifest(installed.path) : null;
+  if (
+    !installed ||
+    installed.standalone ||
+    manifest?.version !== STOCK_BATCHED_CLIENT_VERSION ||
+    manifest.type === "module" ||
+    !hasStockRuntime(installed.path, packageName, true)
+  ) {
+    return null;
+  }
+  return fs.realpathSync.native(installed.path);
+};
+
+const hasStockScheduler = (filename: string): boolean => {
+  const installed = findInstalledProvider(filename, "scheduler");
+  if (!installed || installed.standalone) return false;
+  const directory = installed.path;
+  recordRealpathProbe(directory);
+  const manifest = readPackageManifest(directory);
+  if (
+    manifest?.name !== "scheduler" ||
+    manifest.version !== STOCK_SCHEDULER_VERSION ||
+    manifest.main !== "index.js" ||
+    manifest.exports !== undefined ||
+    manifest.module !== undefined ||
+    manifest.browser !== undefined ||
+    manifest["react-native"] !== undefined ||
+    manifest.type === "module"
+  ) {
+    return false;
+  }
+  const physicalDirectory = fs.realpathSync.native(directory);
+  if (!hasDefaultCjsPackageScope(physicalDirectory)) return false;
+  for (const [relative, expected] of STOCK_SCHEDULER_ENTRY_DIGESTS) {
+    const file = path.join(physicalDirectory, relative);
+    recordContentProbe(path.join(directory, relative));
+    recordRealpathProbe(file);
+    const info = fs.statSync(file, { throwIfNoEntry: false });
+    if (
+      !info?.isFile() ||
+      info.size > CROSS_FILE_PARSE_MAX_BYTES ||
+      fs.realpathSync.native(file) !== file ||
+      createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== expected
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+export const hasStockBatchedReactDomClient = (filename: string | undefined): boolean => {
+  if (!filename || !path.isAbsolute(filename)) return false;
+  try {
+    recordRealpathProbe(filename);
+    const physicalFile = fs.realpathSync.native(filename);
+    if (
+      [filename, physicalFile].some(
+        (sourceFile) =>
+          hasConfiguredReactImportOverride(sourceFile, "react-dom/client") ||
+          hasConfiguredReactImportOverride(sourceFile, "scheduler"),
+      )
+    ) {
+      return false;
+    }
+    const react = resolveStockBatchedClientPackage(filename, "react");
+    const reactDom = resolveStockBatchedClientPackage(filename, "react-dom");
+    if (!react || !reactDom) return false;
+    const rendererEntry = path.join(reactDom, "cjs", "react-dom.development.js");
+    return (
+      (physicalFile === filename ||
+        (resolveStockBatchedClientPackage(physicalFile, "react") === react &&
+          resolveStockBatchedClientPackage(physicalFile, "react-dom") === reactDom)) &&
+      resolveStockBatchedClientPackage(rendererEntry, "react") === react &&
+      hasStockScheduler(rendererEntry)
+    );
+  } catch {
+    return false;
   }
 };

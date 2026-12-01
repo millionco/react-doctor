@@ -33,7 +33,10 @@ import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
-import { hasAlternateInstalledReactProvider } from "./utils/has-alternate-installed-react-provider.js";
+import {
+  hasAlternateInstalledReactProvider,
+  hasStockBatchedReactDomClient,
+} from "./utils/has-alternate-installed-react-provider.js";
 import { hasConfiguredReactImportOverride } from "./utils/has-configured-react-import-override.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
@@ -230,6 +233,23 @@ const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = 
   ) {
     hasAlternateInstalledReactProvider(input.absoluteFilePath);
     hasAlternateInstalledReactProvider(input.absoluteFilePath, "react-dom");
+  }
+};
+
+const collectPairedEmptyResetProviderDependencies: CrossFileDependencyCollector = (input) => {
+  const entries = flattenImportEntries(input.staticImports);
+  if (
+    !entries.some(
+      (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
+    )
+  ) {
+    return;
+  }
+  const reactNames = new Set(
+    entries.filter((entry) => entry.source === "react").map((entry) => entry.exportedName),
+  );
+  if (["useEffect", "useMemo", "useState"].every((name) => reactNames.has(name))) {
+    hasStockBatchedReactDomClient(input.absoluteFilePath);
   }
 };
 
@@ -651,6 +671,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["effect-needs-cleanup", collectEffectNeedsCleanupDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
+    ["no-effect-chain", collectPairedEmptyResetProviderDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["no-pass-live-state-to-parent", collectForwardedImperativeHandleDependencies],

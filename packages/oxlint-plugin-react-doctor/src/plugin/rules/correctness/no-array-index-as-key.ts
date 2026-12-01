@@ -19,6 +19,7 @@ import { isLocalRecordStringMember } from "../../utils/is-local-record-string-me
 import { isFixedNestedTextMap } from "../../utils/is-fixed-nested-text-map.js";
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { isPlaceholderIndexProjectionMap } from "../../utils/is-placeholder-index-projection-map.js";
+import { isStableRepeatedTextTupleMap } from "../../utils/is-stable-repeated-text-tuple-map.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { getNonNullishGuardedKeyValue } from "../../utils/get-non-nullish-guarded-key-value.js";
 import { getStaticKeyName } from "../../utils/get-static-key-name.js";
@@ -2209,6 +2210,11 @@ export const noArrayIndexAsKey = defineRule({
               scopes: context.scopes,
             }) ||
             isMemoizedCountSlotMap(indexUse.binding.iteratorCall, context) ||
+            isStableRepeatedTextTupleMap(
+              indexUse.binding.iteratorCall,
+              context.scopes,
+              () => context.getSourceText?.() ?? context.sourceCode?.getText?.(),
+            ) ||
             isArrayApplyPlaceholderMap(indexUse.binding.iteratorCall, context.scopes) ||
             isPlaceholderIndexProjectionMap(indexUse.binding.iteratorCall, context.scopes) ||
             isFixedNestedTextMap(indexUse.binding.iteratorCall, node, context.scopes))

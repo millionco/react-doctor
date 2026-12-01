@@ -27,6 +27,7 @@ import { getEffectDepsRefs, hasCleanup, isProp, isState } from "./utils/effect/r
 import { hasDeferredOrExternalEffectWork } from "./utils/has-deferred-or-external-effect-work.js";
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
 
+import { isLiveComputedStyleStateChoice } from "./utils/is-live-computed-style-state-choice.js";
 import { isPortalMountStateWrite } from "./utils/is-portal-mount-state-write.js";
 import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 
@@ -161,6 +162,7 @@ export const noAdjustStateOnPropChange = defineRule({
           if (writtenValueHasPropSource && !isEventOwnedPropDerivedAdjustment) {
             continue;
           }
+          if (isLiveComputedStyleStateChoice(analysis, context, fact)) continue;
           context.report({
             node: fact.writeSite.node,
             message:

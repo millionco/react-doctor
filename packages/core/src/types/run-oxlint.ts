@@ -1,3 +1,4 @@
+import type { JsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import type { OxlintSpawnSlotsHandle } from "../utils/create-oxlint-spawn-slots.js";
 import type { ReactDoctorConfig } from "./config.js";
 import type { SourceFileEntry } from "./diagnostic.js";
@@ -8,6 +9,7 @@ export interface RunOxlintOptions {
   project: ProjectInfo;
   includePaths?: string[];
   precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  jsxRuntimeConfigRoot?: string;
   nodeBinaryPath?: string;
   customRulesOnly?: boolean;
   respectInlineDisables?: boolean;
@@ -46,6 +48,7 @@ export interface RunOxlintOptions {
    */
   onPartialFailure?: (reason: string) => void;
   onFileCoverage?: (coverage: LintFileCoverage) => void;
+  onJsxRuntimeConfigSnapshot?: (snapshot: JsxRuntimeConfigSnapshot) => void;
   onFileProgress?: (scannedFileCount: number, totalFileCount: number) => void;
   /**
    * Enables the per-file lint cache, resolved from the

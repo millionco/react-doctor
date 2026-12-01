@@ -18,6 +18,7 @@ import { hasReactDefaultProviderMutation } from "../../utils/has-react-default-p
 import { isBindingAssignmentTarget } from "../../utils/is-binding-assignment-target.js";
 import { isMemberMutationTarget } from "../../utils/is-member-mutation-target.js";
 import { hasEmptyRecordComparatorConvergence } from "./utils/has-empty-record-comparator-convergence.js";
+import { isClassPostMountProducer } from "./utils/is-class-post-mount-producer.js";
 import { collectPatternNames } from "../../utils/collect-pattern-names.js";
 import { collectReferenceIdentifierNames } from "../../utils/collect-reference-identifier-names.js";
 import { collectMutationReceiverKinds } from "../../utils/collect-mutation-receiver-kinds.js";
@@ -941,7 +942,15 @@ const isStableConvergenceValue = (
     isNodeOfType(unwrappedValue, "Literal") ||
     (sourcePath !== null &&
       (!setStateCall || setStatePreservesSourcePath(setStateCall, sourcePath))) ||
-    derivesFromPostMountValue(unwrappedValue, localInitializers, callbackRefFieldNames)
+    derivesFromPostMountValue(unwrappedValue, localInitializers, callbackRefFieldNames) ||
+    (allowsClosedClassProducer &&
+      setStateCall !== undefined &&
+      isClassPostMountProducer({
+        call: unwrappedValue,
+        setStateCall,
+        scopes,
+        callbackRefFields: callbackRefFieldNames,
+      }))
   ) {
     return true;
   }

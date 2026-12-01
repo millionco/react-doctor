@@ -7,6 +7,9 @@ export const isConstructivelyStringExpression = (expression: EsTreeNode): boolea
   return (
     (isNodeOfType(candidate, "Literal") && typeof candidate.value === "string") ||
     isNodeOfType(candidate, "TemplateLiteral") ||
+    (isNodeOfType(candidate, "ConditionalExpression") &&
+      isConstructivelyStringExpression(candidate.consequent) &&
+      isConstructivelyStringExpression(candidate.alternate)) ||
     (isNodeOfType(candidate, "BinaryExpression") &&
       candidate.operator === "+" &&
       (isConstructivelyStringExpression(candidate.left) ||

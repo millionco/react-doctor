@@ -143,6 +143,7 @@ it.each(["./components/*.js", "./components/receiver.js", "./components"])(
         unresolvedRuntimeSources: new Set<string>(),
         unresolvedRuntimeSourcesByFilePath: new Map(),
         hasOpaqueMdxConsumerSurface: false,
+        hasOpaqueRuntimeConsumerSurface: false,
       },
       sourceResolutionPolicy,
       resolveImport: () => null,

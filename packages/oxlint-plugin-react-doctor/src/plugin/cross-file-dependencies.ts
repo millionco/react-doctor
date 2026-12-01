@@ -52,7 +52,9 @@ import {
 } from "./utils/cross-file-probe-recorder.js";
 import {
   hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
   mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -759,6 +761,9 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
     reactImports.some((entry) => entry.exportedName === "useCallback")
   ) {
     hasOrdinaryReactResolution(input.absoluteFilePath);
+  }
+  if (mayUseGuardedRefCallback(input.sourceText) && reactImports.length > 0) {
+    hasConfiguredReactHookOverride(input.absoluteFilePath);
   }
 };
 

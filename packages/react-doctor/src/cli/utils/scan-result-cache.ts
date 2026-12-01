@@ -12,7 +12,9 @@ import {
 import type { ReactDoctorConfig } from "@react-doctor/core";
 import {
   hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
   mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import {
@@ -43,8 +45,8 @@ interface PersistedScanResultCacheEntry {
   readonly key: string;
   readonly createdAtMs: number;
   readonly mirroredLoadingProviderStamp?: string;
-  readonly observerProviderFingerprint: string;
-  readonly observerProviderDirectories: ReadonlyArray<string>;
+  readonly reactProviderFingerprint: string;
+  readonly reactProviderDirectories: ReadonlyArray<string>;
   readonly payload: CachedScanPayload;
 }
 
@@ -380,9 +382,9 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         !isRecord(entry) ||
         typeof entry.key !== "string" ||
         typeof entry.createdAtMs !== "number" ||
-        typeof entry.observerProviderFingerprint !== "string" ||
-        !Array.isArray(entry.observerProviderDirectories) ||
-        !entry.observerProviderDirectories.every(
+        typeof entry.reactProviderFingerprint !== "string" ||
+        !Array.isArray(entry.reactProviderDirectories) ||
+        !entry.reactProviderDirectories.every(
           (directory: unknown) => typeof directory === "string" && path.isAbsolute(directory),
         ) ||
         (entry.mirroredLoadingProviderStamp !== undefined &&
@@ -396,8 +398,8 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         key: entry.key,
         createdAtMs: entry.createdAtMs,
         mirroredLoadingProviderStamp: entry.mirroredLoadingProviderStamp,
-        observerProviderFingerprint: entry.observerProviderFingerprint,
-        observerProviderDirectories: entry.observerProviderDirectories,
+        reactProviderFingerprint: entry.reactProviderFingerprint,
+        reactProviderDirectories: entry.reactProviderDirectories,
         payload,
       });
     }
@@ -546,7 +548,7 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
-const collectObserverProviderDirectories = (
+const collectReactProviderDirectories = (
   payload: CachedScanPayload,
 ): ReadonlyArray<string> | null => {
   const directories = new Set<string>();
@@ -555,7 +557,8 @@ const collectObserverProviderDirectories = (
       if (!/\.[cm]?[jt]sx?$/iu.test(source)) continue;
       const filename = path.resolve(payload.directory, source);
       if (fs.statSync(filename).size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
-      if (mayUseConciseObserverCleanup(fs.readFileSync(filename, "utf8"))) {
+      const sourceText = fs.readFileSync(filename, "utf8");
+      if (mayUseConciseObserverCleanup(sourceText) || mayUseGuardedRefCallback(sourceText)) {
         directories.add(path.dirname(filename));
       }
     }
@@ -565,13 +568,18 @@ const collectObserverProviderDirectories = (
   }
 };
 
-const computeObserverProviderFingerprint = (directories: ReadonlyArray<string>): string => {
+const computeReactProviderFingerprint = (directories: ReadonlyArray<string>): string => {
   if (directories.length) resetManifestCaches();
   return hashString(
     JSON.stringify(
-      directories.filter((directory) =>
-        hasConfiguredReactJsxOverride(path.join(directory, "observer.tsx")),
-      ),
+      directories.map((directory) => {
+        const filename = path.join(directory, "probe.tsx");
+        return [
+          directory,
+          hasConfiguredReactJsxOverride(filename),
+          hasConfiguredReactHookOverride(filename),
+        ];
+      }),
     ),
   );
 };
@@ -621,8 +629,8 @@ export const createScanResultCache = (
       ) {
         return null;
       }
-      return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
-        entry.observerProviderFingerprint &&
+      return computeReactProviderFingerprint(entry.reactProviderDirectories) ===
+        entry.reactProviderFingerprint &&
         payload.jsxRuntimeConfigSnapshot &&
         isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot)
         ? payload
@@ -641,8 +649,8 @@ export const createScanResultCache = (
         ? resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles)
         : undefined;
       if (mirroredLoadingProviderStamp === null) return;
-      const observerProviderDirectories = collectObserverProviderDirectories(payload);
-      if (observerProviderDirectories === null) return;
+      const reactProviderDirectories = collectReactProviderDirectories(payload);
+      if (reactProviderDirectories === null) return;
       // Never reconstruct the compiler decision after analysis. An ignored
       // config may have changed since the lint worker received its settings.
       const jsxRuntimeConfigSnapshot = payload.jsxRuntimeConfigSnapshot;
@@ -655,10 +663,8 @@ export const createScanResultCache = (
         key,
         createdAtMs: Date.now(),
         mirroredLoadingProviderStamp,
-        observerProviderDirectories,
-        observerProviderFingerprint: computeObserverProviderFingerprint(
-          observerProviderDirectories,
-        ),
+        reactProviderDirectories,
+        reactProviderFingerprint: computeReactProviderFingerprint(reactProviderDirectories),
         payload: {
           ...payload,
           manifestContentHash: resolveManifestContentHash(projectDirectory),

@@ -407,6 +407,7 @@ const runInspectWithRuntime = async (
   const headDiagnostics = withDiagnosticFingerprints(directory, output.diagnostics);
   let inspectDiagnostics: ReadonlyArray<Diagnostic> = headDiagnostics;
   let baselineDelta: InspectResult["baselineDelta"];
+  let hasUnfingerprintableBaseLintInput = false;
   // A head lint that dropped or deadline-skipped files is incomplete, so the
   // delta would silently miss findings in the unlinted files — degrade to a
   // plain diff exactly like a failed head lint.
@@ -475,6 +476,7 @@ const runInspectWithRuntime = async (
     if (comparison) {
       inspectDiagnostics = comparison.displayDiagnostics;
       baselineDelta = comparison.baselineDelta;
+      hasUnfingerprintableBaseLintInput = comparison.hasUnfingerprintableLintInput;
     }
   } else if (options.changedLineRanges !== null && isDiffMode) {
     // Contextual filtering expands selected rules beyond their diagnostic span.
@@ -530,6 +532,7 @@ const runInspectWithRuntime = async (
     payload,
     scanMode: baselineDelta ? "baseline" : isDiffMode ? "diff" : "full",
     baselineDegraded,
+    hasUnfingerprintableBaseLintInput,
     cacheStats: {
       lintCacheHitFileCount: output.lintCacheHitFileCount,
       lintCacheTotalFileCount: output.lintCacheTotalFileCount,

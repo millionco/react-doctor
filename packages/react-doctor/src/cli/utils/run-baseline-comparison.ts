@@ -32,12 +32,14 @@ import { readBaselineLineMap } from "./read-baseline-line-map.js";
 import { withDiagnosticFingerprints } from "./with-diagnostic-fingerprints.js";
 import { materializeBaselineFiles } from "./materialize-baseline-files.js";
 import { makeNoopConsole } from "./noop-console.js";
+import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { hasUnlintedSurvivingBaseFile } from "./has-unlinted-surviving-base-file.js";
 import { toForwardSlashes } from "./path-format.js";
 import { getRunId } from "./run-id.js";
 import { VERSION } from "./version.js";
 
 export interface BaselineComparison {
+  readonly hasUnfingerprintableLintInput: boolean;
   readonly displayDiagnostics: ReadonlyArray<Diagnostic>;
   readonly baselineDelta: NonNullable<InspectResult["baselineDelta"]>;
 }
@@ -273,6 +275,9 @@ export const runBaselineComparison = async (
       readBaseLine: () => null,
     });
     return {
+      hasUnfingerprintableLintInput:
+        input.options.lint &&
+        hasUnfingerprintableStencilLintInput(snapshot.tempDirectory, materializedLintPaths),
       displayDiagnostics: diagnosticDelta.newDiagnostics,
       baselineDelta: {
         baseRef: input.baselineRef,

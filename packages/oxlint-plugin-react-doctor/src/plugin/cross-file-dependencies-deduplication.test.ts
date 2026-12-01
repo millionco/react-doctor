@@ -4,7 +4,10 @@ const packageLookupMocks = vi.hoisted(() => ({
   findNearestPackageDirectory: vi.fn(() => null),
 }));
 
-vi.mock("./utils/classify-package-platform.js", () => packageLookupMocks);
+vi.mock("./utils/read-nearest-package-manifest.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/read-nearest-package-manifest.js")>()),
+  ...packageLookupMocks,
+}));
 
 import { collectCrossFileDependencyProbes } from "./cross-file-dependencies.js";
 

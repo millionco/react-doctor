@@ -179,6 +179,65 @@ describe("checkSecurityScan", () => {
       );
     });
 
+    describe.each([
+      { label: "synchronous", scan: checkSecurityScan },
+      { label: "cooperative", scan: checkSecurityScanCooperative },
+    ])("configured opt-in security rules ($label)", ({ scan }) => {
+      it("runs the explicitly enabled rule at its configured severity", async () => {
+        const diagnostics = await scan(
+          path.join(FIXTURES_DIRECTORY, "ported-agent-mcp-tool-risks"),
+          {
+            severityControls: { rules: { "react-doctor/agent-tool-capability-risk": "error" } },
+          },
+        );
+        expect(rulesOf(diagnostics)).toEqual(new Set(["agent-tool-capability-risk"]));
+        expect(diagnostics[0]?.severity).toBe("error");
+      });
+
+      it("does not enable opt-in rules from category severity alone", async () => {
+        expect(
+          await scan(path.join(FIXTURES_DIRECTORY, "ported-agent-mcp-tool-risks"), {
+            severityControls: { categories: { Security: "error" } },
+          }),
+        ).toEqual([]);
+      });
+
+      it("keeps an explicit off rule disabled during a tag review", async () => {
+        const diagnostics = await scan(
+          path.join(FIXTURES_DIRECTORY, "ported-agent-mcp-tool-risks"),
+          {
+            includedTags: new Set(["security-scan"]),
+            includeTagDefaults: true,
+            severityControls: { rules: { "react-doctor/agent-tool-capability-risk": "off" } },
+          },
+        );
+        expect(rulesOf(diagnostics)).toEqual(new Set(["mcp-tool-capability-risk"]));
+      });
+
+      it("preserves per-rule severity precedence over category off", async () => {
+        const diagnostics = await scan(
+          path.join(FIXTURES_DIRECTORY, "ported-agent-mcp-tool-risks"),
+          {
+            severityControls: {
+              rules: { "react-doctor/agent-tool-capability-risk": "warn" },
+              categories: { Security: "off" },
+            },
+          },
+        );
+        expect(rulesOf(diagnostics)).toEqual(new Set(["agent-tool-capability-risk"]));
+        expect(diagnostics[0]?.severity).toBe("warning");
+      });
+
+      it("retains ignored-tag filtering for explicitly configured rules", async () => {
+        expect(
+          await scan(path.join(FIXTURES_DIRECTORY, "ported-agent-mcp-tool-risks"), {
+            ignoredTags: new Set(["security-scan"]),
+            severityControls: { rules: { "react-doctor/agent-tool-capability-risk": "error" } },
+          }),
+        ).toEqual([]);
+      });
+    });
+
     it("keeps safe agent tools and parameterized database calls quiet", () => {
       expect(
         checkSecurityScan(path.join(FIXTURES_DIRECTORY, "ported-agent-database-safe-patterns")),
@@ -1281,6 +1340,25 @@ alter table data enable row level security;
     expect(rulesOf(checkSecurityScan(temporaryRoot))).toContain("untrusted-redirect-following");
   });
 
+  it("does not classify Alchemy resource bundles as browser artifacts", () => {
+    writeFile(
+      ".alchemy/bundles/local-PremiumAuth/_distilled_worker-entry__virtual_alchemy-entry_auth.js.map",
+      'const key = "AKIAABCDEFGHIJKLMNOP";',
+    );
+    expect(rulesOf(checkSecurityScan(temporaryRoot))).not.toContain("artifact-secret-leak");
+  });
+
+  it("skips source crypto heuristics in minified dot-directory output but retains artifact checks", () => {
+    writeFile(
+      ".runtime/check-client/assets/index-abc123.js",
+      "var padding=0;".repeat(MINIFIED_SNIFF_BYTES) +
+        'var sessionToken=Math.random().toString(36);var key="AKIAABCDEFGHIJKLMNOP";',
+    );
+    const rules = rulesOf(checkSecurityScan(temporaryRoot));
+    expect(rules).not.toContain("insecure-crypto-risk");
+    expect(rules).toContain("artifact-secret-leak");
+  });
+
   it("does not treat server-only Next build output as a browser artifact", () => {
     writeFile(
       ".next/server/app/page.js",
@@ -1365,6 +1443,70 @@ alter table data enable row level security;
     });
     expect(Date.now() - startedAt).toBeLessThan(2_000);
     expect(findings).toHaveLength(1);
+  });
+
+  it.each([
+    { name: "synchronous", scan: checkSecurityScan },
+    { name: "cooperative", scan: checkSecurityScanCooperative },
+  ])(
+    "skips ignored source copies while retaining project source and ignored artifacts ($name)",
+    async ({ scan }) => {
+      spawnSync("git", ["init"], { cwd: temporaryRoot, stdio: "ignore" });
+      writeFile(".gitignore", ".worktrees/\nlocal-copy/\ndist/\n");
+      const query = `import { sql } from "drizzle-orm";
+        export const findUser = (db, id) => db.execute(sql.raw(\`SELECT * FROM users WHERE id = '\${id}'\`));`;
+      writeFile("src/query.ts", query);
+      writeFile(".worktrees/feature/src/query.ts", query);
+      writeFile("local-copy/src/query.ts", query);
+      writeFile(
+        "local-copy/src/embed.tsx",
+        `export const Embed = () => <object data="/diagram.svg" />;`,
+      );
+      writeFile("dist/assets/active.svg", `<svg onload="alert(1)"></svg>`);
+      writeFile("dist/assets/debug.log", "local diagnostic output");
+      writeFile(
+        "dist/assets/app.js.map",
+        JSON.stringify({
+          version: 3,
+          sourcesContent: ["export const secret = process.env.DATABASE_URL;"],
+        }),
+      );
+      writeFile("dist/assets/app.js", `const secret = "AKIAABCDEFGHIJKLMNOP";`);
+
+      const diagnostics = await scan(temporaryRoot);
+      expect(
+        diagnostics
+          .filter((diagnostic) => diagnostic.rule === "raw-sql-injection-risk")
+          .map((diagnostic) => diagnostic.filePath),
+      ).toEqual(["src/query.ts"]);
+      expect(rulesOf(diagnostics)).toEqual(
+        new Set([
+          "raw-sql-injection-risk",
+          "artifact-secret-leak",
+          "artifact-env-leak",
+          "public-debug-artifact",
+          "active-static-asset",
+        ]),
+      );
+      expect(
+        diagnostics
+          .filter((diagnostic) => diagnostic.rule === "active-static-asset")
+          .map((diagnostic) => diagnostic.filePath),
+      ).toEqual(["dist/assets/active.svg"]);
+    },
+  );
+
+  it("retains force-tracked source in an ignored directory", () => {
+    spawnSync("git", ["init"], { cwd: temporaryRoot, stdio: "ignore" });
+    writeFile(".gitignore", "local-copy/\n");
+    writeFile(
+      "local-copy/query.ts",
+      `import { sql } from "drizzle-orm";
+      export const findUser = (db, id) => db.execute(sql.raw(\`SELECT * FROM users WHERE id = '\${id}'\`));`,
+    );
+    spawnSync("git", ["add", "-f", "local-copy/query.ts"], { cwd: temporaryRoot, stdio: "ignore" });
+
+    expect(rulesOf(checkSecurityScan(temporaryRoot))).toContain("raw-sql-injection-risk");
   });
 
   it("does not flag a gitignored env file (not checked into the repository)", () => {

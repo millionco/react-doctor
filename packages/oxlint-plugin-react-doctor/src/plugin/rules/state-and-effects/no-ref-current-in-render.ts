@@ -5,18 +5,98 @@ import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { executesDuringRender } from "../../utils/executes-during-render.js";
+import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { findDeferredExecutionBoundary } from "../../utils/find-deferred-execution-boundary.js";
+import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { findRenderPhaseComponentOrHook } from "../../utils/find-render-phase-component-or-hook.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
 import { getRangeStart } from "../../utils/get-range-start.js";
+import { getStaticKeyName } from "../../utils/get-static-key-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getSymbolMutationInspector } from "../../utils/get-symbol-mutation-inspector.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
+import { hasEnclosingTypeParameterNamed } from "../../utils/has-enclosing-type-parameter-named.js";
+import { hasVisibleBindingNamed } from "../../utils/has-visible-binding-named.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isOutsideAllFunctions } from "../../utils/is-outside-all-functions.js";
-import { resolveReactRefSymbol } from "../../utils/react-ref-origin.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import { isResultDiscardedCall } from "../../utils/is-result-discarded-call.js";
+import {
+  resolveReactRefObjectSymbol,
+  resolveReactRefSymbol,
+} from "../../utils/react-ref-origin.js";
 import { resolveConstIdentifierAlias } from "../../utils/resolve-const-identifier-alias.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
+
+interface RefCurrentWrite {
+  node: EsTreeNode;
+  refSymbol: SymbolDescriptor;
+  value: EsTreeNode | null;
+  operator: string;
+}
+
+const getRefCurrentWrite = (node: EsTreeNode, scopes: ScopeAnalysis): RefCurrentWrite | null => {
+  if (isNodeOfType(node, "AssignmentExpression")) {
+    const refSymbol = resolveReactRefSymbol(node.left, scopes);
+    return refSymbol ? { node, refSymbol, value: node.right, operator: node.operator } : null;
+  }
+  if (!isNodeOfType(node, "CallExpression")) return null;
+  const callee = stripParenExpression(node.callee);
+  if (!isNodeOfType(callee, "MemberExpression") || getStaticPropertyName(callee) !== "assign") {
+    return null;
+  }
+  const receiver = stripParenExpression(callee.object);
+  if (
+    !isNodeOfType(receiver, "Identifier") ||
+    receiver.name !== "Object" ||
+    !isProvenUnmodifiedGlobalNamespaceReference(receiver, "Object", scopes, "assign")
+  ) {
+    return null;
+  }
+  const [target, ...sources] = node.arguments;
+  if (!target || isNodeOfType(target, "SpreadElement")) return null;
+  const refSymbol = resolveReactRefObjectSymbol(target, scopes);
+  if (!refSymbol) return null;
+  let hasCurrentProperty = false;
+  let hasUnprovenInitialization = false;
+  let initializationValue: EsTreeNode | null = null;
+  for (const source of sources) {
+    const expression = stripParenExpression(source);
+    if (!isNodeOfType(expression, "ObjectExpression")) {
+      hasUnprovenInitialization = true;
+      continue;
+    }
+    let currentValue: EsTreeNode | null = null;
+    let sourceHasCurrentProperty = false;
+    for (const property of expression.properties) {
+      const propertyName = getStaticPropertyKeyName(property, { allowComputedString: true });
+      if (!propertyName || !isNodeOfType(property, "Property") || property.kind !== "init") {
+        hasUnprovenInitialization = true;
+      }
+      if (propertyName !== "current" || !isNodeOfType(property, "Property")) continue;
+      sourceHasCurrentProperty = true;
+      currentValue = property.kind === "init" ? property.value : null;
+    }
+    if (!sourceHasCurrentProperty) continue;
+    if (hasCurrentProperty) hasUnprovenInitialization = true;
+    hasCurrentProperty = true;
+    initializationValue = currentValue;
+  }
+  return hasCurrentProperty
+    ? {
+        node,
+        refSymbol,
+        value: hasUnprovenInitialization ? null : initializationValue,
+        operator: "=",
+      }
+    : null;
+};
 
 const REPEATED_ANCESTOR_TYPES = new Set([
   "DoWhileStatement",
@@ -256,9 +336,18 @@ const refHasDeclaredType = (refSymbol: SymbolDescriptor): boolean => {
   );
 };
 
-const isSafeRefIdentifierUse = (identifier: EsTreeNode): boolean => {
+const isSafeRefIdentifierUse = (identifier: EsTreeNode, scopes: ScopeAnalysis): boolean => {
   const expressionRoot = findTransparentExpressionRoot(identifier);
   const parent = expressionRoot.parent;
+  if (
+    parent &&
+    isNodeOfType(parent, "CallExpression") &&
+    parent.arguments[0] === expressionRoot &&
+    isResultDiscardedCall(parent, { areConciseArrowReturnsDiscarded: false }) &&
+    getRefCurrentWrite(parent, scopes)
+  ) {
+    return true;
+  }
   if (
     parent &&
     isNodeOfType(parent, "VariableDeclarator") &&
@@ -298,7 +387,7 @@ const refDoesNotEscape = (
     if (didEscape) return false;
     if (!isNodeOfType(child, "Identifier")) return;
     if (resolveConstIdentifierAlias(child, scopes)?.id !== refSymbol.id) return;
-    if (child === refSymbol.bindingIdentifier || isSafeRefIdentifierUse(child)) return;
+    if (child === refSymbol.bindingIdentifier || isSafeRefIdentifierUse(child, scopes)) return;
     didEscape = true;
     return false;
   });
@@ -318,6 +407,23 @@ const expressionContainsRefCurrent = (
     return false;
   });
   return didFindRefCurrent;
+};
+
+const getWriteTarget = (node: EsTreeNode): EsTreeNode | null => {
+  if (
+    isNodeOfType(node, "AssignmentExpression") ||
+    isNodeOfType(node, "ForInStatement") ||
+    isNodeOfType(node, "ForOfStatement")
+  ) {
+    return node.left;
+  }
+  if (
+    isNodeOfType(node, "UpdateExpression") ||
+    (isNodeOfType(node, "UnaryExpression") && node.operator === "delete")
+  ) {
+    return node.argument;
+  }
+  return null;
 };
 
 const isEmptySentinel = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
@@ -426,12 +532,12 @@ const canExecuteTogether = (
 };
 
 const hasNoCoExecutableCompetingWrite = (
-  assignmentExpression: EsTreeNodeOfType<"AssignmentExpression">,
+  write: RefCurrentWrite,
   renderOwner: EsTreeNode,
   refSymbol: SymbolDescriptor,
   scopes: ScopeAnalysis,
 ): boolean => {
-  const assignmentConstraints = getBranchConstraints(assignmentExpression, renderOwner);
+  const writeConstraints = getBranchConstraints(write.node, renderOwner);
   const synchronouslyInvokedFunctions = collectSynchronouslyEffectInvokedFunctions(
     renderOwner,
     scopes,
@@ -439,23 +545,18 @@ const hasNoCoExecutableCompetingWrite = (
   let hasCompetingWrite = false;
   walkAst(renderOwner, (child: EsTreeNode): boolean | void => {
     if (hasCompetingWrite) return false;
-    let writtenExpression: EsTreeNode | null = null;
-    if (isNodeOfType(child, "AssignmentExpression")) {
-      if (child === assignmentExpression) return;
-      writtenExpression = child.left;
-    } else if (
-      isNodeOfType(child, "UpdateExpression") ||
-      (isNodeOfType(child, "UnaryExpression") && child.operator === "delete")
-    ) {
-      writtenExpression = child.argument;
-    } else if (isNodeOfType(child, "ForInStatement") || isNodeOfType(child, "ForOfStatement")) {
-      writtenExpression = child.left;
-    }
+    if (child === write.node) return;
+    const competingWrite = getRefCurrentWrite(child, scopes);
+    const writtenExpression = getWriteTarget(child);
     const deferredExecutionBoundary = findDeferredExecutionBoundary(child);
-    const deferredWriteValue =
-      isNodeOfType(child, "AssignmentExpression") && child.operator === "="
-        ? resolveInitializationValue(child.right, scopes)
-        : null;
+    const assignedValue = isNodeOfType(child, "AssignmentExpression")
+      ? child.operator === "="
+        ? child.right
+        : null
+      : competingWrite?.value;
+    const deferredWriteValue = assignedValue
+      ? resolveInitializationValue(assignedValue, scopes)
+      : null;
     const isDeferredTruthyWrite =
       deferredExecutionBoundary !== null &&
       deferredExecutionBoundary !== renderOwner &&
@@ -465,10 +566,12 @@ const hasNoCoExecutableCompetingWrite = (
       !isNodeOfType(deferredWriteValue, "CallExpression") &&
       isProvablyTruthyInitializationValue(deferredWriteValue, scopes);
     if (
-      !writtenExpression ||
       isDeferredTruthyWrite ||
-      !expressionContainsRefCurrent(writtenExpression, refSymbol, scopes) ||
-      !canExecuteTogether(assignmentConstraints, getBranchConstraints(child, renderOwner))
+      !(
+        competingWrite?.refSymbol.id === refSymbol.id ||
+        (writtenExpression && expressionContainsRefCurrent(writtenExpression, refSymbol, scopes))
+      ) ||
+      !canExecuteTogether(writeConstraints, getBranchConstraints(child, renderOwner))
     ) {
       return;
     }
@@ -479,29 +582,30 @@ const hasNoCoExecutableCompetingWrite = (
 };
 
 const hasNoPriorCoExecutableWrite = (
-  assignmentExpression: EsTreeNodeOfType<"AssignmentExpression">,
+  write: RefCurrentWrite,
   branchRoot: EsTreeNode,
   refSymbol: SymbolDescriptor,
   scopes: ScopeAnalysis,
 ): boolean => {
-  const assignmentConstraints = getBranchConstraints(assignmentExpression, branchRoot);
-  const assignmentStart = getRangeStart(assignmentExpression);
+  const writeConstraints = getBranchConstraints(write.node, branchRoot);
+  const writeStart = getRangeStart(write.node);
   let hasCoExecutableWrite = false;
   walkAst(branchRoot, (child: EsTreeNode): boolean | void => {
     if (hasCoExecutableWrite) return false;
     const childStart = getRangeStart(child);
+    const priorWrite = getRefCurrentWrite(child, scopes);
     if (
-      child === assignmentExpression ||
-      !isNodeOfType(child, "AssignmentExpression") ||
-      assignmentStart === null ||
+      child === write.node ||
+      !priorWrite ||
+      writeStart === null ||
       childStart === null ||
-      childStart >= assignmentStart ||
-      resolveReactRefSymbol(child.left, scopes)?.id !== refSymbol.id ||
+      childStart >= writeStart ||
+      priorWrite.refSymbol.id !== refSymbol.id ||
       hasRepeatedExecutionAncestor(child, branchRoot)
     ) {
       return;
     }
-    if (canExecuteTogether(assignmentConstraints, getBranchConstraints(child, branchRoot))) {
+    if (canExecuteTogether(writeConstraints, getBranchConstraints(child, branchRoot))) {
       hasCoExecutableWrite = true;
       return false;
     }
@@ -510,46 +614,362 @@ const hasNoPriorCoExecutableWrite = (
 };
 
 const isPredictableGuardedInitialization = (
-  assignmentExpression: EsTreeNodeOfType<"AssignmentExpression">,
+  write: RefCurrentWrite,
   guardedBranch: EsTreeNode,
   renderOwner: EsTreeNode,
   refSymbol: SymbolDescriptor,
   scopes: ScopeAnalysis,
   requiresClosedTruthyDomain: boolean,
 ): boolean =>
+  write.value !== null &&
   refHasEmptySentinelInitializer(refSymbol, scopes) &&
   isPredictableInitializationValue(
-    assignmentExpression.right,
+    write.value,
     refSymbol,
     renderOwner,
     scopes,
     requiresClosedTruthyDomain,
   ) &&
-  !hasRepeatedExecutionAncestor(assignmentExpression, guardedBranch) &&
+  !hasRepeatedExecutionAncestor(write.node, guardedBranch) &&
   (guardedBranch === renderOwner || !hasRepeatedExecutionAncestor(guardedBranch, renderOwner)) &&
-  hasNoPriorCoExecutableWrite(assignmentExpression, renderOwner, refSymbol, scopes) &&
-  hasNoCoExecutableCompetingWrite(assignmentExpression, renderOwner, refSymbol, scopes) &&
+  hasNoPriorCoExecutableWrite(write, renderOwner, refSymbol, scopes) &&
+  hasNoCoExecutableCompetingWrite(write, renderOwner, refSymbol, scopes) &&
   refDoesNotEscape(renderOwner, refSymbol, scopes);
 
-const isDocumentedLazyInitialization = (
-  assignmentExpression: EsTreeNodeOfType<"AssignmentExpression">,
+const ALTERNATE_IMAGE_PROVIDERS: ReadonlySet<string> = new Set([
+  "globalThis",
+  "global",
+  "self",
+  "document",
+  "parent",
+  "top",
+  "frames",
+  "opener",
+  "Window",
+  "Image",
+  "HTMLImageElement",
+  "eval",
+  "Function",
+  "execScript",
+  "addEventListener",
+  "removeEventListener",
+  "event",
+  "setTimeout",
+  "setInterval",
+]);
+
+const isOrdinaryWindowUse = (windowReference: EsTreeNode, constructor: EsTreeNode): boolean => {
+  const use = windowReference.parent;
+  if (use === constructor) return true;
+  if (isNodeOfType(use, "UnaryExpression") && use.operator === "typeof") return true;
+  if (
+    !isNodeOfType(use, "MemberExpression") ||
+    use.object !== windowReference ||
+    use.computed ||
+    use.optional
+  ) {
+    return false;
+  }
+  const call = use.parent;
+  if (!isNodeOfType(call, "CallExpression") || call.callee !== use || call.optional) return false;
+  const name = getStaticPropertyName(use);
+  return (
+    name === "clearTimeout" ||
+    (name === "setTimeout" && isNodeOfType(call.arguments[0], "ArrowFunctionExpression"))
+  );
+};
+
+const hasReactRefOverride = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  if (!isNodeOfType(node, "Identifier") && !isNodeOfType(node, "MemberExpression")) return false;
+  const receiver = isNodeOfType(node, "MemberExpression") ? node.object : node;
+  const symbol = resolveConstIdentifierAlias(receiver, scopes);
+  if (
+    !symbol ||
+    getValueImportSource(symbol) !== "react" ||
+    (!isNodeOfType(symbol.declarationNode, "ImportNamespaceSpecifier") &&
+      !isNodeOfType(symbol.declarationNode, "ImportDefaultSpecifier"))
+  ) {
+    return false;
+  }
+  if (isNodeOfType(node, "MemberExpression")) {
+    const property = getStaticPropertyName(node);
+    return (property === "useRef" || property === null) && isWithinAssignmentTarget(node);
+  }
+  const properties = getSymbolMutationInspector(scopes).getMutationPropertyNames(node);
+  return properties === null || properties?.has("useRef") === true;
+};
+
+const hasClosedNativeImageProvider = (constructor: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const program = scopes.rootScope.node;
+  if (
+    !isNodeOfType(program, "Program") ||
+    program.sourceType !== "module" ||
+    !isProvenUnmodifiedGlobalNamespaceReference(constructor, "Image", scopes, undefined, true)
+  ) {
+    return false;
+  }
+
+  // Follow the rule's ordinary browser-global contract only where the file
+  // neither changes nor exposes another route to the Image constructor.
+  let hasUnprovedUse = false;
+  walkAst(program, (node) => {
+    if (hasUnprovedUse) return false;
+    if (
+      (node.type as string) === "TSGlobalDeclaration" ||
+      isNodeOfType(node, "ThisExpression") ||
+      hasReactRefOverride(node, scopes) ||
+      (isNodeOfType(node, "TSModuleDeclaration") && getStaticKeyName(node.id) === "global") ||
+      (isNodeOfType(node, "JSXOpeningElement") &&
+        isNodeOfType(node.name, "JSXIdentifier") &&
+        node.name.name === "script")
+    ) {
+      hasUnprovedUse = true;
+      return false;
+    }
+    if (!isNodeOfType(node, "Identifier") || !scopes.isGlobalReference(node)) return;
+    if (node.name === "window") {
+      hasUnprovedUse = !isOrdinaryWindowUse(node, constructor);
+    } else if (ALTERNATE_IMAGE_PROVIDERS.has(node.name) || /^on[a-z]/.test(node.name)) {
+      hasUnprovedUse = true;
+    }
+  });
+  return !hasUnprovedUse;
+};
+
+const hasClosedNativeImageRefType = (
+  refSymbol: SymbolDescriptor,
+  renderOwner: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const initializer = getDirectConstInitializer(refSymbol);
+  if (
+    !isNodeOfType(initializer, "CallExpression") ||
+    initializer.optional ||
+    findEnclosingFunction(initializer) !== renderOwner ||
+    !isReactApiCall(initializer, "useRef", scopes) ||
+    initializer.arguments.length !== 1 ||
+    !isNodeOfType(initializer.arguments[0], "Literal") ||
+    initializer.arguments[0].value !== null
+  ) {
+    return false;
+  }
+  const callee = stripParenExpression(initializer.callee);
+  const provider = isNodeOfType(callee, "MemberExpression") ? callee.object : callee;
+  if (!isNodeOfType(provider, "Identifier")) return false;
+  const importSymbol = scopes.symbolFor(provider);
+  if (!importSymbol || getValueImportSource(importSymbol) !== "react") return false;
+  if (isNodeOfType(callee, "MemberExpression")) {
+    if (
+      callee.computed ||
+      callee.optional ||
+      !isNodeOfType(importSymbol.declarationNode, "ImportNamespaceSpecifier")
+    ) {
+      return false;
+    }
+  } else if (
+    !isNodeOfType(importSymbol.declarationNode, "ImportSpecifier") ||
+    getImportedName(importSymbol.declarationNode) !== "useRef"
+  ) {
+    return false;
+  }
+
+  const types = initializer.typeArguments?.params;
+  const type = types?.[0];
+  if (types?.length !== 1 || !isNodeOfType(type, "TSUnionType") || type.types.length !== 2) {
+    return false;
+  }
+  const imageType = type.types.find((member) => isNodeOfType(member, "TSTypeReference"));
+  return (
+    isNodeOfType(imageType, "TSTypeReference") &&
+    isNodeOfType(imageType.typeName, "Identifier") &&
+    imageType.typeName.name === "HTMLImageElement" &&
+    !imageType.typeArguments &&
+    !hasVisibleBindingNamed(imageType, "HTMLImageElement", scopes) &&
+    !hasEnclosingTypeParameterNamed(imageType, "HTMLImageElement") &&
+    type.types.some((member) => isNodeOfType(member, "TSNullKeyword"))
+  );
+};
+
+const isDirectImageNullGuard = (
+  node: EsTreeNode,
   refSymbol: SymbolDescriptor,
   scopes: ScopeAnalysis,
 ): boolean => {
-  const renderOwner = findRenderPhaseComponentOrHook(assignmentExpression, scopes);
+  const test = stripParenExpression(node);
+  if (isNodeOfType(test, "UnaryExpression") && test.operator === "!") {
+    return isSameRefCurrentMember(stripParenExpression(test.argument), refSymbol, scopes);
+  }
+  if (!isNodeOfType(test, "BinaryExpression") || test.operator !== "===") return false;
+  const left = stripParenExpression(test.left);
+  const right = stripParenExpression(test.right);
+  return (
+    (isNodeOfType(left, "Literal") &&
+      left.value === null &&
+      isSameRefCurrentMember(right, refSymbol, scopes)) ||
+    (isNodeOfType(right, "Literal") &&
+      right.value === null &&
+      isSameRefCurrentMember(left, refSymbol, scopes))
+  );
+};
+
+const isInertEarlyAbort = (
+  node: EsTreeNode,
+  renderOwner: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(node, "IfStatement") ||
+    node.alternate ||
+    !isNodeOfType(node.test, "UnaryExpression") ||
+    node.test.operator !== "!" ||
+    !isNodeOfType(node.test.argument, "Identifier") ||
+    !isNodeOfType(node.consequent, "ReturnStatement") ||
+    !isNodeOfType(node.consequent.argument, "Literal") ||
+    node.consequent.argument.value !== null
+  ) {
+    return false;
+  }
+  const symbol = scopes.symbolFor(node.test.argument);
+  return (
+    symbol?.scope.node === renderOwner &&
+    (symbol.kind === "const" || symbol.kind === "parameter") &&
+    symbol.references.every((reference) => reference.flag === "read")
+  );
+};
+
+const hasExclusiveImageRefWriter = (
+  write: RefCurrentWrite,
+  renderOwner: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  let hasOtherWriter = false;
+  walkAst(renderOwner, (node) => {
+    if (hasOtherWriter) return false;
+    if (node === write.node) return;
+    const target = getWriteTarget(node);
+    hasOtherWriter =
+      getRefCurrentWrite(node, scopes)?.refSymbol.id === write.refSymbol.id ||
+      (target !== null && expressionContainsRefCurrent(target, write.refSymbol, scopes));
+  });
+  return !hasOtherWriter;
+};
+
+const isGuardedNativeImageIife = (
+  write: RefCurrentWrite,
+  renderOwner: EsTreeNode,
+  refSymbol: SymbolDescriptor,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    write.operator !== "=" ||
+    !write.value ||
+    !isNodeOfType(write.node, "AssignmentExpression") ||
+    !isSameRefCurrentMember(write.node.left, refSymbol, scopes)
+  ) {
+    return false;
+  }
+  const factory = stripParenExpression(write.value);
+  if (!isNodeOfType(factory, "NewExpression") || factory.arguments.length !== 0) return false;
+  const constructor = factory.callee;
+  if (
+    !isNodeOfType(constructor, "MemberExpression") ||
+    constructor.computed ||
+    constructor.optional ||
+    getStaticPropertyName(constructor) !== "Image" ||
+    !isNodeOfType(constructor.object, "Identifier") ||
+    constructor.object.name !== "window" ||
+    !scopes.isGlobalReference(constructor.object)
+  ) {
+    return false;
+  }
+
+  const callback = findEnclosingFunction(write.node);
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length !== 0 ||
+    !isNodeOfType(callback.body, "BlockStatement") ||
+    !isFunctionLike(renderOwner)
+  ) {
+    return false;
+  }
+  const callee = findTransparentExpressionRoot(callback);
+  const call = callee.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.callee !== callee ||
+    call.arguments.length !== 0
+  ) {
+    return false;
+  }
+  const declaration = call.parent;
+  const declarationStatement = declaration?.parent;
+  // A direct const initialization in the render body has one call site and
+  // cannot repeat through a surrounding loop, callback, or other wrapper.
+  if (
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    declaration.init !== call ||
+    !isNodeOfType(declaration.id, "Identifier") ||
+    !isNodeOfType(declarationStatement, "VariableDeclaration") ||
+    declarationStatement.kind !== "const" ||
+    declarationStatement.parent !== renderOwner.body
+  ) {
+    return false;
+  }
+
+  const body = callback.body.body;
+  if (
+    body.length < 2 ||
+    body.length > 3 ||
+    (body.length === 3 && !isInertEarlyAbort(body[0], renderOwner, scopes))
+  ) {
+    return false;
+  }
+  const guard = body[body.length - 2];
+  const result = body[body.length - 1];
+  if (
+    !isNodeOfType(guard, "IfStatement") ||
+    guard.alternate ||
+    !isNodeOfType(guard.consequent, "BlockStatement") ||
+    guard.consequent.body.length !== 1 ||
+    !isNodeOfType(guard.consequent.body[0], "ExpressionStatement") ||
+    guard.consequent.body[0].expression !== write.node ||
+    !isDirectImageNullGuard(guard.test, refSymbol, scopes) ||
+    !isNodeOfType(result, "ReturnStatement") ||
+    !result.argument ||
+    !isSameRefCurrentMember(stripParenExpression(result.argument), refSymbol, scopes)
+  ) {
+    return false;
+  }
+  return (
+    hasClosedNativeImageRefType(refSymbol, renderOwner, scopes) &&
+    hasClosedNativeImageProvider(constructor, scopes) &&
+    hasExclusiveImageRefWriter(write, renderOwner, scopes) &&
+    refDoesNotEscape(renderOwner, refSymbol, scopes)
+  );
+};
+
+const isDocumentedLazyInitialization = (
+  write: RefCurrentWrite,
+  refSymbol: SymbolDescriptor,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const renderOwner = findRenderPhaseComponentOrHook(write.node, scopes);
   if (!renderOwner) return false;
-  if (assignmentExpression.operator === "??=" || assignmentExpression.operator === "||=") {
+  if (write.operator === "??=" || write.operator === "||=") {
     return isPredictableGuardedInitialization(
-      assignmentExpression,
+      write,
       renderOwner,
       renderOwner,
       refSymbol,
       scopes,
-      assignmentExpression.operator === "||=",
+      write.operator === "||=",
     );
   }
-  if (assignmentExpression.operator !== "=") return false;
-  let descendant: EsTreeNode = assignmentExpression;
+  if (write.operator !== "=") return false;
+  if (isGuardedNativeImageIife(write, renderOwner, refSymbol, scopes)) return true;
+  let descendant: EsTreeNode = write.node;
   let ancestor = descendant.parent;
   while (ancestor) {
     const test = isNodeOfType(ancestor, "IfStatement") ? stripParenExpression(ancestor.test) : null;
@@ -561,7 +981,7 @@ const isDocumentedLazyInitialization = (
       isSameRefCurrentAlias(test.argument, refSymbol, scopes) &&
       ancestor.consequent === descendant &&
       isPredictableGuardedInitialization(
-        assignmentExpression,
+        write,
         ancestor.consequent,
         renderOwner,
         refSymbol,
@@ -587,7 +1007,7 @@ const isDocumentedLazyInitialization = (
         guardedBranch === descendant &&
         guardedBranch &&
         isPredictableGuardedInitialization(
-          assignmentExpression,
+          write,
           guardedBranch,
           renderOwner,
           refSymbol,
@@ -610,24 +1030,38 @@ export const noRefCurrentInRender = defineRule({
   recommendation:
     "Move ref writes into an event handler or effect. Render must stay pure because React can replay or discard it. The predictable null-guarded lazy initialization pattern remains supported.",
   create: (context) => {
-    const report = (memberExpression: EsTreeNode) => {
-      if (!resolveReactRefSymbol(memberExpression, context.scopes)) return;
-      if (!findRenderPhaseComponentOrHook(memberExpression, context.scopes)) return;
+    const report = (node: EsTreeNode) => {
       context.report({
-        node: memberExpression,
+        node,
         message:
           "This ref is mutated during render. React can replay or discard render work, so the mutation can leak from UI that never commits.",
       });
     };
 
+    const reportWrite = (node: EsTreeNode) => {
+      const write = getRefCurrentWrite(node, context.scopes);
+      if (!write || !findRenderPhaseComponentOrHook(node, context.scopes)) return;
+      if (isDocumentedLazyInitialization(write, write.refSymbol, context.scopes)) return;
+      report(isNodeOfType(node, "AssignmentExpression") ? node.left : node);
+    };
+
     return {
       AssignmentExpression(node: EsTreeNodeOfType<"AssignmentExpression">) {
-        const refSymbol = resolveReactRefSymbol(node.left, context.scopes);
-        if (!refSymbol) return;
-        if (isDocumentedLazyInitialization(node, refSymbol, context.scopes)) return;
-        report(node.left);
+        reportWrite(node);
+      },
+      CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
+        const callee = stripParenExpression(node.callee);
+        if (
+          !isNodeOfType(callee, "MemberExpression") ||
+          getStaticPropertyName(callee) !== "assign"
+        ) {
+          return;
+        }
+        reportWrite(node);
       },
       UpdateExpression(node: EsTreeNodeOfType<"UpdateExpression">) {
+        if (!resolveReactRefSymbol(node.argument, context.scopes)) return;
+        if (!findRenderPhaseComponentOrHook(node.argument, context.scopes)) return;
         report(node.argument);
       },
     };

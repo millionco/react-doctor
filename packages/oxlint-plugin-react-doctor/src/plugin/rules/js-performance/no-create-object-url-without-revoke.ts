@@ -1,4 +1,5 @@
 import { resolveReactRefSymbol } from "../../utils/react-ref-origin.js";
+import { isInClosedBooleanCallbackDeadBranch } from "../../utils/is-in-closed-boolean-callback-dead-branch.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { getEffectCallback } from "../../utils/get-effect-callback.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -17,7 +18,10 @@ import { isAstNode } from "../../utils/is-ast-node.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
-import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
+import {
+  isProvenGlobalNamespaceReference,
+  isProvenGlobalObjectReference,
+} from "../../utils/is-proven-global-namespace-reference.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isSetterIdentifier } from "../../utils/is-setter-identifier.js";
 import { statementAlwaysExits } from "../../utils/statement-always-exits.js";
@@ -34,12 +38,19 @@ const isUrlMethodCall = (
   node: EsTreeNodeOfType<"CallExpression">,
   methodName: string,
   scopes: ScopeAnalysis,
+  considerNamespaceEscapes = false,
 ): boolean => {
   const callee = stripParenExpression(node.callee);
   return (
     isNodeOfType(callee, "MemberExpression") &&
     getStaticPropertyName(callee) === methodName &&
-    isProvenUnmodifiedGlobalNamespaceReference(callee.object, "URL", scopes, methodName)
+    isProvenUnmodifiedGlobalNamespaceReference(
+      callee.object,
+      "URL",
+      scopes,
+      methodName,
+      considerNamespaceEscapes,
+    )
   );
 };
 
@@ -292,9 +303,15 @@ const isRevokeOfProducedBinding = (
   call: EsTreeNodeOfType<"CallExpression">,
   binding: EsTreeNode,
   scopes: ScopeAnalysis,
+  considerNamespaceEscapes = false,
 ): boolean => {
   const revokedUrl = call.arguments[0];
-  if (!isUrlMethodCall(call, "revokeObjectURL", scopes) || !isAstNode(revokedUrl)) return false;
+  if (
+    !isUrlMethodCall(call, "revokeObjectURL", scopes, considerNamespaceEscapes) ||
+    !isAstNode(revokedUrl)
+  ) {
+    return false;
+  }
   const revokedCandidate = stripParenExpression(revokedUrl);
   const bindingCandidate = stripParenExpression(binding);
   if (revokedCandidate === bindingCandidate) return true;
@@ -1018,6 +1035,118 @@ const isGuaranteedScheduledRevoke = (
   );
 };
 
+const finalizerHazardsByScope = new WeakMap<ScopeAnalysis, boolean>();
+
+const hasFinalizerNamespaceHazard = (scopes: ScopeAnalysis): boolean => {
+  const cachedHazard = finalizerHazardsByScope.get(scopes);
+  if (cachedHazard !== undefined) return cachedHazard;
+
+  let hasHazard = false;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (hasHazard) return false;
+    if (isNodeOfType(node, "WithStatement")) {
+      hasHazard = true;
+      return false;
+    }
+    if (!isNodeOfType(node, "Identifier") && !isNodeOfType(node, "MemberExpression")) return;
+    if (
+      isNodeOfType(node, "Identifier") &&
+      (node.name === "eval" || node.name === "Function") &&
+      scopes.isGlobalReference(node)
+    ) {
+      hasHazard = true;
+      return false;
+    }
+
+    const expression = findTransparentExpressionRoot(node);
+    const member = expression.parent;
+    const memberName =
+      isNodeOfType(member, "MemberExpression") && member.object === expression
+        ? getStaticPropertyName(member)
+        : null;
+    if (isProvenGlobalObjectReference(node, scopes)) {
+      hasHazard =
+        memberName === null ||
+        memberName === "global" ||
+        memberName === "globalThis" ||
+        memberName === "self" ||
+        memberName === "window" ||
+        memberName === "eval" ||
+        memberName === "Function";
+      return;
+    }
+    if (!isProvenGlobalNamespaceReference(node, "URL", scopes)) return;
+
+    if (isNodeOfType(member, "NewExpression") && member.callee === expression) return;
+
+    if (member && (memberName === "createObjectURL" || memberName === "revokeObjectURL")) {
+      const method = findTransparentExpressionRoot(member);
+      const call = method.parent;
+      if (isNodeOfType(call, "CallExpression") && call.callee === method) return;
+    }
+    hasHazard = true;
+  });
+  finalizerHazardsByScope.set(scopes, hasHazard);
+  return hasHazard;
+};
+
+const isRevokedInImmediatelyFollowingFinally = (
+  createCall: EsTreeNodeOfType<"CallExpression">,
+  binding: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const owner = findEnclosingFunction(createCall);
+  if (!isFunctionLike(owner) || owner.async || owner.generator) return false;
+
+  const declarator = binding.parent;
+  if (
+    !isNodeOfType(declarator, "VariableDeclarator") ||
+    declarator.id !== binding ||
+    !declarator.init ||
+    stripParenExpression(declarator.init) !== createCall
+  ) {
+    return false;
+  }
+
+  const declaration = declarator.parent;
+  if (
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.kind !== "const" ||
+    declaration.declarations.length !== 1
+  ) {
+    return false;
+  }
+
+  const block = declaration.parent;
+  if (!isNodeOfType(block, "BlockStatement")) return false;
+  const declarationIndex = block.body.findIndex((statement) => statement === declaration);
+  if (declarationIndex < 0) return false;
+  const followingStatement = block.body[declarationIndex + 1];
+  if (!isNodeOfType(followingStatement, "TryStatement")) return false;
+
+  const firstFinalizerStatement = followingStatement.finalizer?.body[0];
+  if (!isNodeOfType(firstFinalizerStatement, "ExpressionStatement")) return false;
+  const revokeCall = firstFinalizerStatement.expression;
+  if (
+    !isNodeOfType(revokeCall, "CallExpression") ||
+    revokeCall.optional ||
+    revokeCall.arguments.length !== 1
+  ) {
+    return false;
+  }
+  const callee = stripParenExpression(revokeCall.callee);
+  const receiver = isNodeOfType(callee, "MemberExpression")
+    ? stripParenExpression(callee.object)
+    : null;
+  return (
+    isNodeOfType(receiver, "Identifier") &&
+    receiver.name === "URL" &&
+    scopes.isGlobalReference(receiver) &&
+    isRevokeOfProducedBinding(revokeCall, binding, scopes, true) &&
+    !hasFinalizerNamespaceHazard(scopes)
+  );
+};
+
 const boundCreationIsDisposed = (
   createCall: EsTreeNodeOfType<"CallExpression">,
   context: RuleContext,
@@ -1026,6 +1155,9 @@ const boundCreationIsDisposed = (
   if (!resultExpression) return false;
   const resultSymbol = context.scopes.symbolFor(resultExpression);
   if (!resultSymbol) return false;
+  if (isRevokedInImmediatelyFollowingFinally(createCall, resultExpression, context.scopes)) {
+    return true;
+  }
   const executionBoundary = context.cfg.enclosingFunction(createCall);
   const valueBindings: ProducedValueBinding[] = [];
   collectProvenValueBindings(resultExpression, createCall.range[1], context.scopes, valueBindings);
@@ -1840,18 +1972,164 @@ const refOwnershipValuesMatch = (
   return Boolean(firstRef && resolveReactRefSymbol(second, scopes)?.id === firstRef.id);
 };
 
+const AMBIENT_REALM_NAMES = new Set([
+  "document",
+  "eval",
+  "frames",
+  "Function",
+  "global",
+  "globalThis",
+  "Object",
+  "opener",
+  "parent",
+  "Reflect",
+  "self",
+  "setInterval",
+  "setTimeout",
+  "top",
+  "window",
+]);
+const REALM_ACCESS_PROPERTIES = new Set([
+  "constructor",
+  "contentDocument",
+  "contentWindow",
+  "defaultView",
+  "document",
+  "eval",
+  "Function",
+  "ownerDocument",
+  "setInterval",
+  "setTimeout",
+  "view",
+  "window",
+]);
+const directObjectUrlUseByScope = new WeakMap<ScopeAnalysis, boolean>();
+
+const usesObjectUrlMethodsDirectly = (scopes: ScopeAnalysis): boolean => {
+  const cached = directObjectUrlUseByScope.get(scopes);
+  if (cached !== undefined) return cached;
+  let onlyDirectUses = true;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (!onlyDirectUses) return false;
+    if (
+      isNodeOfType(node, "MemberExpression") ||
+      (isNodeOfType(node, "Property") && isNodeOfType(node.parent, "ObjectPattern"))
+    ) {
+      const key = isNodeOfType(node, "MemberExpression") ? node.property : node.key;
+      const property = isNodeOfType(node, "MemberExpression")
+        ? getStaticPropertyName(node)
+        : getStaticPropertyKeyName(node, { allowComputedString: true });
+      if (
+        (node.computed && !isNodeOfType(stripParenExpression(key), "Literal")) ||
+        property === "URL" ||
+        (property && REALM_ACCESS_PROPERTIES.has(property))
+      ) {
+        onlyDirectUses = false;
+      }
+      return;
+    }
+    if (!isNodeOfType(node, "Identifier") || !scopes.isGlobalReference(node)) return;
+    if (AMBIENT_REALM_NAMES.has(node.name)) {
+      onlyDirectUses = false;
+      return false;
+    }
+    if (node.name !== "URL") return;
+    const receiver = findTransparentExpressionRoot(node);
+    const member = receiver.parent;
+    if (
+      !isNodeOfType(member, "MemberExpression") ||
+      member.object !== receiver ||
+      member.computed
+    ) {
+      onlyDirectUses = false;
+      return false;
+    }
+    const method = getStaticPropertyName(member);
+    const operation = findTransparentExpressionRoot(member).parent;
+    onlyDirectUses =
+      ((method === "createObjectURL" || method === "revokeObjectURL") &&
+        isNodeOfType(operation, "CallExpression") &&
+        stripParenExpression(operation.callee) === member) ||
+      (method === "revokeObjectURL" &&
+        isNodeOfType(operation, "UnaryExpression") &&
+        operation.operator === "typeof");
+  });
+  directObjectUrlUseByScope.set(scopes, onlyDirectUses);
+  return onlyDirectUses;
+};
+
+const isNativeObjectUrlRevokerAvailability = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const test = stripParenExpression(node);
+  if (
+    !isNodeOfType(test, "BinaryExpression") ||
+    test.operator !== "===" ||
+    !isNodeOfType(test.right, "Literal") ||
+    test.right.value !== "function"
+  ) {
+    return false;
+  }
+  const typeCheck = stripParenExpression(test.left);
+  if (!isNodeOfType(typeCheck, "UnaryExpression") || typeCheck.operator !== "typeof") {
+    return false;
+  }
+  const method = stripParenExpression(typeCheck.argument);
+  if (
+    !isNodeOfType(method, "MemberExpression") ||
+    method.computed ||
+    !isNodeOfType(method.object, "Identifier") ||
+    method.object.name !== "URL" ||
+    getStaticPropertyName(method) !== "revokeObjectURL"
+  ) {
+    return false;
+  }
+  // The File API exposes creation and revocation on the same native URL object.
+  return (
+    isProvenUnmodifiedGlobalNamespaceReference(
+      method.object,
+      "URL",
+      scopes,
+      "createObjectURL",
+      true,
+    ) &&
+    isProvenUnmodifiedGlobalNamespaceReference(
+      method.object,
+      "URL",
+      scopes,
+      "revokeObjectURL",
+      true,
+    ) &&
+    usesObjectUrlMethodsDirectly(scopes)
+  );
+};
+
 const refValueIsRevoked = (
   statement: EsTreeNode,
   reference: EsTreeNode,
   nextValue: EsTreeNode | null,
   scopes: ScopeAnalysis,
+  allowNativeAvailabilityCheck = false,
 ): boolean => {
   if (isNodeOfType(statement, "BlockStatement"))
     return Boolean(
-      statement.body[0] && refValueIsRevoked(statement.body[0], reference, nextValue, scopes),
+      statement.body[0] &&
+      refValueIsRevoked(
+        statement.body[0],
+        reference,
+        nextValue,
+        scopes,
+        allowNativeAvailabilityCheck,
+      ),
     );
   if (isNodeOfType(statement, "IfStatement")) {
-    const test = stripParenExpression(statement.test);
+    let test = stripParenExpression(statement.test);
+    if (
+      isNodeOfType(test, "LogicalExpression") &&
+      test.operator === "&&" &&
+      allowNativeAvailabilityCheck &&
+      isNativeObjectUrlRevokerAvailability(test.right, scopes)
+    ) {
+      test = stripParenExpression(test.left);
+    }
     const guard =
       isNodeOfType(test, "LogicalExpression") && test.operator === "&&" ? test.left : test;
     if (!refOwnershipValuesMatch(guard, reference, scopes)) return false;
@@ -1866,7 +2144,13 @@ const refValueIsRevoked = (
       )
         return false;
     }
-    return refValueIsRevoked(statement.consequent, reference, nextValue, scopes);
+    return refValueIsRevoked(
+      statement.consequent,
+      reference,
+      nextValue,
+      scopes,
+      allowNativeAvailabilityCheck,
+    );
   }
   return (
     isNodeOfType(statement, "ExpressionStatement") &&
@@ -1885,6 +2169,7 @@ const refStoreHasReplacementCleanup = (
   nextValue: EsTreeNode,
   isArray: boolean,
   scopes: ScopeAnalysis,
+  allowNativeAvailabilityCheck = false,
 ): boolean => {
   const statement = store.parent;
   const block = statement?.parent;
@@ -1893,7 +2178,8 @@ const refStoreHasReplacementCleanup = (
   const position = block.body.findIndex((child) => child === statement);
   const previous = block.body[position - 1];
   if (!previous) return false;
-  if (!isArray) return refValueIsRevoked(previous, reference, nextValue, scopes);
+  if (!isArray)
+    return refValueIsRevoked(previous, reference, nextValue, scopes, allowNativeAvailabilityCheck);
   const declaration = block.body[position - 2];
   if (
     !isNodeOfType(declaration, "VariableDeclaration") ||
@@ -1913,12 +2199,53 @@ const refStoreHasReplacementCleanup = (
   );
 };
 
+const getTopLevelReactEffectStatement = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): EsTreeNodeOfType<"ExpressionStatement"> | null => {
+  const callee = call.callee;
+  if (!isNodeOfType(callee, "Identifier") || !isReactApiCall(call, "useEffect", scopes)) {
+    return null;
+  }
+  const specifier = scopes.symbolFor(callee)?.declarationNode;
+  const declaration = specifier?.parent;
+  if (
+    !isNodeOfType(specifier, "ImportSpecifier") ||
+    specifier.importKind === "type" ||
+    !isNodeOfType(declaration, "ImportDeclaration") ||
+    declaration.importKind === "type" ||
+    declaration.source.value !== "react"
+  ) {
+    return null;
+  }
+  const statement = findTransparentExpressionRoot(call).parent;
+  const owner = findEnclosingFunction(call);
+  return isFunctionLike(owner) &&
+    isNodeOfType(statement, "ExpressionStatement") &&
+    statement.parent === owner.body
+    ? statement
+    : null;
+};
+
+const getCreationEffectStatement = (
+  createCall: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNodeOfType<"ExpressionStatement"> | null => {
+  const callback = findEnclosingFunction(createCall);
+  if (!isFunctionLike(callback) || callback.async || callback.generator) return null;
+  const callbackRoot = findTransparentExpressionRoot(callback);
+  const call = callbackRoot.parent;
+  if (!isNodeOfType(call, "CallExpression") || call.arguments[0] !== callbackRoot) return null;
+  return getTopLevelReactEffectStatement(call, scopes);
+};
+
 const refStoreHasUnmountCleanup = (
   reference: EsTreeNode,
   store: EsTreeNode,
   isArray: boolean,
   index: ProgramDisposalIndex,
   context: RuleContext,
+  creationEffect?: EsTreeNodeOfType<"ExpressionStatement">,
 ): boolean => {
   const ref = resolveReactRefSymbol(reference, context.scopes);
   if (!ref || ref.references.some((usage) => usage.flag !== "read")) return false;
@@ -1955,6 +2282,17 @@ const refStoreHasUnmountCleanup = (
       findEnclosingFunction(call) !== findEnclosingFunction(initializer)
     )
       return [];
+    if (creationEffect) {
+      const registration = getTopLevelReactEffectStatement(call, context.scopes);
+      if (
+        !registration ||
+        stripParenExpression(call.arguments[0] as EsTreeNode) !== effect ||
+        registration.parent !== creationEffect.parent ||
+        registration.range[0] >= creationEffect.range[0]
+      ) {
+        return [];
+      }
+    }
     const returned =
       isNodeOfType(effect.body, "BlockStatement") &&
       effect.body.body.length === 1 &&
@@ -1966,7 +2304,9 @@ const refStoreHasUnmountCleanup = (
     const first = isNodeOfType(body, "BlockStatement") ? body.body[0] : body;
     if (!first) return [];
     if (!isArray)
-      return refValueIsRevoked(first, reference, null, context.scopes) ? [returned] : [];
+      return refValueIsRevoked(first, reference, null, context.scopes, Boolean(creationEffect))
+        ? [returned]
+        : [];
     const expression = isNodeOfType(first, "ExpressionStatement") ? first.expression : first;
     if (
       !isNodeOfType(expression, "CallExpression") ||
@@ -2000,7 +2340,14 @@ const refStoreHasUnmountCleanup = (
       if (consumer.operator !== "=") return false;
       if (
         !isArray &&
-        refStoreHasReplacementCleanup(consumer, member, consumer.right, false, context.scopes)
+        refStoreHasReplacementCleanup(
+          consumer,
+          member,
+          consumer.right,
+          false,
+          context.scopes,
+          Boolean(creationEffect),
+        )
       )
         return true;
       const previousStatement = consumer.parent?.parent;
@@ -2008,7 +2355,13 @@ const refStoreHasUnmountCleanup = (
         !isAstDescendant(consumer, cleanup) &&
         !(
           isNodeOfType(previousStatement, "BlockStatement") &&
-          refValueIsRevoked(previousStatement, member, null, context.scopes)
+          refValueIsRevoked(
+            previousStatement,
+            member,
+            null,
+            context.scopes,
+            Boolean(creationEffect),
+          )
         )
       )
         return false;
@@ -2130,10 +2483,20 @@ const refOwnedCreationIsDisposed = (
       refOwnershipValuesMatch(store.arguments[0], nextValue, context.scopes)
     )
       reference = store.callee.object;
-    return Boolean(
-      reference &&
+    if (!reference) return false;
+    if (
       refStoreHasReplacementCleanup(store, reference, nextValue, isArray, context.scopes) &&
-      refStoreHasUnmountCleanup(reference, store, isArray, index, context),
+      refStoreHasUnmountCleanup(reference, store, isArray, index, context)
+    ) {
+      return true;
+    }
+
+    // Register the disposer before the allocation effect can throw after storing the URL.
+    const creationEffect = isArray ? null : getCreationEffectStatement(createCall, context.scopes);
+    return Boolean(
+      creationEffect &&
+      refStoreHasReplacementCleanup(store, reference, nextValue, false, context.scopes, true) &&
+      refStoreHasUnmountCleanup(reference, store, false, index, context, creationEffect),
     );
   });
 };
@@ -2231,6 +2594,7 @@ export const noCreateObjectUrlWithoutRevoke = defineRule({
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
         if (!isUrlMethodCall(node, "createObjectURL", context.scopes)) return;
         if (!escapeIsLeaky(node, context)) return;
+        if (isInClosedBooleanCallbackDeadBranch(node, context)) return;
         if (boundCreationIsDisposed(node, context)) return;
         if (programRoot) {
           programDisposalIndex ??= buildProgramDisposalIndex(programRoot, context);

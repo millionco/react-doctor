@@ -276,4 +276,85 @@ describe("validateConfigTypes", () => {
       expect(stderrSpy).toHaveBeenCalledTimes(3);
     });
   });
+
+  describe("onlyExportComponents", () => {
+    it("passes through valid options untouched", () => {
+      const input: ReactDoctorConfig = {
+        onlyExportComponents: {
+          customHOCs: ["withErrorBoundary", "withScreenBoundary"],
+          allowExportNames: ["meta"],
+          allowConstantExport: false,
+          checkJS: true,
+        },
+      };
+      expect(validateConfigTypes(input)).toEqual(input);
+      expect(stderrSpy).not.toHaveBeenCalled();
+    });
+
+    it("drops a non-object value with a warning", () => {
+      const result = validateConfigTypes({
+        onlyExportComponents: [
+          "withErrorBoundary",
+        ] as unknown as ReactDoctorConfig["onlyExportComponents"],
+      });
+      expect(result.onlyExportComponents).toBeUndefined();
+      expect(stderrSpy).toHaveBeenCalledWith(
+        expect.stringContaining('config field "onlyExportComponents" must be an object'),
+      );
+    });
+
+    it("drops unknown keys, invalid entries, and coerces boolean strings", () => {
+      const result = validateConfigTypes({
+        onlyExportComponents: {
+          customHOCs: ["withErrorBoundary", 42],
+          allowConstantExport: "false",
+          checkJs: true,
+        } as unknown as ReactDoctorConfig["onlyExportComponents"],
+      });
+      expect(result.onlyExportComponents).toEqual({
+        customHOCs: ["withErrorBoundary"],
+        allowConstantExport: false,
+      });
+      expect(stderrSpy).toHaveBeenCalledWith(
+        expect.stringContaining('config field "onlyExportComponents.customHOCs"'),
+      );
+      expect(stderrSpy).toHaveBeenCalledWith(
+        expect.stringContaining('config field "onlyExportComponents.allowConstantExport"'),
+      );
+      expect(stderrSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'config field "onlyExportComponents.checkJs" is not a known option',
+        ),
+      );
+    });
+  });
+});
+
+describe("unknown bundled rule overrides", () => {
+  it.each([
+    "react-doctor/no-fetch-in-efect",
+    "no-fetch-in-efect",
+    "react-hooks/exhaustive-dep",
+    "react-hooks-js/invalid-rule",
+    "constructor",
+  ])("warns for %s without discarding config", (key) => {
+    const rules = { [key]: "error" } as const;
+    expect(validateConfigTypes({ rules }).rules).toEqual(rules);
+    expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining(`rules.${key}`));
+    expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining("rules list"));
+  });
+
+  it("accepts canonical, bare, legacy, opt-in, compiler and custom plugin rules", () => {
+    validateConfigTypes({
+      rules: {
+        "react-doctor/no-fetch-in-effect": "error",
+        "no-danger": "off",
+        "react-hooks/exhaustive-deps": "warn",
+        "react-hooks-js/incompatible-library": "warn",
+        "react-doctor/agent-tool-capability-risk": "error",
+        "my-plugin/custom-rule": "error",
+      },
+    });
+    expect(stderrSpy).not.toHaveBeenCalled();
+  });
 });

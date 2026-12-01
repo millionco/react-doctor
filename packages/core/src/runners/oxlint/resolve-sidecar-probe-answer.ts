@@ -3,6 +3,8 @@ import { readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { classifyExistenceAnswer } from "../../utils/classify-existence-answer.js";
 import { hashFileContents } from "../../utils/hash-file-contents.js";
+import { isErrnoException } from "../../utils/is-errno-exception.js";
+import { readRealpathIdentity } from "../../utils/read-realpath-identity.js";
 import type { SidecarDependencyProbe } from "./sidecar-lint-cache.js";
 
 const ABSENT_CONTENT_ANSWER = "absent";
@@ -116,7 +118,15 @@ export const createSidecarProbeAnswerResolver = (input: {
     const memoized = realpathAnswerByPath.get(relativePath);
     if (memoized !== undefined) return memoized;
     projectRealpath ??= realpathOrOriginal(input.projectRootDirectory ?? input.rootDirectory);
-    const canonicalPath = realpathOrOriginal(path.resolve(input.rootDirectory, relativePath));
+    const absolutePath = path.resolve(input.rootDirectory, relativePath);
+    let canonicalPath: string;
+    try {
+      canonicalPath = readRealpathIdentity(absolutePath);
+    } catch (error) {
+      const code = isErrnoException(error) ? error.code : undefined;
+      canonicalPath =
+        code === "ENOENT" || code === "ENOTDIR" ? absolutePath : `unreadable:${randomUUID()}`;
+    }
     const answer = hash("sha256", JSON.stringify([projectRealpath, canonicalPath]));
     realpathAnswerByPath.set(relativePath, answer);
     return answer;

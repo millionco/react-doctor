@@ -66,6 +66,7 @@ import {
   buildUnnecessaryDepMessage,
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
+import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callback-ref.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
@@ -586,6 +587,7 @@ const collectCaptureDepKeys = (
   allowSoleWriterEffectGuards = false,
   filename?: string,
   hookCall?: EsTreeNode,
+  localCallbackRefConsumer?: EsTreeNodeOfType<"CallExpression">,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const stableCapturedNames = new Set<string>();
@@ -628,6 +630,20 @@ const collectCaptureDepKeys = (
     if (!depKey) continue;
     if (isStableInlineRefCurrentCapture(reference, symbol, callback, scopes, filename)) {
       stableCapturedNames.add(depKey);
+      continue;
+    }
+    if (
+      localCallbackRefConsumer &&
+      depKey === symbol.name &&
+      ![...(declaredKeys ?? [])].some((key) => key === depKey || key.startsWith(`${depKey}.`)) &&
+      isLocalCallbackRefCurrentCapture(
+        reference,
+        symbol,
+        localCallbackRefConsumer,
+        callback,
+        scopes,
+      )
+    ) {
       continue;
     }
     if (
@@ -2598,6 +2614,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           SOLE_WRITER_GUARD_HOOKS.has(hookName),
           context.filename,
           node,
+          shouldUseCuratedBehavior && hookName === "useCallback" ? node : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

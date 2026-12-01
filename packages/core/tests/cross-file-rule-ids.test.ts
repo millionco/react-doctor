@@ -183,6 +183,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-barrel-import",
       "no-chain-state-updates",
       "no-create-ref-in-function-component",
+      "no-deprecated-tailwind-class",
       "no-derived-state",
       "no-derived-state-effect",
       "no-derived-useState",

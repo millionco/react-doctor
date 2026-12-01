@@ -82,6 +82,7 @@ import { resolveTsconfigAliasPath } from "./utils/resolve-tsconfig-alias.js";
 import { resolveModulePath, resolveUniqueDirectModulePath } from "./utils/resolve-module-path.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
+import { findDeferredBooleanMemoGuard } from "./rules/react-builtins/exhaustive-deps-deferred-boolean-projection.js";
 import { isCreateRefResultWriteOnly } from "./rules/react-builtins/is-create-ref-result-write-only.js";
 import {
   hasCanonicalLodashDebounceProvider,
@@ -597,6 +598,20 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   ) {
     hasCanonicalLodashDebounceProvider(input.absoluteFilePath);
   }
+  if (
+    !flattenImportEntries(input.staticImports).some(
+      ({ source, exportedName }) => source === "react" && exportedName === "useMemo",
+    )
+  ) {
+    return;
+  }
+  const program = input.getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (!isNodeOfType(node, "CallExpression")) return;
+    findDeferredBooleanMemoGuard(node, input.absoluteFilePath, scopes);
+  });
 };
 
 const collectPropTypesObjectValidatorDependencies: CrossFileDependencyCollector = ({

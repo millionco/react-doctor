@@ -12,6 +12,7 @@ import {
   CROSS_FILE_BARREL_FOLLOW_DEPTH,
   DAYJS_STATE_UPDATER_DEPENDENCY_FOLLOW_DEPTH,
 } from "./constants/thresholds.js";
+import { normalizeFilename } from "./utils/normalize-filename.js";
 import { __clearParseSourceFileCacheForTests } from "./utils/parse-source-file.js";
 import { resetManifestCaches } from "./utils/read-nearest-package-manifest.js";
 import { resetCrossFileExportCaches } from "./utils/resolve-cross-file-function-export.js";
@@ -1334,4 +1335,32 @@ describe("TanStack form facade hook dependency probes", () => {
       else expect(trace?.existencePaths.has(fixturePath("src/form.ts"))).toBe(true);
     },
   );
+});
+
+it("tracks the deferred memo supplier, manifest and alternative module paths", () => {
+  const manifest = writeFixtureFile("package.json", JSON.stringify({ private: true }));
+  const factory = writeFixtureFile(
+    "src/schedule.ts",
+    "export function createTask(run) { let timer; return () => { timer = setTimeout(run); }; }",
+  );
+  const entry = writeFixtureFile(
+    "src/view.tsx",
+    `import { useMemo as memo } from "react";
+     import { createTask } from "./schedule";
+     export function View({ enabled }) {
+       const pending = memo(() => {
+         if (!enabled) return;
+         return createTask(() => {});
+       }, [enabled ? true : false]);
+     }`,
+  );
+  const cold = collectFor(entry, ["exhaustive-deps"]);
+  const warm = collectFor(entry, ["exhaustive-deps"]);
+  expect(cold?.contentPaths).toContain(factory);
+  expect(cold?.contentPaths).toContain(manifest);
+  expect(cold?.existencePaths).toContain(fixturePath("src/schedule.native.ts"));
+  expect(cold?.existencePaths).toContain(fixturePath("src/schedule.js"));
+  expect(cold?.existencePaths).toContain(normalizeFilename(entry));
+  expect(warm?.contentPaths).toEqual(cold?.contentPaths);
+  expect(warm?.existencePaths).toEqual(cold?.existencePaths);
 });

@@ -19,6 +19,7 @@ import { isNodeOfType } from "./is-node-of-type.js";
 import { isReactApiCall } from "./is-react-api-call.js";
 import { resolveExactLocalFunction } from "./resolve-exact-local-function.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
+import { stripThisParameter } from "./strip-this-parameter.js";
 import { walkAst } from "./walk-ast.js";
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
@@ -263,6 +264,37 @@ const getSetOperationReceiver = (
   return isNodeOfType(receiver, "Identifier") ? receiver : null;
 };
 
+const hasOwnedSetRegistry = (
+  addReceiver: EsTreeNodeOfType<"Identifier">,
+  deleteReceiver: EsTreeNodeOfType<"Identifier">,
+  ownerFunction: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const registry = context.scopes.symbolFor(addReceiver);
+  if (
+    !registry ||
+    context.scopes.symbolFor(deleteReceiver) !== registry ||
+    findEnclosingFunction(registry.declarationNode) !== ownerFunction ||
+    !hasCompleteSymbolReferences(registry, context.scopes.rootScope.node, context.scopes) ||
+    !registry.references.every(
+      (reference) =>
+        reference.flag === "read" &&
+        (reference.identifier === addReceiver || reference.identifier === deleteReceiver),
+    )
+  )
+    return false;
+  const initializer = getDirectConstInitializer(registry);
+  const value = initializer ? stripParenExpression(initializer) : null;
+  if (!isNodeOfType(value, "NewExpression") || value.arguments.length !== 0) return false;
+  const constructor = stripParenExpression(value.callee);
+  return (
+    isNodeOfType(constructor, "Identifier") &&
+    constructor.name === "Set" &&
+    hasOnlyPrivateSetConstructions(context.scopes) &&
+    isProvenUnmodifiedGlobalNamespaceReference(constructor, "Set", context.scopes, undefined, true)
+  );
+};
+
 const hasOwnedUnarySetDisposer = (
   registration: EsTreeNode,
   effectFunction: EsTreeNode,
@@ -310,29 +342,60 @@ const hasOwnedUnarySetDisposer = (
     context,
   );
   if (!addReceiver || !deleteReceiver) return false;
-  const registry = context.scopes.symbolFor(addReceiver);
+  return hasOwnedSetRegistry(addReceiver, deleteReceiver, effectFunction, context);
+};
+
+export const hasClosedPairOfSetListenerMethods = (
+  receiverSymbol: SymbolDescriptor,
+  ownerFunction: EsTreeNode,
+  context: RuleContext,
+  listenerIndex: 0 | 1 = 0,
+): boolean => {
+  const value = getDirectConstInitializer(receiverSymbol);
+  const literal = value ? stripParenExpression(value) : null;
   if (
-    !registry ||
-    context.scopes.symbolFor(deleteReceiver) !== registry ||
-    findEnclosingFunction(registry.declarationNode) !== effectFunction ||
-    !hasCompleteSymbolReferences(registry, context.scopes.rootScope.node, context.scopes) ||
-    !registry.references.every(
-      (reference) =>
-        reference.flag === "read" &&
-        (reference.identifier === addReceiver || reference.identifier === deleteReceiver),
-    )
+    !isNodeOfType(literal, "ObjectExpression") ||
+    literal.properties.length !== 2 ||
+    hasUnsupportedLexicalRuntime(context.scopes)
   )
     return false;
-  const initializer = getDirectConstInitializer(registry);
-  const value = initializer ? stripParenExpression(initializer) : null;
-  if (!isNodeOfType(value, "NewExpression") || value.arguments.length !== 0) return false;
-  const constructor = stripParenExpression(value.callee);
-  return (
-    isNodeOfType(constructor, "Identifier") &&
-    constructor.name === "Set" &&
-    hasOnlyPrivateSetConstructions(context.scopes) &&
-    isProvenUnmodifiedGlobalNamespaceReference(constructor, "Set", context.scopes, undefined, true)
-  );
+  const findRegistryReference = (methodName: string, operation: "add" | "delete") => {
+    const property = literal.properties.find(
+      (entry) =>
+        isNodeOfType(entry, "Property") &&
+        entry.kind === "init" &&
+        !entry.computed &&
+        getStaticPropertyKeyName(entry) === methodName,
+    );
+    if (!isNodeOfType(property, "Property")) return null;
+    const method = stripParenExpression(property.value);
+    if (!isFunctionLike(method) || method.async || method.generator) return null;
+    const parameters = stripThisParameter(method.params);
+    if (
+      parameters.length !== listenerIndex + 1 ||
+      parameters.some((parameter) => !isNodeOfType(parameter, "Identifier"))
+    ) {
+      return null;
+    }
+    const parameter = parameters[listenerIndex];
+    const binding = isNodeOfType(parameter, "Identifier")
+      ? context.scopes.symbolFor(parameter)
+      : null;
+    if (!binding) return null;
+    let expression = method.body;
+    if (isNodeOfType(method.body, "BlockStatement")) {
+      const [statement, ...otherStatements] = method.body.body;
+      if (otherStatements.length || !isNodeOfType(statement, "ExpressionStatement")) return null;
+      expression = statement.expression;
+    } else if (operation === "add") {
+      return null;
+    }
+    return getSetOperationReceiver(expression, operation, binding, context);
+  };
+  const addReference = findRegistryReference("on", "add");
+  const deleteReference = findRegistryReference("off", "delete");
+  if (!addReference || !deleteReference) return false;
+  return hasOwnedSetRegistry(addReference, deleteReference, ownerFunction, context);
 };
 
 export const hasClosedLocalCallableListenerRegistration = (

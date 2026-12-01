@@ -10,6 +10,7 @@ import { isReactHookName } from "./is-react-hook-name.js";
 export const getPlainClassHookFieldName = (
   functionNode: EsTreeNode,
   scopes: ScopeAnalysis,
+  resolveInstantiatedFieldName?: () => string | null,
 ): string | null => {
   if (!isNodeOfType(functionNode, "ArrowFunctionExpression")) return null;
   const field = functionNode.parent;
@@ -87,6 +88,21 @@ export const getPlainClassHookFieldName = (
     )
   ) {
     return null;
+  }
+  if (
+    resolveInstantiatedFieldName &&
+    (isNodeOfType(classNode.parent, "ExportNamedDeclaration") ||
+      classIdentifiers.some((identifier) =>
+        getEquivalentSymbols(identifier, scopes).some((symbol) =>
+          symbol.references.some(
+            ({ identifier: reference }) =>
+              isNodeOfType(reference.parent, "NewExpression") &&
+              reference.parent.callee === reference,
+          ),
+        ),
+      ))
+  ) {
+    return resolveInstantiatedFieldName();
   }
   return field.key.name;
 };

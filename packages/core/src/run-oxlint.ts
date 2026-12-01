@@ -187,6 +187,9 @@ const collectSidecarProbesForFiles = async (input: {
     for (const existencePath of trace.existencePaths) {
       probeIds.push(internProbe("exists", existencePath));
     }
+    for (const directoryPath of trace.directoryPaths) {
+      probeIds.push(internProbe("directory", directoryPath));
+    }
     for (const realpathPath of trace.realpathPaths) {
       probeIds.push(internProbe("realpath", realpathPath));
     }

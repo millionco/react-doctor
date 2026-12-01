@@ -1,3 +1,7 @@
+import {
+  isServiceHookClosureSnapshot,
+  type ServiceHookClosureSnapshot,
+} from "./service-hook-closure-snapshot.js";
 import * as Schema from "effect/Schema";
 import { Diagnostic as DiagnosticSchema } from "@react-doctor/core/schemas";
 import type {
@@ -37,6 +41,7 @@ export interface CachedScanPayload {
   readonly suppressedRuleCounts?: ReadonlyArray<SuppressedRuleCount>;
   readonly manifestContentHash?: string | null;
   readonly jsxRuntimeConfigSnapshot?: JsxRuntimeConfigSnapshot;
+  readonly serviceHookClosureSnapshot?: ServiceHookClosureSnapshot;
 }
 
 interface CachedScanPayloadFieldValidator {
@@ -124,6 +129,7 @@ const OPTIONAL_CACHED_SCAN_PAYLOAD_FIELDS: ReadonlyArray<CachedScanPayloadFieldV
   { key: "suppressedRuleCounts", isValid: isSuppressedRuleCountArray },
   { key: "manifestContentHash", isValid: isNullableString },
   { key: "jsxRuntimeConfigSnapshot", isValid: isJsxRuntimeConfigSnapshot },
+  { key: "serviceHookClosureSnapshot", isValid: isServiceHookClosureSnapshot },
 ];
 
 const hasValidRequiredCachedScanPayloadFields = (value: Record<string, unknown>): boolean =>

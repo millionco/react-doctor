@@ -144,6 +144,7 @@ const isProbeResult = (value: unknown): value is OxlintWorkerProbeResult => {
       return (
         isProbeIndexArray(trace.content, pathCount) &&
         isProbeIndexArray(trace.existence, pathCount) &&
+        isProbeIndexArray(trace.directory, pathCount) &&
         isProbeIndexArray(trace.realpath, pathCount)
       );
     })

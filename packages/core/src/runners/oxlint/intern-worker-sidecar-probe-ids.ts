@@ -20,6 +20,9 @@ export const internWorkerSidecarProbeIds = (
       internRelativeProbe("exists", result.paths[pathIndex], result.existenceAnswers[pathIndex]),
     );
   }
+  for (const pathIndex of trace.directory) {
+    probeIds.push(internRelativeProbe("directory", result.paths[pathIndex], null));
+  }
   for (const pathIndex of trace.realpath) {
     probeIds.push(internRelativeProbe("realpath", result.paths[pathIndex], null));
   }

@@ -45,8 +45,8 @@ import { isRecord } from "../../utils/is-record.js";
 
 /** One recorded filesystem probe: what was consulted, and its answer. */
 export interface SidecarDependencyProbe {
-  /** Bytes, existence classification, or canonical path and link identity. */
-  readonly kind: "content" | "exists" | "realpath";
+  /** Bytes, existence classification, directory members, or canonical path identity. */
+  readonly kind: "content" | "exists" | "directory" | "realpath";
   /** Root-relative (`/`-separated) path; `..`-prefixed when outside the root. */
   readonly path: string;
   /** Content hash / existence class at store time (see `resolve-sidecar-probe-answer.ts`). */
@@ -123,7 +123,7 @@ interface ProbeTable {
 const validateDiagnostic = Schema.decodeUnknownSync(CachedDiagnostic);
 
 const isProbeKind = (value: unknown): value is SidecarDependencyProbe["kind"] =>
-  value === "content" || value === "exists" || value === "realpath";
+  value === "content" || value === "exists" || value === "directory" || value === "realpath";
 
 const isProbeIdArray = (value: unknown, probeCount: number): value is ReadonlyArray<number> =>
   Array.isArray(value) &&
@@ -140,6 +140,7 @@ const createProbeTable = (): ProbeTable => {
   const idByAnswerByPathByKind = {
     content: new Map<string, Map<string, number>>(),
     exists: new Map<string, Map<string, number>>(),
+    directory: new Map<string, Map<string, number>>(),
     realpath: new Map<string, Map<string, number>>(),
   };
   return {

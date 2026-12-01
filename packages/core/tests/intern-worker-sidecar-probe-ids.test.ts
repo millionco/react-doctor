@@ -8,19 +8,21 @@ import { internWorkerSidecarProbeIds } from "../src/runners/oxlint/intern-worker
 import { createSidecarProbeAnswerResolver } from "../src/runners/oxlint/resolve-sidecar-probe-answer.js";
 import { createSidecarLintCache } from "../src/runners/oxlint/sidecar-lint-cache.js";
 
-it("replays a pooled sidecar hit until a shared content/existence path changes bytes", () => {
+it("replays a pooled sidecar hit until a dependency file or directory changes", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rd-pooled-sidecar-"));
   try {
     const dependency = "dependency.ts";
+    const dependencyDirectory = "modules";
     const source = "src/app.tsx";
     const sourceKey = source + " same-source-hash";
     const dependencyPath = path.join(root, dependency);
     const cacheDirectory = path.join(root, "cache");
     fs.mkdirSync(cacheDirectory);
-    const trace = { file: source, content: [0], existence: [0], realpath: [0] };
+    fs.mkdirSync(path.join(root, dependencyDirectory));
+    const trace = { file: source, content: [0], existence: [0], directory: [1], realpath: [0] };
     const result: OxlintWorkerProbeResult = {
-      paths: [dependency],
-      existenceAnswers: ["file"],
+      paths: [dependency, dependencyDirectory],
+      existenceAnswers: ["file", null],
       traces: [trace],
     };
 
@@ -71,6 +73,11 @@ it("replays a pooled sidecar hit until a shared content/existence path changes b
     expect(existing?.probeIds.map((id) => cache.probeAt(id))).toEqual([
       { kind: "content", path: dependency, answer: resolver.answerFor("content", dependency) },
       { kind: "exists", path: dependency, answer: "file" },
+      {
+        kind: "directory",
+        path: dependencyDirectory,
+        answer: resolver.answerFor("directory", dependencyDirectory),
+      },
       { kind: "realpath", path: dependency, answer: resolver.answerFor("realpath", dependency) },
     ]);
     expect(scan()[0]?.message).toBe("export const label = 'old';");
@@ -82,6 +89,12 @@ it("replays a pooled sidecar hit until a shared content/existence path changes b
     expect(lint).toHaveBeenCalledTimes(2);
     expect(scan()[0]?.message).toBe("export const label = 'new';");
     expect(lint).toHaveBeenCalledTimes(2);
+
+    fs.writeFileSync(path.join(root, dependencyDirectory, "new-module.ts"), "export {};");
+    expect(scan()[0]?.message).toBe("export const label = 'new';");
+    expect(lint).toHaveBeenCalledTimes(3);
+    expect(scan()[0]?.message).toBe("export const label = 'new';");
+    expect(lint).toHaveBeenCalledTimes(3);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

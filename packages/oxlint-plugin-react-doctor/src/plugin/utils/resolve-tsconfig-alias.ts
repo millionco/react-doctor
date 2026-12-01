@@ -97,7 +97,7 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
   return output.replace(/,(\s*[}\]])/g, "$1");
 };
 
-const parseTsconfigFile = (
+export const parseTsconfigFile = (
   configFilePath: string,
   probedPaths: string[],
   parseMode: "legacy" | "json" | "jsonc" = "legacy",

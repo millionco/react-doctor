@@ -72,6 +72,7 @@ import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
 import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
+import { getCoveredWindowListenerCaptures } from "./exhaustive-deps-window-listener-captures.js";
 import {
   getFunctionValueNode,
   isRecursiveInitializerCapture,
@@ -588,6 +589,7 @@ const collectCaptureDepKeys = (
   filename?: string,
   hookCall?: EsTreeNode,
   localCallbackRefConsumer?: EsTreeNodeOfType<"CallExpression">,
+  coveredWindowListenerCaptures?: ReadonlyMap<SymbolDescriptor, ReadonlySet<string>>,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const stableCapturedNames = new Set<string>();
@@ -601,6 +603,11 @@ const collectCaptureDepKeys = (
     const symbol = reference.resolvedSymbol;
     if (!symbol) continue;
     if (isRecursiveInitializerCapture(symbol, callback)) continue;
+    const coveredListenerKeys = coveredWindowListenerCaptures?.get(symbol);
+    if (coveredListenerKeys) {
+      for (const key of coveredListenerKeys) keys.add(key);
+      continue;
+    }
     if (allowSoleWriterEffectGuards && isSoleWriterEffectGuardCapture(symbol, callback, scopes)) {
       stableCapturedNames.add(symbol.name);
       continue;
@@ -2615,6 +2622,12 @@ If the missing value is recreated every render, move it inside the hook or stabi
           context.filename,
           node,
           shouldUseCuratedBehavior && hookName === "useCallback" ? node : undefined,
+          shouldUseCuratedBehavior &&
+            hookName === "useEffect" &&
+            callbackToAnalyze === callbackExpression &&
+            isReactApiCall(node, "useEffect", context.scopes, { resolveNamedAliases: true })
+            ? getCoveredWindowListenerCaptures(callbackExpression, depsArgument, context.scopes)
+            : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

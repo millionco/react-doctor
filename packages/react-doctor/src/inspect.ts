@@ -41,6 +41,7 @@ import { METRIC } from "./cli/utils/constants.js";
 import { recordCount } from "./cli/utils/record-metric.js";
 import { recordRunEvent } from "./cli/utils/build-run-event.js";
 import { filterDiagnosticsByChangedLines } from "./cli/utils/filter-diagnostics-by-changed-lines.js";
+import { isJsonModeActive } from "./cli/utils/json-mode.js";
 import { makeNoopConsole } from "./cli/utils/noop-console.js";
 import { resolveInvocationOxlintConcurrency } from "./cli/utils/resolve-invocation-oxlint-concurrency.js";
 import { resolveOxlintNode } from "./cli/utils/resolve-oxlint-node.js";
@@ -500,6 +501,16 @@ const runInspectWithRuntime = async (
       baselineDelta = comparison.baselineDelta;
       hasUnfingerprintableBaseLintInput = comparison.hasUnfingerprintableLintInput;
       hasProviderSensitiveBaseLint = comparison.hasProviderSensitiveBaseLint;
+      if (comparison.unattributedStencilFiles?.length && !options.scoreOnly) {
+        recordCount(METRIC.baselineStencilAttributionSkipped);
+        const files = comparison.unattributedStencilFiles.map((file) => JSON.stringify(file));
+        const message = `Baseline skipped react-doctor/no-unknown-property in ${files.join(", ")} for unresolved Stencil class attributes because the selected JSX configuration could not be determined.`;
+        if (isJsonModeActive()) {
+          process.stderr.write(`${message}\n`);
+        } else if (!options.silent) {
+          Effect.runSync(Console.warn(highlighter.warn(message)));
+        }
+      }
     }
   } else if (options.changedLineRanges !== null && isDiffMode) {
     // Contextual filtering expands selected rules beyond their diagnostic span.

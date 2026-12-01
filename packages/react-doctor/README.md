@@ -43,6 +43,8 @@ Scan each pull request and report the issues it introduces:
 npx react-doctor@latest ci install
 ```
 
+When a Git comparison cannot verify Stencil JSX compiler settings, it skips baseline attribution for uncertain `class` findings. The CLI names the affected paths on stderr in JSON mode. Other findings still count toward the CI gate.
+
 [CI docs →](https://react.doctor/ci)
 
 ### 4. Configure rules

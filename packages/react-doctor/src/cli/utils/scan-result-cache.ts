@@ -48,7 +48,7 @@ import type { ResolvedInspectOptions } from "../../inspect-options.js";
 export { shouldStoreScanPayload } from "./scan-result-cache-payload.js";
 export type { CachedScanPayload } from "./scan-result-cache-payload.js";
 
-const BASELINE_PROVIDER_CLOSURE_VERSION = 1;
+const BASELINE_PROVIDER_CLOSURE_VERSION = 2;
 
 interface PersistedScanResultCacheEntry {
   readonly key: string;

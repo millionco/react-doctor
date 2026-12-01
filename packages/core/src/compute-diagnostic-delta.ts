@@ -19,6 +19,7 @@ export interface ComputeDiagnosticDeltaInput {
   readonly readHeadEvidence?: (diagnostic: Diagnostic) => string | null;
   readonly readBaseEvidence?: (diagnostic: Diagnostic) => string | null;
   readonly mapBaseLine?: (headFilePath: string, baseLine: number) => number;
+  readonly groupDiscriminator?: (diagnostic: Diagnostic, isBase: boolean) => string | undefined;
 }
 
 interface DiagnosticGroup {
@@ -93,7 +94,11 @@ export const computeDiagnosticDelta = (input: ComputeDiagnosticDeltaInput): Diag
       const filePath = isBase
         ? (input.renamedFiles?.[diagnostic.filePath] ?? diagnostic.filePath)
         : diagnostic.filePath;
-      const groupKey = `${filePath}\0${diagnostic.plugin}/${diagnostic.rule}`;
+      const discriminator = input.groupDiscriminator?.(diagnostic, isBase);
+      const groupKey =
+        discriminator === undefined
+          ? `${filePath}\0${diagnostic.plugin}/${diagnostic.rule}`
+          : `${filePath}\0${diagnostic.plugin}/${diagnostic.rule}\0${discriminator}`;
       const group = groups.get(groupKey) ?? { headIndexes: [], baseIndexes: [] };
       (isBase ? group.baseIndexes : group.headIndexes).push(diagnosticIndex);
       groups.set(groupKey, group);

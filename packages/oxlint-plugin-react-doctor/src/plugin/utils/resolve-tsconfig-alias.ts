@@ -97,13 +97,13 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
   return output.replace(/,(\s*[}\]])/g, "$1");
 };
 
-const parseTsconfigFile = (
+export const parseTsconfigFile = (
   configFilePath: string,
-  probedPaths: string[],
+  probedPaths?: string[],
   parseMode: "legacy" | "json" | "jsonc" = "legacy",
 ): Record<string, unknown> | null => {
   recordContentProbe(configFilePath);
-  probedPaths.push(configFilePath);
+  probedPaths?.push(configFilePath);
   let sourceText: string;
   try {
     sourceText = fs.readFileSync(configFilePath, "utf8");

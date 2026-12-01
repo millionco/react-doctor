@@ -67,7 +67,10 @@ import {
   resolveCrossFileValueExportWithFilePath,
 } from "./utils/resolve-cross-file-function-export.js";
 import type { ResolvedCrossFileValueExport } from "./utils/resolve-cross-file-function-export.js";
-import { resolveRelativeImportPath } from "./utils/resolve-relative-import-path.js";
+import {
+  resolveRelativeImportPath,
+  resolveUnambiguousViteImportPath,
+} from "./utils/resolve-relative-import-path.js";
 import { resolveModulePath, resolveUniqueDirectModulePath } from "./utils/resolve-module-path.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
@@ -314,6 +317,35 @@ const collectNativeIframeReadinessDependencies: CrossFileDependencyCollector = (
   });
 };
 
+const collectPropChangeStateDependencies: CrossFileDependencyCollector = (input) => {
+  const program = input.getProgram();
+  const probedSources = new Set<string>();
+  let scopes: ScopeAnalysis | undefined;
+  walkAst(program, (node) => {
+    if (
+      !isNodeOfType(node, "VariableDeclarator") ||
+      !isNodeOfType(node.id, "ObjectPattern") ||
+      !isNodeOfType(node.init, "CallExpression") ||
+      !isNodeOfType(node.init.callee, "Identifier") ||
+      !isReactHookName(node.init.callee.name)
+    )
+      return;
+    if (!scopes) {
+      attachParentReferences(program);
+      scopes = analyzeScopes(program);
+    }
+    const imported = resolveImportedApiReference(node.init.callee, scopes);
+    if (
+      !imported?.importedName ||
+      (!imported.source.startsWith("./") && !imported.source.startsWith("../")) ||
+      probedSources.has(imported.source)
+    )
+      return;
+    probedSources.add(imported.source);
+    resolveUnambiguousViteImportPath(input.absoluteFilePath, imported.source);
+  });
+};
+
 const collectImportedHookDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   getProgram,
@@ -429,6 +461,7 @@ const collectNoAdjustStateDependencies: CrossFileDependencyCollector = (input) =
   // The sidecar fingerprint cannot express path identity. Re-lint potential users on every scan.
   if (mayReadNativeMeasurementGraph(input.getProgram())) return false;
   collectEffectValueHelperDependencies(input);
+  collectPropChangeStateDependencies(input);
 };
 
 const flattenProgramImportEntries = (program: EsTreeNode): ImportEntryName[] => {

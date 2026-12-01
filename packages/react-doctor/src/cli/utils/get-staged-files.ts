@@ -31,6 +31,7 @@ export const getStagedSourceFiles = async (directory: string): Promise<string[]>
 };
 
 interface MaterializeResult {
+  reactStateProviderScope?: StagedSnapshot["reactStateProviderScope"];
   tempDirectory: string;
   stagedFiles: string[];
   unmaterializedFiles: string[];
@@ -51,6 +52,7 @@ export const materializeStagedFiles = async (input: {
   );
   return {
     tempDirectory: snapshot.tempDirectory,
+    reactStateProviderScope: snapshot.reactStateProviderScope,
     stagedFiles: [...snapshot.stagedFiles],
     unmaterializedFiles: [...snapshot.unmaterializedFiles],
     cleanup: snapshot.cleanup,

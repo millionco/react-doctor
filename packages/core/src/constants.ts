@@ -528,66 +528,6 @@ export const LINT_IGNORE_STYLE_FILENAMES = [
   ".prettierignore",
 ] as const;
 export const LINT_LINGUIST_FILENAME = ".gitattributes";
-export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
-  ...TSCONFIG_FILENAMES,
-  "jsconfig.json",
-  "package.json",
-  "pnpm-workspace.yaml",
-  "vite.config.ts",
-  "vite.config.mts",
-  "vite.config.cts",
-  "vite.config.js",
-  "vite.config.mjs",
-  "vite.config.cjs",
-] as const;
-
-/**
- * Project-config files that `StagedFiles.materialize` copies into
- * the temp directory alongside staged sources so oxlint resolves
- * `tsconfig` / `package.json` / lint configs the same way it would
- * in the working tree.
- */
-export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
-  ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
-  "nx.json",
-  "doctor.config.ts",
-  "doctor.config.mts",
-  "doctor.config.cts",
-  "doctor.config.js",
-  "doctor.config.mjs",
-  "doctor.config.cjs",
-  "doctor.config.json",
-  "doctor.config.jsonc",
-  "oxlint.json",
-  ".oxlintrc.json",
-  ...LINT_IGNORE_STYLE_FILENAMES,
-  LINT_LINGUIST_FILENAME,
-] as const;
-
-export const CONFIG_FINGERPRINT_FILENAMES = [
-  "doctor.config.ts",
-  "doctor.config.mts",
-  "doctor.config.cts",
-  "doctor.config.js",
-  "doctor.config.mjs",
-  "doctor.config.cjs",
-  "doctor.config.json",
-  "doctor.config.jsonc",
-  "react-doctor.config.json",
-  ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
-  "nx.json",
-  ".oxlintrc.json",
-  ".eslintrc.json",
-  "pnpm-lock.yaml",
-  "package-lock.json",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  ".gitignore",
-  ...LINT_IGNORE_STYLE_FILENAMES,
-  LINT_LINGUIST_FILENAME,
-] as const;
-
 export const CANONICAL_GITHUB_URL = "https://github.com/millionco/react-doctor";
 
 export const CANONICAL_DISCORD_URL = "https://react.doctor/discord";
@@ -960,7 +900,7 @@ export const FILE_LINT_CACHE_MAX_FILE_COUNT = 50_000;
 // unchanged file. Shares the file cache's bucket/file caps.
 // Bumped to 3 with the same parser-diagnostic compatibility change, and to 4
 // when probes became an interned per-bucket table referenced by id.
-export const SIDECAR_LINT_CACHE_SCHEMA_VERSION = 5;
+export const SIDECAR_LINT_CACHE_SCHEMA_VERSION = 6;
 
 export const SIDECAR_LINT_CACHE_FILENAME = "sidecar-lint-cache.json";
 

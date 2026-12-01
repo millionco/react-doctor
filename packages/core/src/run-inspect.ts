@@ -88,7 +88,7 @@ interface SupplyChainForkResult {
   readonly timedOut: boolean;
 }
 
-const NO_HOOKS: Required<InspectHooks<never>> = {
+const NO_HOOKS: Required<Pick<InspectHooks<never>, "beforeLint" | "afterLint">> = {
   beforeLint: () => Effect.void,
   afterLint: () => Effect.void,
 };
@@ -663,6 +663,8 @@ export const runInspect = <HooksR = never>(
         project,
         includePaths: lintIncludePaths ?? undefined,
         precomputedSourceFiles: precomputedLintSourceFiles,
+        reactStateProviderScope: input.reactStateProviderScope,
+        onReactStateProviderSnapshot: hooks.onReactStateProviderSnapshot,
         nodeBinaryPath: input.nodeBinaryPath,
         customRulesOnly: input.customRulesOnly,
         respectInlineDisables: input.respectInlineDisables,

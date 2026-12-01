@@ -26,7 +26,7 @@ const memberIsMutated = (member: EsTreeNode): boolean => {
   );
 };
 
-const namespaceHasMemberMutation = (
+export const hasGlobalNamespaceMemberMutation = (
   namespaceName: string | null,
   scopes: ScopeAnalysis,
   memberName?: string,
@@ -175,7 +175,7 @@ export const isProvenUnmodifiedGlobalNamespaceReference = (
   (namespaceName === null
     ? isProvenGlobalObjectReference(expression, scopes)
     : isProvenGlobalNamespaceReference(expression, namespaceName, scopes)) &&
-  !namespaceHasMemberMutation(namespaceName, scopes, memberName, considerEscapes);
+  !hasGlobalNamespaceMemberMutation(namespaceName, scopes, memberName, considerEscapes);
 
 export const isGlobalNamespaceUnmodified = (name: string, scopes: ScopeAnalysis): boolean =>
-  !namespaceHasMemberMutation(name, scopes, undefined, true);
+  !hasGlobalNamespaceMemberMutation(name, scopes, undefined, true);

@@ -26,6 +26,7 @@ import { hasGlobalIdentifierWriteBefore } from "../../utils/has-global-identifie
 import { hasRuntimeValueBinding } from "../../utils/has-runtime-value-binding.js";
 import { NATIVE_INTERVAL_OBSERVER_CONSTRUCTION_COUNT } from "./utils/native-interval-observer/constants.js";
 import { hasReturnedMotionScrollDisposer } from "./utils/has-returned-motion-scroll-disposer.js";
+import { isClosedLocalMatchMediaCall } from "./utils/is-closed-local-match-media-call.js";
 import { isLayerLifecycleCallback } from "../../utils/is-layer-lifecycle-callback.js";
 import { nodeDominatesNode } from "../../utils/node-dominates-node.js";
 
@@ -1627,7 +1628,7 @@ const isProvenMediaQueryListExpression = (
       resolveNamedAliases: true,
     })
   ) {
-    return false;
+    return isClosedLocalMatchMediaCall(unwrappedExpression, context.scopes);
   }
   const factory = getEffectCallback(unwrappedExpression, context.scopes);
   return Boolean(

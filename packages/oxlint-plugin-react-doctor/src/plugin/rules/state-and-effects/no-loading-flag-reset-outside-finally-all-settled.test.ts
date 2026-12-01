@@ -283,3 +283,121 @@ describe("closed Promise.allSettled array evaluation", () => {
     expect(result.diagnostics).toHaveLength(diagnostics);
   });
 });
+
+describe("an immediately awaited private Promise.allSettled input array", () => {
+  const nativeTasks = 'const tasks = [Promise.resolve(42), Promise.reject("unavailable")];';
+
+  it.each([
+    {
+      name: "stock Promise factories",
+      body: nativeTasks + " await Promise.allSettled(tasks);",
+      diagnostics: 0,
+    },
+    {
+      name: "closed local async tasks",
+      body: 'const read = async () => 42; const tasks = [read(), (async () => { throw "unavailable"; })()]; await Promise.allSettled(tasks);',
+      diagnostics: 0,
+    },
+    {
+      name: "a quoted allSettled member",
+      body: nativeTasks + ' await Promise["allSettled"](tasks);',
+      diagnostics: 0,
+    },
+    {
+      name: "a static template allSettled member",
+      body: nativeTasks + " await Promise[`allSettled`](tasks);",
+      diagnostics: 0,
+    },
+    {
+      name: "creation and await inside the same try region",
+      body:
+        "try { " +
+        nativeTasks +
+        " await Promise.allSettled(tasks); } catch (error) { throw error; }",
+      diagnostics: 0,
+    },
+    {
+      name: "a synchronous task factory",
+      body: "const tasks = [createTask()]; await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "an unproved task constructor",
+      body: "const tasks = [new WorkItem()]; await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "an array observed before the await",
+      body: nativeTasks + " observe(tasks); await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "a separate await between creation and consumption",
+      body: nativeTasks + " await pause(); await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "a shared iterator",
+      body:
+        nativeTasks +
+        " const iterator = tasks.values(); iterator.next(); await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "an initializer outside the try region",
+      body:
+        nativeTasks + " try { await Promise.allSettled(tasks); } catch (error) { throw error; }",
+      diagnostics: 1,
+    },
+    {
+      name: "an inline type import with possible runtime module effects",
+      prefix: 'import { type Limits } from "./other.js";',
+      body: nativeTasks + " await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "an inline type re-export with possible runtime module effects",
+      prefix: 'export { type Limits } from "./other.js";',
+      body: nativeTasks + " await Promise.allSettled(tasks);",
+      diagnostics: 1,
+    },
+    {
+      name: "an erased declaration-level type import",
+      prefix: 'import type { Limits } from "./other.js";',
+      body: nativeTasks + " await Promise.allSettled(tasks);",
+      diagnostics: 0,
+    },
+    {
+      name: "an erased declaration-level type re-export",
+      prefix: 'export type { Limits } from "./other.js";',
+      body: nativeTasks + " await Promise.allSettled(tasks);",
+      diagnostics: 0,
+    },
+    {
+      name: "the already admitted React module as an inline type dependency",
+      prefix: 'import { type ReactNode } from "react";',
+      body: nativeTasks + " await Promise.allSettled(tasks);",
+      diagnostics: 0,
+    },
+    {
+      name: "an existing finally reset",
+      body: "try { const tasks = [createTask()]; await Promise.allSettled(tasks); } finally { setLoading(false); }",
+      diagnostics: 0,
+    },
+  ])("checks $name", ({ body, diagnostics, prefix = "" }) => {
+    const source = `import { useState } from "react";
+      ${prefix}
+      export const Panel = () => {
+        const [loading, setLoading] = useState(false);
+        const run = async () => {
+          setLoading(true);
+          ${body}
+          setLoading(false);
+        };
+        return <button disabled={loading} onClick={run}>Refresh</button>;
+      };`;
+    const result = runRule(noLoadingFlagResetOutsideFinally, source, { forceJsx: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(diagnostics);
+  });
+});

@@ -37,6 +37,10 @@ import {
   hasAlternateInstalledReactProvider,
   hasStockBatchedReactDomClient,
 } from "./utils/has-alternate-installed-react-provider.js";
+import {
+  hasNamedMemoRefGetterImports,
+  mayUseMemoRefGetterProvider,
+} from "./utils/react-state-provider-snapshot.js";
 import { hasConfiguredReactImportOverride } from "./utils/has-configured-react-import-override.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
@@ -483,6 +487,13 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
 
 const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) => {
   collectForwardedHookDependencies(input);
+  if (
+    mayUseMemoRefGetterProvider(input.sourceText) &&
+    hasNamedMemoRefGetterImports(input.staticImports)
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    hasAlternateInstalledReactProvider(input.absoluteFilePath);
+  }
   if (!input.sourceText.includes("useEffect") && !input.sourceText.includes("\\u")) return;
   const program = input.getProgram();
   attachParentReferences(program);

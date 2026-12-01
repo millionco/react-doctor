@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
+  mayUseMemoRefGetterProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import { SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES } from "./constants.js";
@@ -102,7 +103,11 @@ export const createCrossFileClosureSnapshot = (
       )
         continue;
       const ruleIds = ["rules-of-hooks", "no-pass-live-state-to-parent"];
-      if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {
+      if (
+        sourceText.includes("useEffect") ||
+        sourceText.includes("\\u") ||
+        mayUseMemoRefGetterProvider(sourceText)
+      ) {
         ruleIds.push("exhaustive-deps");
       }
       // Module specifiers can spell "node:timers" with JavaScript escapes.

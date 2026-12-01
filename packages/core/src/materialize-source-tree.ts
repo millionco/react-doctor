@@ -1,6 +1,7 @@
 import {
   hasAlternateInstalledReactProvider,
   hasConfiguredReactImportOverrideAbove,
+  hasNamedMemoRefGetterImports,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
@@ -25,6 +26,7 @@ const mayUseNamedReactStateProvider = (filename: string, source: string): boolea
     const parsed = parseSync(filename, source);
     return (
       parsed.errors.some((error) => error.severity === "Error") ||
+      hasNamedMemoRefGetterImports(parsed.module.staticImports) ||
       parsed.module.staticImports.some(
         (entry) =>
           entry.moduleRequest.value === "react" &&

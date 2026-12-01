@@ -1,3 +1,4 @@
+import type { StaticImport } from "oxc-parser";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getReactDoctorOptionalStringArraySetting } from "./get-react-doctor-setting.js";
@@ -31,8 +32,27 @@ const hasStockReactProvider = (
     scope?.omittedRuntimeConfigs,
   ) && !hasAlternateInstalledReactProvider(filename, "react", scope?.rootDirectory);
 
+const MEMO_REF_GETTER_HOOKS = ["useRef", "useMemo", "useCallback"];
+
+export const mayUseMemoRefGetterProvider = (source: string): boolean =>
+  source.includes("import") &&
+  (source.includes("\\") || MEMO_REF_GETTER_HOOKS.every((name) => source.includes(name)));
+
+export const hasNamedMemoRefGetterImports = (
+  staticImports: ReadonlyArray<StaticImport>,
+): boolean => {
+  const named = new Set<string>();
+  for (const entry of staticImports) {
+    if (entry.moduleRequest.value !== "react") continue;
+    for (const binding of entry.entries) {
+      if (!binding.isType && binding.importName.name) named.add(binding.importName.name);
+    }
+  }
+  return MEMO_REF_GETTER_HOOKS.every((name) => named.has(name));
+};
+
 export const mayUseReactStateProvider = (source: string): boolean =>
-  source.includes("import") && (source.includes("useState") || source.includes("\\"));
+  (source.includes("import") && source.includes("useState")) || mayUseMemoRefGetterProvider(source);
 
 export const captureReactStateProviderSnapshot = (
   rootDirectory: string,
@@ -65,13 +85,19 @@ export const isCurrentReactStateProviderSnapshot = (
 
 const stockFileSets = new WeakMap<ReadonlyArray<string>, ReadonlySet<string>>();
 
-export const hasStockReactStateProvider = (context: RuleContext): boolean => {
+export const hasStockReactStateProvider = (
+  context: RuleContext,
+  options?: { readonly refreshLiveManifestCaches?: boolean },
+): boolean => {
   const stockFiles = getReactDoctorOptionalStringArraySetting(
     context.settings,
     REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
   );
   // Standalone Oxlint and ESLint runs resolve the provider when the rule runs.
-  if (stockFiles === undefined) return hasStockReactProvider(context.filename);
+  if (stockFiles === undefined) {
+    if (options?.refreshLiveManifestCaches) resetManifestCaches();
+    return hasStockReactProvider(context.filename);
+  }
   if (!context.filename) return false;
   let stockFileSet = stockFileSets.get(stockFiles);
   if (stockFileSet === undefined) {

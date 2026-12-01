@@ -89,14 +89,31 @@ describe("materializeSourceTree", () => {
     }
   });
 
-  it.each([
-    { selected: true, outerConfiguration: false, repositoryRoot: false, expectsUnverified: false },
-    { selected: true, outerConfiguration: true, repositoryRoot: false, expectsUnverified: true },
-    { selected: true, outerConfiguration: true, repositoryRoot: true, expectsUnverified: false },
-    { selected: false, outerConfiguration: false, repositoryRoot: false, expectsUnverified: true },
-  ])(
-    "keeps the selected React import provider explicitly unverified when configuration is missing or inherited",
-    async ({ selected, outerConfiguration, repositoryRoot, expectsUnverified }) => {
+  it.each(
+    [
+      {
+        selected: true,
+        outerConfiguration: false,
+        repositoryRoot: false,
+        expectsUnverified: false,
+      },
+      { selected: true, outerConfiguration: true, repositoryRoot: false, expectsUnverified: true },
+      { selected: true, outerConfiguration: true, repositoryRoot: true, expectsUnverified: false },
+      {
+        selected: false,
+        outerConfiguration: false,
+        repositoryRoot: false,
+        expectsUnverified: true,
+      },
+    ].flatMap((fixture) =>
+      [
+        'import { useState } from "react";',
+        'import { useMemo, useRef, useCallback } from "react";',
+      ].map((source) => ({ ...fixture, source })),
+    ),
+  )(
+    "keeps selected React provider certainty for $source (selected: $selected, inherited: $outerConfiguration, boundary: $repositoryRoot)",
+    async ({ selected, outerConfiguration, repositoryRoot, expectsUnverified, source }) => {
       const project = path.join(directory, "packages", "app");
       fs.mkdirSync(path.join(project, "src"), { recursive: true });
       fs.mkdirSync(path.join(directory, ".git"));
@@ -114,7 +131,7 @@ describe("materializeSourceTree", () => {
           directory: project,
           files: ["src/app.tsx"],
           tempDirectory,
-          readContent: () => Effect.succeed('import { useState } from "react";\n'),
+          readContent: () => Effect.succeed(source + "\n"),
           readSnapshotConfig: (paths) => {
             expect(paths.has("package.json")).toBe(true);
             expect(paths.has("src/tsconfig.json")).toBe(true);

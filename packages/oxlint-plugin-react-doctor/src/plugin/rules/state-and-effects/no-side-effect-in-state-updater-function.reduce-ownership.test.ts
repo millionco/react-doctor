@@ -19,6 +19,8 @@ const localReduce = `
   }
 `;
 
+const localReduceRight = localReduce.replace(".reduce<", ".reduceRight<");
+
 const cases = [
   { name: "own-key literal seed", source: localReduce, keep: 0 },
   {
@@ -183,6 +185,128 @@ const cases = [
   {
     name: "dynamic code",
     source: localReduce.replace("const edits =", 'eval("ordinaryStat = 1"); const edits ='),
+    keep: 2,
+  },
+  {
+    name: "private reverse reducer and immediately returned result",
+    source: localReduceRight,
+    keep: 0,
+  },
+  {
+    name: "static bracket reverse reducer",
+    source: localReduceRight.replace(".reduceRight<", '["reduceRight"]<'),
+    keep: 0,
+  },
+  {
+    name: "replaced reverse reducer on the array prototype",
+    source: localReduceRight.replace(
+      "export function",
+      "const replacement = { count: 0, spare: 0 }; Array.prototype.reduceRight = () => replacement; export function",
+    ),
+    keep: 2,
+  },
+  {
+    name: "reverse reducer result aliases before the write",
+    source: localReduceRight.replace("result.spare = 3;", "publish(result); result.spare = 3;"),
+    keep: 2,
+  },
+  {
+    name: "reverse reducer returns the previous record after writing the result",
+    source: localReduceRight.replace("return result;", "return previous;"),
+    keep: 0,
+  },
+  {
+    name: "reverse reducer with repeated result writes",
+    source: localReduceRight.replace("result.spare = 3;", "result.spare = 3; result.spare = 4;"),
+    keep: 0,
+  },
+  {
+    name: "reverse reducer with a hole in the literal receiver",
+    source: localReduceRight.replace(
+      '[{ key: "count", amount: 2 }]',
+      '[, { key: "count", amount: 2 }]',
+    ),
+    keep: 2,
+  },
+  {
+    name: "reverse reducer with runtime-computed record key",
+    source: localReduceRight.replace('key: "count"', "key: readKey()"),
+    keep: 2,
+  },
+  {
+    name: "reverse reducer returned directly without another write",
+    source: localReduceRight.replace("result.spare = 3;", ""),
+    keep: 0,
+  },
+  {
+    name: "cancelled reverse result with no shared writes",
+    source: localReduceRight.replace("return result;", ""),
+    keep: 0,
+  },
+  {
+    name: "forward reducer with repeated private own writes",
+    source: localReduce.replace("result.spare = 3;", "result.spare = 3; result.spare = 4;"),
+    keep: 0,
+  },
+  {
+    name: "reverse reducer shares an updater with a previous-state write before reduction",
+    source: localReduceRight.replace("const edits =", "previous.count = 5; const edits ="),
+    keep: 2,
+  },
+  {
+    name: "reverse reducer shares an updater with a previous-state write after reduction",
+    source: localReduceRight.replace("result.spare = 3;", "previous.count = 5;"),
+    keep: 1,
+  },
+  {
+    name: "legacy prototype accessor makes the reverse method uncertain",
+    source: localReduceRight.replace(
+      "export function",
+      'const methods = [].__lookupGetter__("__proto__")!.call([]); methods.reduceRight = () => ({ count: 0, spare: 0 }); export function',
+    ),
+    keep: 2,
+  },
+  {
+    name: "repeated forward writes share an updater with an earlier previous-state write",
+    source: localReduce
+      .replace("const edits =", "previous.count = 5; const edits =")
+      .replace("result.spare = 3;", "result.spare = 3; result.spare = 4;"),
+    keep: 2,
+  },
+  {
+    name: "repeated forward writes share an updater with a later previous-state write",
+    source: localReduce
+      .replace("result.spare = 3;", "result.spare = 3; result.spare = 4;")
+      .replace("return result;", "previous.count = 5; return result;"),
+    keep: 2,
+  },
+  {
+    name: "literal default preserves private reverse reducer ownership",
+    source: localReduceRight.replace("previous =>", "(previous = null) =>"),
+    keep: 0,
+  },
+  {
+    name: "an executable default can write shared state before the reverse reducer",
+    source: localReduceRight
+      .replace("export function", "const outside = { count: 1 }; export function")
+      .replace("previous =>", "(previous = (outside.count = 7)) =>"),
+    keep: 2,
+  },
+  {
+    name: "a destructured state parameter can read a getter before the reverse reducer",
+    source: localReduceRight.replace("previous =>", "({ count }) =>"),
+    keep: 2,
+  },
+  {
+    name: "an asynchronous updater can observe a returned thenable",
+    source: localReduceRight
+      .replace("previous =>", "async previous =>")
+      .replace("return result;", "return previous;"),
+    keep: 2,
+  },
+  {
+    name: "a reverse updater can observe an unresolved returned name",
+    source: localReduceRight.replace("return result;", "return sharedValue;"),
     keep: 2,
   },
 ];

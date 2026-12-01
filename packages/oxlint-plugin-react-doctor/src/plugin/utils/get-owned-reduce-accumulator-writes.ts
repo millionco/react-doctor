@@ -19,12 +19,18 @@ interface LiteralRecord {
 interface ReduceWriteProof {
   readonly write: EsTreeNodeOfType<"AssignmentExpression">;
   readonly seed: LiteralRecord;
+  readonly method: "reduce" | "reduceRight";
+  readonly receiver: EsTreeNodeOfType<"ArrayExpression">;
 }
 
 const NATIVE_ARRAY_OBSERVERS = new Set([
   "Array",
   "Object",
   "Reflect",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
   "Symbol",
   "Function",
   "eval",
@@ -193,11 +199,12 @@ const proveReduceWrite = (
     call.optional ||
     call.arguments.length !== 2 ||
     !isNodeOfType(callee, "MemberExpression") ||
-    callee.optional ||
-    getStaticPropertyName(callee) !== "reduce"
+    callee.optional
   ) {
     return null;
   }
+  const method = getStaticPropertyName(callee);
+  if (method !== "reduce" && method !== "reduceRight") return null;
   const receiver = readPrivateArray(callee.object, statement, scopes);
   if (!receiver?.elements.length) return null;
   const records = receiver.elements.map((element) => readLiteralRecord(element ?? undefined));
@@ -264,45 +271,75 @@ const proveReduceWrite = (
   ) {
     return null;
   }
-  return { write, seed };
+  return { write, seed, method, receiver };
 };
 
-const getPrivateResultWrite = (
+const getPrivateResultWrites = (
   result: EsTreeNodeOfType<"Identifier">,
-  statement: EsTreeNode | undefined,
-  terminal: EsTreeNode | undefined,
+  statements: ReadonlyArray<EsTreeNode>,
+  start: number,
   seed: LiteralRecord,
   scopes: ScopeAnalysis,
-): EsTreeNodeOfType<"AssignmentExpression"> | null => {
-  const write = getAssignment(statement);
-  if (!write || !isPrimitiveLiteral(stripParenExpression(write.right))) return null;
-  const target = stripParenExpression(write.left);
-  if (!isNodeOfType(target, "MemberExpression") || !isNodeOfType(target.object, "Identifier"))
-    return null;
+  requireClosedUpdater: boolean,
+  hasClosedPrefix: boolean,
+): ReadonlyArray<EsTreeNodeOfType<"AssignmentExpression">> | null => {
   const binding = scopes.symbolFor(result);
-  const key = getStaticPropertyName(target);
+  if (!binding) return null;
+  const writes: Array<EsTreeNodeOfType<"AssignmentExpression">> = [];
+  const allowedReferences = new Set<EsTreeNode>();
+  for (let index = start; index < statements.length; index++) {
+    const write = getAssignment(statements[index]);
+    if (!write || !isPrimitiveLiteral(stripParenExpression(write.right))) break;
+    const target = stripParenExpression(write.left);
+    if (
+      !isNodeOfType(target, "MemberExpression") ||
+      !isNodeOfType(target.object, "Identifier") ||
+      scopes.symbolFor(target.object) !== binding
+    ) {
+      break;
+    }
+    const key = getStaticPropertyName(target);
+    if (
+      key === null ||
+      PROTOTYPE_KEYS.has(key) ||
+      (!seed.hasNullPrototype && !seed.entries.has(key))
+    )
+      break;
+    writes.push(write);
+    allowedReferences.add(target.object);
+  }
+  if (!requireClosedUpdater && writes.length === 0) return null;
+
+  const terminalIndex = start + writes.length;
+  const terminal = statements[terminalIndex];
   const returned =
     isNodeOfType(terminal, "ReturnStatement") && terminal.argument
       ? stripParenExpression(terminal.argument)
       : null;
   const returnedBinding = isNodeOfType(returned, "Identifier") ? scopes.symbolFor(returned) : null;
-  const returnsResult = Boolean(binding && returnedBinding === binding);
   if (
-    !binding ||
-    scopes.symbolFor(target.object) !== binding ||
-    binding.references.length !== (returnsResult ? 2 : 1) ||
-    binding.references.some(
-      ({ identifier, flag }) =>
-        flag !== "read" || (identifier !== target.object && identifier !== returned),
-    ) ||
-    !hasCompleteSymbolReferences(binding, scopes.rootScope.node, scopes) ||
-    key === null ||
-    PROTOTYPE_KEYS.has(key) ||
-    (!seed.hasNullPrototype && !seed.entries.has(key))
+    (requireClosedUpdater || writes.length > 1) &&
+    (!hasClosedPrefix ||
+      (terminal &&
+        (!isNodeOfType(terminal, "ReturnStatement") ||
+          terminalIndex !== statements.length - 1 ||
+          (returned && !returnedBinding && !isPrimitiveLiteral(returned)))))
   ) {
     return null;
   }
-  return write;
+  if (returned && returnedBinding === binding) {
+    allowedReferences.add(returned);
+  }
+  if (
+    binding.references.length !== allowedReferences.size ||
+    binding.references.some(
+      ({ identifier, flag }) => flag !== "read" || !allowedReferences.has(identifier),
+    ) ||
+    !hasCompleteSymbolReferences(binding, scopes.rootScope.node, scopes)
+  ) {
+    return null;
+  }
+  return writes;
 };
 
 export const getOwnedReduceAccumulatorWrites = (
@@ -311,6 +348,16 @@ export const getOwnedReduceAccumulatorWrites = (
 ): ReadonlySet<EsTreeNode> => {
   const writes = new Set<EsTreeNode>();
   if (!isFunctionLike(updater) || !isNodeOfType(updater.body, "BlockStatement")) return writes;
+  const hasClosedActivation =
+    !updater.async &&
+    (isNodeOfType(updater, "ArrowFunctionExpression") || !updater.generator) &&
+    updater.params.every(
+      (parameter) =>
+        isNodeOfType(parameter, "Identifier") ||
+        (isNodeOfType(parameter, "AssignmentPattern") &&
+          isNodeOfType(parameter.left, "Identifier") &&
+          isPrimitiveLiteral(stripParenExpression(parameter.right))),
+    );
   const statements = updater.body.body;
   for (const [index, statement] of statements.entries()) {
     if (!isNodeOfType(statement, "VariableDeclaration") || statement.kind !== "const") continue;
@@ -321,15 +368,27 @@ export const getOwnedReduceAccumulatorWrites = (
     if (!isNodeOfType(call, "CallExpression")) continue;
     const proof = proveReduceWrite(call, statement, scopes);
     if (!proof) continue;
-    writes.add(proof.write);
-    const resultWrite = getPrivateResultWrite(
+    const isReverse = proof.method === "reduceRight";
+    const receiverDeclaration = findTransparentExpressionRoot(proof.receiver).parent?.parent;
+    const hasClosedPrefix =
+      hasClosedActivation &&
+      (index === 0 ||
+        (index === 1 &&
+          receiverDeclaration === statements[0] &&
+          isNodeOfType(receiverDeclaration, "VariableDeclaration") &&
+          receiverDeclaration.declarations.length === 1));
+    const resultWrites = getPrivateResultWrites(
       declaration.id,
-      statements[index + 1],
-      statements[index + 2],
+      statements,
+      index + 1,
       proof.seed,
       scopes,
+      isReverse,
+      hasClosedPrefix,
     );
-    if (resultWrite) writes.add(resultWrite);
+    if (isReverse && !resultWrites) continue;
+    writes.add(proof.write);
+    for (const resultWrite of resultWrites ?? []) writes.add(resultWrite);
   }
   return writes;
 };

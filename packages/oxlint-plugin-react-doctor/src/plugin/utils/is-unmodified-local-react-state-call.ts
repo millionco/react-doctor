@@ -45,6 +45,7 @@ const PROVIDER_GLOBAL_NAMES = new Set([
 
 interface LocalReactStateCallOptions {
   readonly allowNumericDataAccess?: boolean;
+  readonly readonlyStateIndexAccess?: EsTreeNode | null;
   readonly allowFiniteCharacterMapLookup?: boolean;
   readonly propTypesObjectValidator?: (node: EsTreeNode) => boolean;
   readonly propTypesObjectValidatorGeneration?: number;
@@ -191,7 +192,8 @@ export const isUnmodifiedLocalReactStateCall = (
     finiteCharacterMapHazards.set(allowFiniteCharacterMapLookup, hazardsByValidator);
   }
   const shouldCacheProviderHazard =
-    !options.propTypesObjectValidator || options.propTypesObjectValidatorGeneration !== undefined;
+    !options.readonlyStateIndexAccess &&
+    (!options.propTypesObjectValidator || options.propTypesObjectValidatorGeneration !== undefined);
   const cachedHazard = shouldCacheProviderHazard
     ? hazardsByValidator.get(options.propTypesObjectValidator)
     : undefined;
@@ -275,6 +277,7 @@ export const isUnmodifiedLocalReactStateCall = (
         allowConstTemplateLiteral: true,
         stringifyNonStringLiterals: true,
       }) === null &&
+      child !== options.readonlyStateIndexAccess &&
       !(options.allowNumericDataAccess && isNumericDataMemberAccess(child, scopes)) &&
       !(options.allowFiniteCharacterMapLookup && isFiniteCharacterMapLookup(child, scopes))
     ) {

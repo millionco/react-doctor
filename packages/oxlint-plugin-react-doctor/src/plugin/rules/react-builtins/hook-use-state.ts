@@ -8,10 +8,13 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { isBindingAssignmentTarget } from "../../utils/is-binding-assignment-target.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
+import { shouldUseCuratedPortBehavior } from "../../utils/should-use-curated-port-behavior.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isReactFunctionCall } from "../../utils/is-react-function-call.js";
 import { isUnmodifiedLocalReactStateCall } from "../../utils/is-unmodified-local-react-state-call.js";
 import { walkAst } from "../../utils/walk-ast.js";
+import { getReadonlyStateIndexAccess } from "./utils/get-readonly-state-index-access.js";
 
 const REQUIRE_DESTRUCTURE_MESSAGE =
   "`useState` should be destructured as `[value, setValue]` so readers can see the state value and setter together.";
@@ -88,6 +91,7 @@ export const hookUseState = defineRule({
     const propTypesObjectValidator = hasPropTypesDefaultImport
       ? (node: EsTreeNode): boolean => isPropTypesObjectValidatorReference(node, context)
       : undefined;
+    const allowValueOnlyState = shouldUseCuratedPortBehavior(context.settings);
 
     return {
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
@@ -105,7 +109,16 @@ export const hookUseState = defineRule({
         ) {
           return;
         }
-        const parent = node.parent;
+        const readonlyStateIndexAccess =
+          allowValueOnlyState &&
+          isNodeOfType(expressionParent, "VariableDeclarator") &&
+          expressionParent.init === expressionRoot &&
+          isNodeOfType(expressionParent.id, "ArrayPattern") &&
+          expressionParent.id.elements.length === VALUE_ONLY_STATE_TUPLE_LENGTH &&
+          isDirectNamedReactHookCall(node, "useState", context.scopes)
+            ? getReadonlyStateIndexAccess(node, context.scopes)
+            : null;
+        const parent = readonlyStateIndexAccess ? expressionParent : node.parent;
         if (!parent) return;
         if (!isNodeOfType(parent, "VariableDeclarator")) {
           context.report({ node, message: REQUIRE_DESTRUCTURE_MESSAGE });
@@ -143,7 +156,9 @@ export const hookUseState = defineRule({
             !hasBindingWrite &&
             isNodeOfType(parent.parent, "VariableDeclaration") &&
             parent.parent.kind === "const" &&
-            (isUnmodifiedLocalReactStateCall(node, context.scopes) ||
+            (isUnmodifiedLocalReactStateCall(node, context.scopes, {
+              readonlyStateIndexAccess,
+            }) ||
               (hasRefNotificationReactCall(node, "useState", context, {
                 allowNativeWindowEventListeners: true,
                 propTypesObjectValidator,

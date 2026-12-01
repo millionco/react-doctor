@@ -638,7 +638,9 @@ export const createScanResultCache = (
         return;
       }
       const mirroredLoadingProviderStamp = validateLoadingProviders
-        ? resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles)
+        ? resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles, {
+            checkImportedHostYield: true,
+          })
         : undefined;
       if (mirroredLoadingProviderStamp === null) return;
       const observerProviderDirectories = collectObserverProviderDirectories(payload);

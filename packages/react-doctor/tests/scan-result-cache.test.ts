@@ -822,6 +822,7 @@ export function useUpdates() {
       createScanResultCache(projectDirectory, true).store(key, {
         ...basePayload(projectDirectory),
         analyzedFiles: ["src/App.tsx"],
+        jsxRuntimeConfigSnapshot: [],
       });
       expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
 
@@ -882,6 +883,49 @@ export function useUpdates() {
         expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
       },
     );
+
+    it("does not replay lint when an ignored host-yield provider changes", async () => {
+      const provider = "src/yield-to-host.ts";
+      const projectDirectory = setupReactProject(tempDirectory, "imported-host-yield", {
+        files: {
+          ".gitignore": `/${provider}\n`,
+          "src/App.tsx": `
+            import { yieldToHost } from "./yield-to-host";
+            export const App = () => null;
+            export const run = async (items: string[]) => {
+              for (const item of items) {
+                await yieldToHost();
+                consume(item);
+              }
+            };
+          `,
+          [provider]: `
+            export async function yieldToHost(delay = 0) {
+              await new Promise((resolve) => {
+                setTimeout(() => resolve(), delay);
+              });
+            }
+          `,
+        },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const options = baseOptions({ lint: true });
+      const key = await cacheKey(projectDirectory, options);
+      expect(key).not.toBeNull();
+      if (key === null) return;
+
+      const payload = basePayload(projectDirectory, {
+        analyzedFiles: ["src/App.tsx"],
+        jsxRuntimeConfigSnapshot: [],
+      });
+      createScanResultCache(projectDirectory, true).store(key, payload);
+      fs.writeFileSync(
+        path.join(projectDirectory, provider),
+        "export const yieldToHost = () => Promise.resolve();\n",
+      );
+      expect(await cacheKey(projectDirectory, options)).toBe(key);
+      expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+    });
 
     it("misses when the manifest content changed since the payload was stored", async () => {
       const projectDirectory = setupReactProject(tempDirectory, "manifest-drift", {

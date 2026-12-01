@@ -2,6 +2,7 @@ import { flattenLogicalAndChain } from "../../utils/flatten-logical-and-chain.js
 import { hasClosedLocalCallableListenerRegistration } from "../../utils/has-closed-local-callable-listener-registration.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { hasOwnedDocumentListenerPair } from "../../utils/has-owned-document-listener-pair.js";
 import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { isStableLogicalReceiver } from "../../utils/is-stable-logical-receiver.js";
 import { hasStableLogicalDataProperty } from "../../utils/has-stable-logical-data-property.js";
@@ -11540,6 +11541,13 @@ const hasGuaranteedRefOwnedUnmountCleanup = (
 ): boolean => {
   const componentFunction = findEnclosingFunction(retainedFunction);
   if (!componentFunction || !isFunctionLike(componentFunction)) return false;
+  if (
+    usage.kind === "subscribe" &&
+    usage.registrationVerbName === "addEventListener" &&
+    usage.receiverKey === "global:document" &&
+    hasOwnedDocumentListenerPair(retainedFunction, usage.node, context)
+  )
+    return true;
   let effectCallsByComponent = COMPONENT_EFFECT_CALLS_CACHE.get(context);
   if (!effectCallsByComponent) {
     effectCallsByComponent = new WeakMap();

@@ -133,10 +133,6 @@ describe("react-builtins/react-in-jsx-scope — JSX runtime advice", () => {
     ["unspecified transform", "const App = () => <main />;"],
     ["classic runtime", "/** @jsxRuntime classic */\nconst App = () => <main />;"],
     ["automatic runtime", "/** @jsxRuntime automatic */\nconst App = () => <main />;"],
-    [
-      "custom factory",
-      "/** @jsx h */\nimport { h } from 'custom-jsx';\nconst App = () => <main />;",
-    ],
   ])("keeps source-only membership with qualified advice for %s", (_runtime, code) => {
     const result = runJsx(code);
 

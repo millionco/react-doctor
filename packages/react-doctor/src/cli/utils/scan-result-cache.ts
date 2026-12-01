@@ -23,6 +23,7 @@ import {
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
 import { canUseWorkspaceIndependentScanCache } from "./can-use-workspace-independent-scan-cache.js";
+import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
 import { decodeCachedScanPayload, type CachedScanPayload } from "./scan-result-cache-payload.js";
 import type { ResolvedInspectOptions } from "../../inspect-options.js";
@@ -547,6 +548,14 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
       return describesThisProject ? payload : null;
     },
     store: (key, payload) => {
+      if (
+        hasUnfingerprintableStencilLintInput(
+          projectDirectory,
+          payload.analyzedFiles ?? payload.scannedFilePaths,
+        )
+      ) {
+        return;
+      }
       entries.set(key, {
         key,
         createdAtMs: Date.now(),

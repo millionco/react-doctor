@@ -30,6 +30,7 @@ interface CompleteScanResultCacheInput {
   readonly payload: CachedScanPayload;
   readonly scanMode: RenderAndRecordScanInput["scanMode"];
   readonly baselineDegraded: boolean;
+  readonly hasUnfingerprintableBaseLintInput: boolean;
   readonly cacheStats: Partial<InspectExecutionCacheStats>;
 }
 
@@ -83,7 +84,8 @@ export const createScanResultCacheLifecycle = async (
         cacheKey !== null &&
         scanResultCache !== null &&
         shouldStoreScanPayload(completion.payload) &&
-        !completion.baselineDegraded
+        !completion.baselineDegraded &&
+        !completion.hasUnfingerprintableBaseLintInput
       ) {
         scanResultCache.store(cacheKey, completion.payload);
       }

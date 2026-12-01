@@ -27,6 +27,7 @@ import {
   mayUseGuardedRefCallback,
   mayUseReturnedMemoListenerCleanup,
   mayUseSharedWindowTimeoutCleanup,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -716,6 +717,17 @@ export const collectCrossFileDependencyProbes = (input: {
       return program;
     };
   } catch {
+    return null;
+  }
+
+  // The sidecar's existence/content trace cannot revalidate physical provider selection.
+  if (
+    input.ruleIds.includes("effect-needs-cleanup") &&
+    mayUseQualifiedSharedWindowTimeoutCleanup(input.sourceText) &&
+    flattenImportEntries(staticImports).some(
+      ({ source, exportedName }) => source === "react-dom/client" && exportedName === "createRoot",
+    )
+  ) {
     return null;
   }
 

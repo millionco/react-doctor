@@ -110,16 +110,13 @@ const hasManifestOverride = (
   );
 };
 
-export const hasConfiguredReactImportOverride = (
-  filename: string | undefined,
+export const hasConfiguredReactImportOverrideFromDirectory = (
+  startDirectory: string,
   additionalSource?: string,
   checkJsxFactory = false,
   checkTestProviders = false,
 ): boolean => {
-  if (!filename || !path.isAbsolute(filename)) return false;
-  const packageDirectory = findNearestPackageDirectory(filename);
-  if (!packageDirectory) return false;
-  // HACK: a Vite config may replace React through its resolver without changing the import.
+  // A Vite config may replace React through its resolver without changing the import.
   const rejectUnreadableConfig = MOTION_SCROLL_IMPORT_SOURCES.some(
     (source) => source === additionalSource,
   );
@@ -136,7 +133,7 @@ export const hasConfiguredReactImportOverride = (
         ...(rejectUnreadableConfig ? MOTION_PROVIDER_CONFIG_FILENAMES : []),
       ]
     : runtimeFilenames;
-  let directory = additionalSource === undefined ? packageDirectory : path.dirname(filename);
+  let directory = startDirectory;
   while (true) {
     if (
       hasConfiguredTsconfigImportResolution(
@@ -173,6 +170,23 @@ export const hasConfiguredReactImportOverride = (
     if (fs.existsSync(repositoryBoundary)) return false;
     directory = parent;
   }
+};
+
+export const hasConfiguredReactImportOverride = (
+  filename: string | undefined,
+  additionalSource?: string,
+  checkJsxFactory = false,
+  checkTestProviders = false,
+): boolean => {
+  if (!filename || !path.isAbsolute(filename)) return false;
+  const packageDirectory = findNearestPackageDirectory(filename);
+  if (!packageDirectory) return false;
+  return hasConfiguredReactImportOverrideFromDirectory(
+    additionalSource === undefined ? packageDirectory : path.dirname(filename),
+    additionalSource,
+    checkJsxFactory,
+    checkTestProviders,
+  );
 };
 
 export const MOTION_SCROLL_IMPORT_SOURCES = ["motion/react", "framer-motion"] as const;
@@ -235,3 +249,10 @@ export const mayUseSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
     sourceText.includes("addEventListener") &&
     sourceText.includes("removeEventListener")) ||
   sourceText.includes("\\");
+
+export const mayUseQualifiedSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
+  mayUseSharedWindowTimeoutCleanup(sourceText) &&
+  ((sourceText.includes("react-dom/client") &&
+    sourceText.includes("createRoot") &&
+    sourceText.includes("useState")) ||
+    sourceText.includes("\\"));

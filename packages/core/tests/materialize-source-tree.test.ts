@@ -5,6 +5,50 @@ import * as Effect from "effect/Effect";
 import { materializeSourceTree } from "@react-doctor/core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+const terminalTimeoutSource = `
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+function App() {
+  const [, setPending] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const onFocus = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => document.title = "Ready", 10);
+      setPending(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
+  return null;
+}
+
+export function mount(container: Element) {
+  createRoot(container).render(<App />);
+}
+`;
+
+const makeProviderDirectory = (directory: string, name: string): string => {
+  const provider = path.join(directory, "node_modules", name);
+  fs.mkdirSync(provider, { recursive: true });
+  return provider;
+};
+
+const materializeTerminalTimeout = (directory: string, tempDirectory: string) =>
+  Effect.runPromise(
+    materializeSourceTree({
+      directory,
+      files: ["App.tsx"],
+      tempDirectory,
+      readContent: () => Effect.succeed(terminalTimeoutSource),
+      snapshotConfigPaths: [],
+    }),
+  );
+
 describe("materializeSourceTree", () => {
   let directory: string;
   let tempDirectory: string;
@@ -123,4 +167,114 @@ describe("materializeSourceTree", () => {
       fs.rmSync(snapshotDirectory, { recursive: true, force: true });
     }
   });
+
+  it.each([false, true])(
+    "projects the renderer for a nested source snapshot with outside configuration %s",
+    async (hasOutsideConfig) => {
+      const projectDirectory = path.join(directory, "packages", "app");
+      const inheritedReact = path.join(directory, "node_modules", "react");
+      const inheritedRenderer = path.join(directory, "node_modules", "react-dom");
+      fs.mkdirSync(projectDirectory, { recursive: true });
+      fs.mkdirSync(path.join(directory, ".git"));
+      fs.mkdirSync(inheritedReact, { recursive: true });
+      fs.mkdirSync(inheritedRenderer, { recursive: true });
+      fs.writeFileSync(
+        path.join(projectDirectory, "package.json"),
+        '{"name":"app","dependencies":{"react":"18.3.1","react-dom":"18.3.1"}}',
+      );
+      if (hasOutsideConfig) {
+        fs.writeFileSync(path.join(directory, "vite.config.ts"), "export default {};\n");
+      }
+      // An ignored working-tree config inside the project is absent from the selected Git view.
+      fs.writeFileSync(path.join(projectDirectory, "vite.config.ts"), "export default {};\n");
+
+      await Effect.runPromise(
+        materializeSourceTree({
+          directory: projectDirectory,
+          files: ["src/App.tsx"],
+          tempDirectory,
+          snapshotConfigPaths: [],
+          readContent: () => Effect.succeed("export const App = () => null;\n"),
+        }),
+      );
+
+      expect(fs.existsSync(path.join(tempDirectory, "vite.config.ts"))).toBe(false);
+      expect(fs.realpathSync(path.join(tempDirectory, "node_modules", "react"))).toBe(
+        fs.realpathSync(inheritedReact),
+      );
+      const projectedRenderer = path.join(tempDirectory, "node_modules", "react-dom");
+      if (hasOutsideConfig) {
+        expect(
+          fs.lstatSync(projectedRenderer, { throwIfNoEntry: false })?.isSymbolicLink(),
+        ).not.toBe(true);
+      } else {
+        expect(fs.realpathSync(projectedRenderer)).toBe(fs.realpathSync(inheritedRenderer));
+      }
+    },
+  );
+
+  it("materializes caller-supplied source when the original directory is absent", async () => {
+    const sourceDirectory = path.join(directory, "absent");
+    const source = "export const App = () => null;";
+
+    const snapshot = await Effect.runPromise(
+      materializeSourceTree({
+        directory: sourceDirectory,
+        files: ["App.tsx"],
+        tempDirectory,
+        readContent: () => Effect.succeed(source),
+      }),
+    );
+
+    expect(snapshot.materializedFiles).toEqual(["App.tsx"]);
+    expect(fs.readFileSync(path.join(tempDirectory, "App.tsx"), "utf8")).toBe(source);
+    expect(fs.existsSync(sourceDirectory)).toBe(false);
+  });
+
+  it("withholds the renderer when only the snapshot ancestors have providers", async () => {
+    const snapshotDirectory = path.join(tempDirectory, "snapshot");
+    const ambientRenderer = makeProviderDirectory(tempDirectory, "react-dom");
+    makeProviderDirectory(tempDirectory, "react");
+    fs.mkdirSync(path.join(directory, ".git"));
+
+    await materializeTerminalTimeout(directory, snapshotDirectory);
+
+    const snapshotRenderer = path.join(snapshotDirectory, "node_modules", "react-dom");
+    expect(fs.lstatSync(snapshotRenderer, { throwIfNoEntry: false })?.isDirectory()).toBe(true);
+    expect(fs.readdirSync(snapshotRenderer)).toEqual([]);
+    expect(fs.realpathSync(snapshotRenderer)).not.toBe(fs.realpathSync(ambientRenderer));
+  });
+
+  it.each([false, true])(
+    "projects the renderer through a source symlink only when the physical React matches: %s",
+    async (sameReact) => {
+      const logicalParent = path.join(directory, "logical");
+      const physicalParent = path.join(directory, "physical");
+      const logicalProject = path.join(logicalParent, "app");
+      const physicalProject = path.join(physicalParent, "app");
+      const logicalReact = makeProviderDirectory(logicalParent, "react");
+      const logicalRenderer = makeProviderDirectory(logicalParent, "react-dom");
+      const physicalModules = path.join(physicalParent, "node_modules");
+      fs.mkdirSync(physicalModules, { recursive: true });
+      fs.mkdirSync(physicalProject, { recursive: true });
+      fs.mkdirSync(path.join(directory, ".git"));
+      fs.symlinkSync(physicalProject, logicalProject, "junction");
+      fs.symlinkSync(logicalRenderer, path.join(physicalModules, "react-dom"), "junction");
+      if (sameReact) {
+        fs.symlinkSync(logicalReact, path.join(physicalModules, "react"), "junction");
+      } else {
+        makeProviderDirectory(physicalParent, "react");
+      }
+
+      await materializeTerminalTimeout(logicalProject, tempDirectory);
+
+      const snapshotRenderer = path.join(tempDirectory, "node_modules", "react-dom");
+      if (sameReact) {
+        expect(fs.realpathSync(snapshotRenderer)).toBe(fs.realpathSync(logicalRenderer));
+      } else {
+        expect(fs.lstatSync(snapshotRenderer).isDirectory()).toBe(true);
+        expect(fs.readdirSync(snapshotRenderer)).toEqual([]);
+      }
+    },
+  );
 });

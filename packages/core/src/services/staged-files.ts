@@ -69,19 +69,22 @@ export class StagedFiles extends Context.Service<
             Effect.withSpan("StagedFiles.discoverSourceFiles"),
           ),
         materialize: ({ directory, stagedFiles, tempDirectory, configSubdirectories }) =>
-          // Per-file git failures (missing binary, buffer overflow, spawn
-          // errors) must NOT sink the whole snapshot — `materializeSourceTree`
-          // folds each read failure to `null` and skips that path, so the
-          // staged scan keeps going with whatever read cleanly.
-          materializeSourceTree({
-            directory,
-            files: stagedFiles,
-            tempDirectory,
-            configSubdirectories,
-            readContent: (relativePath) =>
-              git.showStagedContent(directory, relativePath, {
-                maxBufferBytes: GIT_SHOW_MAX_BUFFER_BYTES,
-              }),
+          Effect.gen(function* () {
+            const snapshotConfigPaths = yield* git
+              .snapshotFilePaths(directory)
+              .pipe(Effect.orElseSucceed(() => null));
+            // Per-file git failures skip only that file, preserving the readable staged scan.
+            return yield* materializeSourceTree({
+              directory,
+              files: stagedFiles,
+              tempDirectory,
+              configSubdirectories,
+              snapshotConfigPaths,
+              readContent: (relativePath) =>
+                git.showStagedContent(directory, relativePath, {
+                  maxBufferBytes: GIT_SHOW_MAX_BUFFER_BYTES,
+                }),
+            });
           }).pipe(
             Effect.map(
               (tree) =>

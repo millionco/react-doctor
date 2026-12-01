@@ -36,7 +36,13 @@ export {
   mayUseGuardedRefCallback,
   mayUseReturnedMemoListenerCleanup,
   mayUseSharedWindowTimeoutCleanup,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
 } from "./plugin/utils/has-configured-react-import-override.js";
+export {
+  hasOmittedSharedWindowTimeoutReactHostOverride,
+  hasQualifiedSharedWindowTimeoutReactHost,
+  resolveSnapshotReactHostOrigin,
+} from "./plugin/utils/has-qualified-shared-window-timeout-react-host.js";
 export {
   MOTION_PROVIDER_CONFIG_FILENAMES,
   REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,

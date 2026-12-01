@@ -20,6 +20,8 @@ import {
   mayUseGuardedRefCallback,
   mayUseReturnedMemoListenerCleanup,
   mayUseSharedWindowTimeoutCleanup,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
+  hasQualifiedSharedWindowTimeoutReactHost,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import {
@@ -41,11 +43,15 @@ import type { ResolvedInspectOptions } from "../../inspect-options.js";
 export { shouldStoreScanPayload } from "./scan-result-cache-payload.js";
 export type { CachedScanPayload } from "./scan-result-cache-payload.js";
 
-interface PersistedScanResultCacheEntry {
+interface ReactProviderInputs {
+  readonly reactProviderDirectories: ReadonlyArray<string>;
+  readonly terminalReactProviderFiles: ReadonlyArray<string>;
+}
+
+interface PersistedScanResultCacheEntry extends ReactProviderInputs {
   readonly key: string;
   readonly createdAtMs: number;
   readonly reactProviderFingerprint: string;
-  readonly reactProviderDirectories: ReadonlyArray<string>;
   readonly payload: CachedScanPayload;
 }
 
@@ -384,6 +390,10 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         !Array.isArray(entry.reactProviderDirectories) ||
         !entry.reactProviderDirectories.every(
           (directory: unknown) => typeof directory === "string" && path.isAbsolute(directory),
+        ) ||
+        !Array.isArray(entry.terminalReactProviderFiles) ||
+        !entry.terminalReactProviderFiles.every(
+          (filename: unknown) => typeof filename === "string" && path.isAbsolute(filename),
         )
       ) {
         continue;
@@ -395,6 +405,7 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         createdAtMs: entry.createdAtMs,
         reactProviderFingerprint: entry.reactProviderFingerprint,
         reactProviderDirectories: entry.reactProviderDirectories,
+        terminalReactProviderFiles: entry.terminalReactProviderFiles,
         payload,
       });
     }
@@ -535,10 +546,9 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
-const collectReactProviderDirectories = (
-  payload: CachedScanPayload,
-): ReadonlyArray<string> | null => {
+const collectReactProviderInputs = (payload: CachedScanPayload): ReactProviderInputs | null => {
   const directories = new Set<string>();
+  const terminalFiles = new Set<string>();
   try {
     for (const source of payload.analyzedFiles ?? payload.scannedFilePaths) {
       if (!/\.[cm]?[jt]sx?$/iu.test(source)) continue;
@@ -554,18 +564,25 @@ const collectReactProviderDirectories = (
       ) {
         directories.add(path.dirname(filename));
       }
+      if (mayUseQualifiedSharedWindowTimeoutCleanup(sourceText)) terminalFiles.add(filename);
     }
-    return [...directories].sort();
+    return {
+      reactProviderDirectories: [...directories].sort(),
+      terminalReactProviderFiles: [...terminalFiles].sort(),
+    };
   } catch {
     return null;
   }
 };
 
-const computeReactProviderFingerprint = (directories: ReadonlyArray<string>): string => {
-  if (directories.length) resetManifestCaches();
+const computeReactProviderFingerprint = ({
+  reactProviderDirectories,
+  terminalReactProviderFiles,
+}: ReactProviderInputs): string => {
+  if (reactProviderDirectories.length || terminalReactProviderFiles.length) resetManifestCaches();
   return hashString(
-    JSON.stringify(
-      directories.map((directory) => {
+    JSON.stringify([
+      reactProviderDirectories.map((directory) => {
         const filename = path.join(directory, "probe.tsx");
         return [
           directory,
@@ -576,7 +593,11 @@ const computeReactProviderFingerprint = (directories: ReadonlyArray<string>): st
           ),
         ];
       }),
-    ),
+      terminalReactProviderFiles.map((filename) => [
+        filename,
+        hasQualifiedSharedWindowTimeoutReactHost(filename),
+      ]),
+    ]),
   );
 };
 
@@ -614,19 +635,18 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
         resolveProjectIdentity(payload.directory) === resolveProjectIdentity(projectDirectory) &&
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
       return describesThisProject &&
-        computeReactProviderFingerprint(entry.reactProviderDirectories) ===
-          entry.reactProviderFingerprint
+        computeReactProviderFingerprint(entry) === entry.reactProviderFingerprint
         ? payload
         : null;
     },
     store: (key, payload) => {
-      const reactProviderDirectories = collectReactProviderDirectories(payload);
-      if (reactProviderDirectories === null) return;
+      const providerInputs = collectReactProviderInputs(payload);
+      if (providerInputs === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
-        reactProviderDirectories,
-        reactProviderFingerprint: computeReactProviderFingerprint(reactProviderDirectories),
+        ...providerInputs,
+        reactProviderFingerprint: computeReactProviderFingerprint(providerInputs),
         payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
       });
       persist();

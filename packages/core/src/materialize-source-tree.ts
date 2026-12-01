@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
+import { mayUseQualifiedSharedWindowTimeoutCleanup } from "oxlint-plugin-react-doctor/core";
 import {
   LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   STAGED_FILES_PROJECT_CONFIG_FILENAMES,
@@ -9,6 +10,7 @@ import type { ReactDoctorError } from "./errors.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
+import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
 
 export interface MaterializedTree {
   readonly tempDirectory: string;
@@ -38,11 +40,13 @@ export const materializeSourceTree = (input: {
    * resolves its own React version, tsconfig, and lint config.
    */
   readonly configSubdirectories?: ReadonlyArray<string>;
-  readonly snapshotConfigPaths?: ReadonlyArray<string>;
+  /** Null means a Git snapshot was requested but its config paths could not be listed. */
+  readonly snapshotConfigPaths?: ReadonlyArray<string> | null;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
+    const terminalProviderSources: string[] = [];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
@@ -60,6 +64,9 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      if (mayUseQualifiedSharedWindowTimeoutCleanup(content)) {
+        terminalProviderSources.push(relativePath);
+      }
     }
     const projectSubdirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
     const moduleResolutionSubdirectories = new Set<string>();
@@ -74,7 +81,8 @@ export const materializeSourceTree = (input: {
       ...projectSubdirectories,
       ...moduleResolutionSubdirectories,
     ]);
-    const snapshotConfigPaths = new Set(input.snapshotConfigPaths);
+    let snapshotProviderConfigUnknown = input.snapshotConfigPaths === null;
+    const snapshotConfigPaths = new Set(input.snapshotConfigPaths ?? []);
     const moduleResolutionNames = new Set<string>(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
     for (const subdirectory of configSubdirectories) {
       const configFilenames = projectSubdirectories.has(subdirectory)
@@ -87,20 +95,29 @@ export const materializeSourceTree = (input: {
         if (fs.existsSync(targetPath)) continue;
         const relativePath = path.posix.join(subdirectory, configFilename);
         const useSnapshotConfig =
-          input.snapshotConfigPaths !== undefined && moduleResolutionNames.has(configFilename);
-        const snapshotContent =
-          useSnapshotConfig && snapshotConfigPaths.has(relativePath)
-            ? yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null))
-            : null;
+          input.snapshotConfigPaths != null && moduleResolutionNames.has(configFilename);
+        const shouldReadSnapshotConfig = useSnapshotConfig && snapshotConfigPaths.has(relativePath);
+        const snapshotContent = shouldReadSnapshotConfig
+          ? yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null))
+          : null;
         if (snapshotContent !== null) {
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });
           fs.writeFileSync(targetPath, snapshotContent);
+        } else if (shouldReadSnapshotConfig) {
+          snapshotProviderConfigUnknown = true;
         } else if (!useSnapshotConfig && isFile(sourcePath)) {
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });
           fs.cpSync(sourcePath, targetPath);
         }
       }
     }
+    materializeReactProviderLinks(
+      input.directory,
+      resolvedTempDirectory,
+      configSubdirectories,
+      snapshotProviderConfigUnknown,
+      terminalProviderSources,
+    );
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,

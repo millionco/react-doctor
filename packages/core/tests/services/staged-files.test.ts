@@ -68,6 +68,7 @@ describe("StagedFiles.layerNode regression — per-file git failures", () => {
   it("skips files when git.showStagedContent raises and keeps materializing the rest", async () => {
     const failingShowStagedGit = Layer.mock(Git, {
       stagedFilePaths: () => Effect.succeed(["src/a.ts", "src/b.ts"]),
+      snapshotFilePaths: () => Effect.succeed(["src/a.ts", "src/b.ts"]),
       showStagedContent: (_directory, relativePath) => {
         if (relativePath === "src/a.ts") {
           return Effect.fail(
@@ -124,6 +125,7 @@ describe("StagedFiles.layerNode — Zip-Slip defense (path traversal)", () => {
   it("skips a staged path that resolves outside the temp directory", async () => {
     const escapingGit = Layer.mock(Git, {
       stagedFilePaths: () => Effect.succeed(["../escaped.ts", "src/inside.ts"]),
+      snapshotFilePaths: () => Effect.succeed(["../escaped.ts", "src/inside.ts"]),
       showStagedContent: (_directory, relativePath) =>
         Effect.succeed(
           relativePath === "../escaped.ts"

@@ -18,6 +18,7 @@ export interface PackageManifest {
   bin?: unknown;
   name?: unknown;
   main?: unknown;
+  type?: unknown;
   module?: unknown;
   exports?: unknown;
   workspaces?: unknown;

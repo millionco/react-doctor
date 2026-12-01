@@ -4,6 +4,8 @@ import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getImportedName } from "../../utils/get-imported-name.js";
+import { getStaticKeyName } from "../../utils/get-static-key-name.js";
+import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -70,7 +72,7 @@ const getMemoResult = (callback: EsTreeNode): EsTreeNode | null => {
     : null;
 };
 
-export const resolvePrivateArrayReadSourceKeys = (
+export const resolvePrivateLiteralReadSourceKeys = (
   symbol: SymbolDescriptor,
   callback: EsTreeNode,
   hookCall: EsTreeNode,
@@ -112,13 +114,16 @@ export const resolvePrivateArrayReadSourceKeys = (
   }
   const consequent = unwrapExpression(conditional.consequent);
   const alternate = unwrapExpression(conditional.alternate);
-  if (!isNodeOfType(consequent, "ArrayExpression") || !isNodeOfType(alternate, "ArrayExpression")) {
-    return null;
-  }
+  const hasArrayBranches =
+    isNodeOfType(consequent, "ArrayExpression") && isNodeOfType(alternate, "ArrayExpression");
+  const hasRecordBranches =
+    isNodeOfType(consequent, "ObjectExpression") && isNodeOfType(alternate, "ObjectExpression");
+  if (!hasArrayBranches && !hasRecordBranches) return null;
   const result = getMemoResult(callback);
   if (!result) return null;
   const packed = isNodeOfType(result, "ArrayExpression") ? result : null;
   const observedIndices = new Set<number>();
+  const observedProperties = new Set<string>();
   const ownReadIdentifiers = new Set<EsTreeNode>();
   for (const element of packed?.elements ?? [result]) {
     if (!element) return null;
@@ -128,6 +133,14 @@ export const resolvePrivateArrayReadSourceKeys = (
     const receiver = unwrapExpression(read.object);
     if (!isNodeOfType(receiver, "Identifier") || scopes.symbolFor(receiver) !== symbol) return null;
     ownReadIdentifiers.add(receiver);
+    if (hasRecordBranches) {
+      if (read.computed && !isNodeOfType(read.property, "Literal")) return null;
+      const propertyName = getStaticPropertyName(read);
+      if (propertyName === null || propertyName === "__proto__") return null;
+      observedProperties.add(propertyName);
+      continue;
+    }
+    if (!hasArrayBranches) return null;
     if (
       !read.computed &&
       isNodeOfType(read.property, "Identifier") &&
@@ -185,9 +198,36 @@ export const resolvePrivateArrayReadSourceKeys = (
     return true;
   };
   if (!checkSource(conditional.test, true)) return null;
-  for (const branch of [consequent, alternate]) {
-    for (const [index, element] of branch.elements.entries()) {
-      if (!element || !checkSource(element, observedIndices.has(index))) return null;
+  if (hasArrayBranches) {
+    for (const branch of [consequent, alternate]) {
+      for (const [index, element] of branch.elements.entries()) {
+        if (!element || !checkSource(element, observedIndices.has(index))) return null;
+      }
+    }
+  } else if (hasRecordBranches) {
+    for (const branch of [consequent, alternate]) {
+      const ownFields = new Set<string>();
+      for (const property of branch.properties) {
+        if (
+          !isNodeOfType(property, "Property") ||
+          property.computed ||
+          property.method ||
+          property.kind !== "init"
+        ) {
+          return null;
+        }
+        const name = getStaticKeyName(property.key);
+        if (
+          name === null ||
+          name === "__proto__" ||
+          ownFields.has(name) ||
+          !checkSource(property.value, observedProperties.has(name))
+        ) {
+          return null;
+        }
+        ownFields.add(name);
+      }
+      if ([...observedProperties].some((name) => !ownFields.has(name))) return null;
     }
   }
   return sourceKeys;

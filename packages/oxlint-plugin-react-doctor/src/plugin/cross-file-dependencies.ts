@@ -14,6 +14,7 @@ import { isTypedReduxStoreFactoryInitialization } from "./rules/state-and-effect
 import { resolveReactRefSymbol } from "./utils/react-ref-origin.js";
 import { hasOrdinaryReactResolution } from "./utils/has-ordinary-react-resolution.js";
 import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/has-ordinary-vite-react-provider.js";
+import { getContextTimeoutCallback } from "./utils/get-context-timeout-callback.js";
 import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
@@ -1192,6 +1193,30 @@ export const collectCrossFileDependencyProbes = (input: {
     staticImports.some((entry) => entry.moduleRequest.value === "@lottiefiles/dotlottie-react")
   ) {
     return null;
+  }
+
+  if (
+    input.ruleIds.includes("no-chain-state-updates") &&
+    staticImports.some((entry) => entry.moduleRequest.value.startsWith("."))
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    let scopes: ReturnType<typeof analyzeScopes> | undefined;
+    let hasContextTimer = false;
+    walkAst(program, (node) => {
+      if (hasContextTimer) return false;
+      if (
+        !isNodeOfType(node, "ArrowFunctionExpression") &&
+        !isNodeOfType(node, "FunctionExpression")
+      )
+        return;
+      if (!isNodeOfType(node.parent, "CallExpression") || node.parent.arguments[0] !== node) return;
+      scopes ??= analyzeScopes(program);
+      hasContextTimer = getContextTimeoutCallback(node, scopes) !== null;
+    });
+    // The rule verifies a live browser build and its package graph for this
+    // shape. A source-only fingerprint cannot cover those dependencies.
+    if (hasContextTimer) return null;
   }
 
   if (

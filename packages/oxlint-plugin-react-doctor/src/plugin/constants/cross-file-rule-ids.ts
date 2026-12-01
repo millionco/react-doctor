@@ -56,6 +56,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-array-index-as-key",
   "hook-use-state",
   "no-barrel-import",
+  "no-array-index-as-key",
   "nextjs-async-dynamic-api-not-awaited",
   "nextjs-missing-metadata",
   "nextjs-no-img-element",

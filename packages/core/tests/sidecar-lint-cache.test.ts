@@ -7,7 +7,6 @@ import {
   resolveOxlintPackageDirectory,
   resolvePluginPath,
 } from "../src/runners/oxlint/resolve-paths.js";
-import { createSidecarProbeAnswerResolver } from "../src/runners/oxlint/resolve-sidecar-probe-answer.js";
 import { createOxlintSpawnSlots } from "../src/utils/create-oxlint-spawn-slots.js";
 import { hashFileContents } from "../src/utils/hash-file-contents.js";
 import type { OxlintWorkerProbeResult } from "../src/start-oxlint-worker.js";
@@ -17,6 +16,7 @@ import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { createSidecarProbeAnswerResolver } from "../src/runners/oxlint/resolve-sidecar-probe-answer.js";
 import type { Diagnostic } from "../src/types/index.js";
 import {
   SIDECAR_LINT_CACHE_FILENAME,
@@ -553,4 +553,34 @@ export const Screen=({entity}:{entity:Entity})=><Editor key={entity.slug} entity
     }
   },
   OXLINT_SPAWN_TIMEOUT_MS,
+);
+
+it.skipIf(process.platform === "win32")(
+  "invalidates an unchanged byte hash when an importer becomes a link",
+  () => {
+    const rootDirectory = makeCacheDir();
+    const file = path.join(rootDirectory, "view.tsx");
+    const target = path.join(rootDirectory, "alternate.tsx");
+    fs.writeFileSync(file, "export const View = () => null;");
+    fs.copyFileSync(file, target);
+    const makeAnswers = () =>
+      createSidecarProbeAnswerResolver({
+        rootDirectory,
+        contentHashByRelativePath: new Map([["view.tsx", "unchanged"]]),
+      }).answerFor;
+    const cache = createSidecarLintCache(rootDirectory, "link-change");
+    const prior = makeAnswers();
+    cache.store("app hash", {
+      probeIds: [cache.internProbe("exists", "view.tsx", prior("exists", "view.tsx"))],
+      diagnostics: [diagnostic()],
+    });
+    fs.unlinkSync(file);
+    fs.symlinkSync(target, file);
+    const current = makeAnswers();
+    expect(current("content", "view.tsx")).toBe(prior("content", "view.tsx"));
+    expect(current("exists", "view.tsx")).not.toBe(prior("exists", "view.tsx"));
+    const cached = cache.lookup("app hash");
+    expect(cached).not.toBeNull();
+    expect(cache.isReplayable(cached!, current)).toBe(false);
+  },
 );

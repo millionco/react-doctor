@@ -1,3 +1,4 @@
+import { isPrivateImportedPrimitiveIterable } from "../../utils/is-private-imported-primitive-iterable.js";
 import { getFunctionExportNames } from "../../utils/get-function-export-names.js";
 import { getDirectFunctionBindingIdentifier } from "../../utils/get-direct-function-binding-identifier.js";
 import { findProgramRoot } from "../../utils/find-program-root.js";
@@ -2504,14 +2505,15 @@ const resolvePrimitiveReplayableIteratorCollectionKey = (
 ): string | null => {
   if (!expression) return null;
   const unwrappedExpression = stripParenExpression(expression);
-  if (
-    !isNodeOfType(unwrappedExpression, "Identifier") ||
-    !isPrivatePlainConstIdentifier(unwrappedExpression, context)
-  ) {
-    return null;
-  }
+  if (!isNodeOfType(unwrappedExpression, "Identifier")) return null;
   const symbol = context.scopes.symbolFor(unwrappedExpression);
   if (!symbol || visitedSymbolIds.has(symbol.id)) return null;
+  if (symbol.kind === "import") {
+    return isPrivateImportedPrimitiveIterable(unwrappedExpression, context)
+      ? `symbol:${symbol.id}`
+      : null;
+  }
+  if (!isPrivatePlainConstIdentifier(unwrappedExpression, context)) return null;
   visitedSymbolIds.add(symbol.id);
   const initializer = symbol.initializer ? stripParenExpression(symbol.initializer) : null;
   const isPrimitiveArrayCollection = (collection: EsTreeNode | null): boolean => {

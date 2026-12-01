@@ -83,6 +83,7 @@ import { resolveTsconfigAliasPath } from "./utils/resolve-tsconfig-alias.js";
 import { resolveModulePath, resolveUniqueDirectModulePath } from "./utils/resolve-module-path.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
+import { getImportedWindowListenerReceiverKey } from "./rules/state-and-effects/utils/get-imported-window-listener-receiver-key.js";
 import { isCreateRefResultWriteOnly } from "./rules/react-builtins/is-create-ref-result-write-only.js";
 import {
   hasCanonicalLodashDebounceProvider,
@@ -934,6 +935,32 @@ const collectStencilJsxDependencies: CrossFileDependencyCollector = ({
   if (hasComponentDecorator) return false;
 };
 
+const collectClassWindowListenerDependencies: CrossFileDependencyCollector = (input) => {
+  collectImportedValueDependencies(input);
+  const { absoluteFilePath, sourceText, staticImports, getProgram } = input;
+  if (
+    !sourceText.includes("addEventListener") &&
+    !sourceText.includes("removeEventListener") &&
+    !sourceText.includes("\\u")
+  )
+    return;
+  if (
+    !staticImports.some(
+      ({ moduleRequest, entries }) =>
+        (moduleRequest.value.startsWith("./") || moduleRequest.value.startsWith("../")) &&
+        entries.some(({ importName }) => importName.kind === "Default"),
+    )
+  )
+    return;
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "CallExpression"))
+      getImportedWindowListenerReceiverKey(node, absoluteFilePath, scopes);
+  });
+};
+
 export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDependencyCollector> =
   new Map([
     ...INK_RULE_IDS.map((ruleId): [string, CrossFileDependencyCollector] => [
@@ -944,7 +971,10 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["advanced-event-handler-refs", collectImportedMemoizedHandlerDependencies],
     ["async-await-in-loop", collectImportedHostYieldDependencies],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
-    ["class-component-missing-component-will-unmount-teardown", collectImportedValueDependencies],
+    [
+      "class-component-missing-component-will-unmount-teardown",
+      collectClassWindowListenerDependencies,
+    ],
     ["effect-needs-cleanup", collectEffectCleanupDependencies],
     ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],

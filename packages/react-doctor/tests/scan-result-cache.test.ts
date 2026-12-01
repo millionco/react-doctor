@@ -819,9 +819,11 @@ export function useUpdates() {
       const key = await cacheKey(projectDirectory, options);
       expect(key).not.toBeNull();
       if (key === null) return;
+      const analyzedFiles = ["src/App.tsx"];
       createScanResultCache(projectDirectory, true).store(key, {
         ...basePayload(projectDirectory),
-        analyzedFiles: ["src/App.tsx"],
+        analyzedFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
       });
       expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
 

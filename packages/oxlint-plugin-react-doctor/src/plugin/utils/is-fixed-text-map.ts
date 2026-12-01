@@ -12,6 +12,7 @@ import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js
 import { isFunctionLike } from "./is-function-like.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { resolveImportedApiReference } from "./resolve-imported-api-reference.js";
+import type { RuleContext } from "./rule-context.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 import { walkAst } from "./walk-ast.js";
 
@@ -26,7 +27,16 @@ const PROTOCOL_GLOBALS = new Set([
   "self",
   "window",
 ]);
-const PROTOTYPE_PROPERTIES = new Set(["__proto__", "constructor", "prototype"]);
+const PROTOTYPE_PROPERTIES = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "defaultView",
+  "contentWindow",
+]);
+const JSX_COMPILER_DIRECTIVE = /@jsx(?:Runtime|ImportSource|Frag|Factory)?\b/i;
 const standardArrayProtocolByScopes = new WeakMap<ScopeAnalysis, boolean>();
 
 const usesStandardArrayProtocol = (scopes: ScopeAnalysis): boolean => {
@@ -230,7 +240,12 @@ const getReturningFunction = (tree: EsTreeNode | null): EsTreeNode | null => {
     : null;
 };
 
-const isReactDomRootFactory = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+const isDirectNamedImportCall = (
+  node: EsTreeNode,
+  source: string,
+  name: string,
+  scopes: ScopeAnalysis,
+): boolean => {
   if (
     !isNodeOfType(node, "CallExpression") ||
     node.optional ||
@@ -240,7 +255,7 @@ const isReactDomRootFactory = (node: EsTreeNode, scopes: ScopeAnalysis): boolean
   const binding = scopes.symbolFor(node.callee);
   if (!binding || !isNodeOfType(binding.declarationNode, "ImportSpecifier")) return false;
   const imported = resolveImportedApiReference(node.callee, scopes);
-  return imported?.source === "react-dom/client" && imported.importedName === "createRoot";
+  return imported?.source === source && imported.importedName === name;
 };
 
 const getRootMethod = (receiver: EsTreeNode): string | null => {
@@ -270,7 +285,7 @@ const isOwnedReactRootRender = (tree: EsTreeNode, scopes: ScopeAnalysis): boolea
     return false;
   const receiver = call.callee.object;
   if (getRootMethod(receiver) !== "render") return false;
-  if (isReactDomRootFactory(receiver, scopes)) return true;
+  if (isDirectNamedImportCall(receiver, "react-dom/client", "createRoot", scopes)) return true;
   if (!isNodeOfType(receiver, "Identifier")) return false;
   const root = scopes.symbolFor(receiver);
   if (!root) return false;
@@ -281,7 +296,11 @@ const isOwnedReactRootRender = (tree: EsTreeNode, scopes: ScopeAnalysis): boolea
   )
     return false;
   const initializer = getDirectConstInitializer(root);
-  if (!initializer || !isReactDomRootFactory(initializer, scopes)) return false;
+  if (
+    !initializer ||
+    !isDirectNamedImportCall(initializer, "react-dom/client", "createRoot", scopes)
+  )
+    return false;
   return (
     hasCompleteSymbolReferences(root, scopes.rootScope.node, scopes) &&
     root.references.every(
@@ -397,40 +416,11 @@ const hasLiteralFields = (
   return [...fields].every((field) => seen.has(field));
 };
 
-export const isFixedNestedTextMap = (
+const isFixedNestedTextReceiver = (
   call: EsTreeNodeOfType<"CallExpression">,
-  key: EsTreeNodeOfType<"JSXAttribute">,
+  receiver: EsTreeNodeOfType<"Identifier">,
   scopes: ScopeAnalysis,
 ): boolean => {
-  const callback = getDirectJsxMapCallback(call);
-  if (
-    !callback ||
-    !isNodeOfType(callback.body, "JSXElement") ||
-    callback.params.length !== 2 ||
-    !isNodeOfType(call.callee, "MemberExpression")
-  )
-    return false;
-  const [text, index] = callback.params;
-  const { openingElement, children } = callback.body;
-  const [child] = children;
-  const receiver = call.callee.object;
-  if (
-    !isNodeOfType(text, "Identifier") ||
-    !isNodeOfType(index, "Identifier") ||
-    !isNodeOfType(receiver, "Identifier") ||
-    !isNodeOfType(openingElement.name, "JSXIdentifier") ||
-    openingElement.attributes.length !== 1 ||
-    openingElement.attributes[0] !== key ||
-    !isNodeOfType(key.value, "JSXExpressionContainer") ||
-    !isNodeOfType(key.value.expression, "Identifier") ||
-    scopes.symbolFor(key.value.expression)?.bindingIdentifier !== index ||
-    children.length !== 1 ||
-    !isNodeOfType(child, "JSXExpressionContainer") ||
-    !isNodeOfType(child.expression, "Identifier") ||
-    scopes.symbolFor(child.expression)?.bindingIdentifier !== text
-  )
-    return false;
-
   const outerCallback = findEnclosingFunction(call);
   const outerCall = outerCallback?.parent;
   if (
@@ -494,5 +484,192 @@ export const isFixedNestedTextMap = (
     isNodeOfType(rows, "ArrayExpression") &&
     rows.elements.every((row) => hasLiteralFields(row, fields, textField)) &&
     usesStandardArrayProtocol(scopes)
+  );
+};
+
+const POSITIONED_TEXT_PROPERTIES = new Set(["top", "right", "bottom", "left"]);
+const POSITION_OPERATORS = new Set(["+", "-", "*", "/"]);
+const POSITION_EXPRESSION_DEPTH_LIMIT = 12;
+
+const usesIndexInPosition = (
+  expression: EsTreeNode,
+  index: EsTreeNodeOfType<"Identifier">,
+  scopes: ScopeAnalysis,
+  depth: number,
+): boolean | null => {
+  if (depth > POSITION_EXPRESSION_DEPTH_LIMIT) return null;
+  const node = stripParenExpression(expression);
+  if (isNodeOfType(node, "Literal")) {
+    return typeof node.value === "number" && Number.isFinite(node.value) ? false : null;
+  }
+  if (isNodeOfType(node, "Identifier")) {
+    return scopes.symbolFor(node)?.bindingIdentifier === index ? true : null;
+  }
+  if (!isNodeOfType(node, "BinaryExpression") || !POSITION_OPERATORS.has(node.operator))
+    return null;
+  const left = usesIndexInPosition(node.left, index, scopes, depth + 1);
+  const right = usesIndexInPosition(node.right, index, scopes, depth + 1);
+  return left === null || right === null ? null : left || right;
+};
+
+const isPositionedStyle = (
+  value: EsTreeNode | null | undefined,
+  index: EsTreeNodeOfType<"Identifier">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (!isNodeOfType(value, "JSXExpressionContainer")) return false;
+  const style = stripParenExpression(value.expression);
+  if (!isNodeOfType(style, "ObjectExpression") || style.properties.length !== 1) return false;
+  const property = style.properties[0];
+  if (
+    !isNodeOfType(property, "Property") ||
+    property.computed ||
+    property.kind !== "init" ||
+    !POSITIONED_TEXT_PROPERTIES.has(getStaticPropertyKeyName(property) ?? "")
+  )
+    return false;
+  const length = stripParenExpression(property.value);
+  return (
+    isNodeOfType(length, "BinaryExpression") &&
+    length.operator === "+" &&
+    isNodeOfType(length.right, "Literal") &&
+    length.right.value === "px" &&
+    usesIndexInPosition(length.left, index, scopes, 0) === true
+  );
+};
+
+const hasPositionedTextStyle = (
+  element: EsTreeNodeOfType<"JSXOpeningElement">,
+  key: EsTreeNodeOfType<"JSXAttribute">,
+  index: EsTreeNodeOfType<"Identifier">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  let foundStyle = false;
+  for (const attribute of element.attributes) {
+    if (attribute === key) continue;
+    if (!isNodeOfType(attribute, "JSXAttribute") || !isNodeOfType(attribute.name, "JSXIdentifier"))
+      return false;
+    if (attribute.name.name === "className" && isStringLiteral(attribute.value)) continue;
+    if (
+      attribute.name.name !== "style" ||
+      foundStyle ||
+      !isPositionedStyle(attribute.value, index, scopes)
+    )
+      return false;
+    foundStyle = true;
+  }
+  return foundStyle;
+};
+
+const isClosedStringArrayInitializer = (value: EsTreeNode): boolean => {
+  const initializer = stripParenExpression(value);
+  const returned = isFunctionLike(initializer)
+    ? !initializer.async && !initializer.generator && initializer.params.length === 0
+      ? getSingleReturnExpression(initializer)
+      : null
+    : initializer;
+  const array = returned && stripParenExpression(returned);
+  return isNodeOfType(array, "ArrayExpression") && array.elements.every(isStringLiteral);
+};
+
+const isFixedTextState = (
+  receiver: EsTreeNodeOfType<"Identifier">,
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const state = scopes.symbolFor(receiver);
+  const declarator = state?.declarationNode;
+  if (
+    !state ||
+    state.kind !== "const" ||
+    state.references.length !== 1 ||
+    state.references[0].identifier !== receiver ||
+    state.references[0].flag !== "read" ||
+    !isNodeOfType(declarator, "VariableDeclarator") ||
+    !isNodeOfType(declarator.id, "ArrayPattern") ||
+    declarator.id.elements.length !== 1 ||
+    declarator.id.elements[0] !== state.bindingIdentifier ||
+    !isNodeOfType(declarator.init, "CallExpression") ||
+    declarator.init.optional ||
+    declarator.init.arguments.length !== 1 ||
+    !isDirectNamedImportCall(declarator.init, "react", "useState", scopes) ||
+    !isClosedStringArrayInitializer(declarator.init.arguments[0])
+  )
+    return false;
+  const owner = findEnclosingFunction(call);
+  const program = scopes.rootScope.node;
+  const declaration = declarator.parent;
+  // Earlier calls can occupy this hook slot on an alternate render.
+  return (
+    isFunctionLike(owner) &&
+    owner.params.length === 0 &&
+    isNodeOfType(owner.body, "BlockStatement") &&
+    isNodeOfType(declaration, "VariableDeclaration") &&
+    owner.body.body[0] === declaration &&
+    declaration.declarations[0] === declarator &&
+    isNodeOfType(program, "Program") &&
+    program.sourceType === "module" &&
+    hasCompleteSymbolReferences(state, program, scopes) &&
+    hasPrivateJsxRenderOwner(call, program, scopes) &&
+    usesStandardArrayProtocol(scopes)
+  );
+};
+
+export const isFixedTextMap = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  key: EsTreeNodeOfType<"JSXAttribute">,
+  context: RuleContext,
+): boolean => {
+  const callback = getDirectJsxMapCallback(call);
+  const scopes = context.scopes;
+  if (
+    !callback ||
+    !isNodeOfType(callback.body, "JSXElement") ||
+    callback.params.length !== 2 ||
+    !isNodeOfType(call.callee, "MemberExpression")
+  )
+    return false;
+  const [text, index] = callback.params;
+  const { openingElement, children } = callback.body;
+  const receiver = call.callee.object;
+  if (
+    !isNodeOfType(text, "Identifier") ||
+    !isNodeOfType(index, "Identifier") ||
+    !isNodeOfType(receiver, "Identifier") ||
+    !isNodeOfType(openingElement.name, "JSXIdentifier") ||
+    !isNodeOfType(key.value, "JSXExpressionContainer") ||
+    !isNodeOfType(key.value.expression, "Identifier") ||
+    scopes.symbolFor(key.value.expression)?.bindingIdentifier !== index
+  )
+    return false;
+
+  try {
+    const source = context.getSourceText?.() ?? context.sourceCode?.getText?.();
+    if (!source || JSX_COMPILER_DIRECTIVE.test(source)) return false;
+  } catch {
+    return false;
+  }
+
+  const hasMappedText = (child: EsTreeNode | undefined): boolean =>
+    isNodeOfType(child, "JSXExpressionContainer") &&
+    isNodeOfType(child.expression, "Identifier") &&
+    scopes.symbolFor(child.expression)?.bindingIdentifier === text;
+  if (
+    children.length === 1 &&
+    hasMappedText(children[0]) &&
+    openingElement.attributes.length === 1 &&
+    openingElement.attributes[0] === key &&
+    isFixedNestedTextReceiver(call, receiver, scopes)
+  )
+    return true;
+  const content = children.filter(
+    (child) => !isNodeOfType(child, "JSXText") || child.value.trim() !== "",
+  );
+  return (
+    content.length === 1 &&
+    hasMappedText(content[0]) &&
+    openingElement.name.name === "span" &&
+    hasPositionedTextStyle(openingElement, key, index, scopes) &&
+    isFixedTextState(receiver, call, scopes)
   );
 };

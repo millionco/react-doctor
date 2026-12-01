@@ -2037,6 +2037,107 @@ describe("conditionally created URLs with returned cleanup", () => {
   });
 });
 
+describe("cleanup reads an object URL from an inline record", () => {
+  it.each([
+    "return () => URL.revokeObjectURL(({ previewUrl }).previewUrl);",
+    "return () => URL.revokeObjectURL(({ ['url']: previewUrl })['url']);",
+    "return () => URL.revokeObjectURL((({ url: previewUrl }).url as string));",
+    "return function () { URL.revokeObjectURL(({ previewUrl }).previewUrl); };",
+  ])("accepts a cleanup that revokes the produced value: %s", (cleanup) => {
+    const result = runRule(
+      noCreateObjectUrlWithoutRevoke,
+      `
+      import { useEffect, useState } from 'react';
+      function Preview({ file }: { file: File }) {
+        const [, setPreview] = useState<string | false>(false);
+        useEffect(() => {
+          const previewUrl = file && URL.createObjectURL(file);
+          setPreview(previewUrl);
+          ${cleanup}
+        }, [file]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    "return () => URL.revokeObjectURL(({ previewUrl }).otherUrl);",
+    "return () => URL.revokeObjectURL(({ previewUrl })[key]);",
+    "return () => URL.revokeObjectURL(({ previewUrl, ...external }).previewUrl);",
+    "return () => URL.revokeObjectURL(({ get previewUrl() { return otherUrl; } }).previewUrl);",
+    "return () => URL.revokeObjectURL(({ url: previewUrl, url: otherUrl }).url);",
+    "return () => URL.revokeObjectURL(({ __proto__: previewUrl }).__proto__);",
+    "return () => { if (canDispose) URL.revokeObjectURL(({ previewUrl }).previewUrl); };",
+    "return () => { if (cancel) throw Error(); URL.revokeObjectURL(({ previewUrl }).previewUrl); };",
+    "const dispose = () => URL.revokeObjectURL(({ previewUrl }).previewUrl);",
+    "return async () => { await complete(); URL.revokeObjectURL(({ previewUrl }).previewUrl); };",
+    "return function* () { URL.revokeObjectURL(({ previewUrl }).previewUrl); };",
+    "return () => URL.revokeObjectURL?.(({ previewUrl }).previewUrl);",
+    "return () => URL?.revokeObjectURL(({ previewUrl }).previewUrl);",
+    "try { return () => URL.revokeObjectURL(({ previewUrl }).previewUrl); } finally { return; }",
+    "return () => { const URL = other; URL.revokeObjectURL(({ previewUrl }).previewUrl); };",
+    "return () => URL.revokeObjectURL(otherUrl, ({ previewUrl }).previewUrl);",
+    "showPreview(previewUrl); return () => URL.revokeObjectURL(({ previewUrl }).previewUrl);",
+    "using lease = attachPreview(previewUrl); return () => URL.revokeObjectURL(({ previewUrl }).previewUrl);",
+  ])("retains the warning when the projection or disposal is unproven: %s", (cleanup) => {
+    const result = runRule(
+      noCreateObjectUrlWithoutRevoke,
+      `
+      import { useEffect, useState } from 'react';
+      function Preview({ file }: { file: File }) {
+        const [, setPreview] = useState<string | false>(false);
+        useEffect(() => {
+          const previewUrl = file && URL.createObjectURL(file);
+          setPreview(previewUrl);
+          ${cleanup}
+        }, [file]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("retains the warning when the binding is replaced before cleanup", () => {
+    const result = runRule(
+      noCreateObjectUrlWithoutRevoke,
+      `
+      import { useEffect } from 'react';
+      function Preview({ file }: { file: File }) {
+        useEffect(() => {
+          let previewUrl = file && URL.createObjectURL(file);
+          showPreview(previewUrl);
+          previewUrl = otherUrl;
+          return () => URL.revokeObjectURL(({ previewUrl }).previewUrl);
+        }, [file]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("retains the warning when an async effect returns a promise", () => {
+    const result = runRule(
+      noCreateObjectUrlWithoutRevoke,
+      `
+      import { useEffect } from 'react';
+      function Preview({ file }: { file: File }) {
+        useEffect(async () => {
+          const previewUrl = file && URL.createObjectURL(file);
+          showPreview(previewUrl);
+          return () => URL.revokeObjectURL(({ previewUrl }).previewUrl);
+        }, [file]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
 describe("ref-owned object URL lifetime", () => {
   const direct = `if (owned.current) URL.revokeObjectURL(owned.current); owned.current = url;`;
   const scalarCleanup = `if (owned.current) { URL.revokeObjectURL(owned.current); owned.current = undefined; }`;

@@ -6,14 +6,17 @@ import { isFunctionLike } from "../../utils/is-function-like.js";
 import { doNodesCoverEveryPathAfterNode } from "../../utils/do-nodes-cover-every-path-after-node.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { FUNCTION_LIKE_TYPES } from "../../constants/js.js";
-import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
+import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
 import { resolveStaticLocalCallFunction } from "../../utils/get-order-independent-local-function.js";
+import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { isAstNode } from "../../utils/is-ast-node.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
@@ -24,6 +27,7 @@ import {
 } from "../../utils/is-proven-global-namespace-reference.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isSetterIdentifier } from "../../utils/is-setter-identifier.js";
+import { resolveReactUseStatePair } from "../../utils/resolve-react-use-state-pair.js";
 import { statementAlwaysExits } from "../../utils/statement-always-exits.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
@@ -324,6 +328,181 @@ const isRevokeOfProducedBinding = (
   const revokedSymbol = scopes.symbolFor(revokedCandidate);
   const bindingSymbol = scopes.symbolFor(bindingCandidate);
   return Boolean(revokedSymbol && bindingSymbol && revokedSymbol.id === bindingSymbol.id);
+};
+
+const isNamedReactValueCall = (
+  node: EsTreeNode | null | undefined,
+  name: string,
+  scopes: ScopeAnalysis,
+): node is EsTreeNodeOfType<"CallExpression"> => {
+  if (!isNodeOfType(node, "CallExpression") || node.optional) return false;
+  const callee = stripParenExpression(node.callee);
+  if (!isNodeOfType(callee, "Identifier")) return false;
+  const binding = scopes.symbolFor(callee);
+  return Boolean(
+    binding &&
+    isNodeOfType(binding.declarationNode, "ImportSpecifier") &&
+    getValueImportSource(binding) === "react" &&
+    getImportedName(binding.declarationNode) === name,
+  );
+};
+
+const isDirectUrlCleanupSetup = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  binding: SymbolDescriptor,
+  createCall: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const cleanup = findEnclosingFunction(call);
+  if (!isFunctionLike(cleanup) || cleanup.async || cleanup.generator || cleanup.params.length > 0) {
+    return false;
+  }
+  const body = cleanup.body;
+  if (isNodeOfType(body, "BlockStatement")) {
+    const [statement] = body.body;
+    if (
+      body.body.length !== 1 ||
+      !isNodeOfType(statement, "ExpressionStatement") ||
+      stripParenExpression(statement.expression) !== call
+    ) {
+      return false;
+    }
+  } else if (!body || stripParenExpression(body) !== call) {
+    return false;
+  }
+
+  const cleanupReturn = findTransparentExpressionRoot(cleanup).parent;
+  if (!isNodeOfType(cleanupReturn, "ReturnStatement")) return false;
+  const effect = findEnclosingFunction(cleanupReturn);
+  if (!isFunctionLike(effect) || effect.async || effect.generator) return false;
+  const setup = effect.body;
+  if (!isNodeOfType(setup, "BlockStatement") || cleanupReturn.parent !== setup) return false;
+  const effectRoot = findTransparentExpressionRoot(effect);
+  const effectCall = effectRoot.parent;
+  if (
+    !isNamedReactValueCall(effectCall, "useEffect", scopes) ||
+    effectCall.arguments[0] !== effectRoot
+  ) {
+    return false;
+  }
+
+  const declaration = binding.declarationNode;
+  if (!isNodeOfType(declaration, "VariableDeclarator") || !declaration.init) return false;
+  const allocation = declaration.parent;
+  if (
+    !isNodeOfType(allocation, "VariableDeclaration") ||
+    allocation.declarations.length !== 1 ||
+    allocation.parent !== setup ||
+    setup.body.some(
+      (statement) =>
+        isNodeOfType(statement, "VariableDeclaration") &&
+        (statement.kind === "using" || statement.kind === "await using"),
+    )
+  ) {
+    return false;
+  }
+  const initializer = stripParenExpression(declaration.init);
+  if (
+    initializer !== createCall &&
+    !(
+      isNodeOfType(initializer, "LogicalExpression") &&
+      initializer.operator === "&&" &&
+      stripParenExpression(initializer.right) === createCall
+    ) &&
+    !(
+      isNodeOfType(initializer, "ConditionalExpression") &&
+      (stripParenExpression(initializer.consequent) === createCall ||
+        stripParenExpression(initializer.alternate) === createCall)
+    )
+  ) {
+    return false;
+  }
+
+  const allocationIndex = setup.body.findIndex((statement) => statement === allocation);
+  const returnIndex = setup.body.findIndex((statement) => statement === cleanupReturn);
+  return (
+    allocationIndex >= 0 &&
+    returnIndex > allocationIndex &&
+    setup.body.slice(allocationIndex + 1, returnIndex).every((statement) => {
+      if (!isNodeOfType(statement, "ExpressionStatement")) return false;
+      const update = stripParenExpression(statement.expression);
+      if (
+        !isNodeOfType(update, "CallExpression") ||
+        update.optional ||
+        update.arguments.length !== 1
+      ) {
+        return false;
+      }
+      const value = stripParenExpression(update.arguments[0]);
+      const setter = stripParenExpression(update.callee);
+      if (
+        !isNodeOfType(value, "Identifier") ||
+        scopes.symbolFor(value)?.id !== binding.id ||
+        !isNodeOfType(setter, "Identifier")
+      ) {
+        return false;
+      }
+      const state = resolveReactUseStatePair(setter, scopes);
+      return (
+        state?.setterSymbol.kind === "const" &&
+        isNamedReactValueCall(state.declarator.init, "useState", scopes)
+      );
+    })
+  );
+};
+
+const findRevokeConsumer = (
+  reference: EsTreeNode,
+  binding: EsTreeNode,
+  createCall: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): EsTreeNodeOfType<"CallExpression"> | null => {
+  const referenceRoot = findTransparentExpressionRoot(reference);
+  const parent = referenceRoot.parent;
+  if (isNodeOfType(parent, "CallExpression")) {
+    return isRevokeOfProducedBinding(parent, binding, scopes) ? parent : null;
+  }
+  if (!isNodeOfType(parent, "Property") || parent.value !== referenceRoot) return null;
+  const bindingSymbol = scopes.symbolFor(binding);
+  if (bindingSymbol?.kind !== "const") return null;
+  const record = parent.parent;
+  if (!isNodeOfType(record, "ObjectExpression") || record.properties.length !== 1) return null;
+  const recordRoot = findTransparentExpressionRoot(record);
+  const projection = recordRoot.parent;
+  if (
+    !isNodeOfType(projection, "MemberExpression") ||
+    projection.object !== recordRoot ||
+    projection.optional
+  ) {
+    return null;
+  }
+  const key = getStaticPropertyName(projection);
+  if (
+    key === null ||
+    key === "__proto__" ||
+    getStaticObjectPropertyValue(record, key) !== referenceRoot
+  ) {
+    return null;
+  }
+  const argument = findTransparentExpressionRoot(projection);
+  const call = argument.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments.length !== 1 ||
+    call.arguments[0] !== argument
+  ) {
+    return null;
+  }
+  const callee = stripParenExpression(call.callee);
+  if (
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.optional ||
+    !isUrlMethodCall(call, "revokeObjectURL", scopes)
+  ) {
+    return null;
+  }
+  return isDirectUrlCleanupSetup(call, bindingSymbol, createCall, scopes) ? call : null;
 };
 
 const collectRetainedSymbolIds = (
@@ -1164,12 +1343,14 @@ const boundCreationIsDisposed = (
   const didFindGuaranteedRevoke = valueBindings.some((producedValue) => {
     const bindingSymbol = context.scopes.symbolFor(producedValue.binding);
     return bindingSymbol?.references.some((reference) => {
-      const referenceRoot = findTransparentExpressionRoot(reference.identifier);
-      const consumer = referenceRoot.parent;
+      const consumer = findRevokeConsumer(
+        reference.identifier,
+        producedValue.binding,
+        createCall,
+        context.scopes,
+      );
       return Boolean(
         consumer &&
-        isNodeOfType(consumer, "CallExpression") &&
-        isRevokeOfProducedBinding(consumer, producedValue.binding, context.scopes) &&
         bindingValueRemainsCurrentAtConsumer(producedValue, createCall, consumer, context.scopes) &&
         isNodeReachableWithinFunction(consumer, context) &&
         (consumerIsGuaranteedAfterResult(

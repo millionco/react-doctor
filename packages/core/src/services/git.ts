@@ -15,6 +15,8 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 import {
   DEFAULT_BRANCH_CANDIDATES,
   GITHUB_VIEWER_PERMISSION_TIMEOUT_MS,
+  GIT_LS_FILES_MAX_BUFFER_BYTES,
+  GIT_SHOW_MAX_BUFFER_BYTES,
   SPAWN_ARGS_MAX_LENGTH_CHARS,
   SPAWN_ARGS_MAX_LENGTH_CHARS_DARWIN,
   SPAWN_ARGS_MAX_LENGTH_CHARS_POSIX,
@@ -147,6 +149,42 @@ const parseGithubViewerPermission = (stdout: string): string | null => {
 const splitNullSeparated = (value: string): ReadonlyArray<string> =>
   value.split("\0").filter((entry) => entry.length > 0);
 
+const parseSnapshotConfigBlobs = (
+  stdout: string,
+  requestedPaths: ReadonlySet<string>,
+  isIndex: boolean,
+): ReadonlyMap<string, string | null> | null => {
+  const blobs = new Map<string, string | null>();
+  for (const entry of splitNullSeparated(stdout)) {
+    const separator = entry.indexOf("\t");
+    if (separator < 0) return null;
+    const configPath = entry.slice(separator + 1);
+    if (!requestedPaths.has(configPath)) {
+      let parentPath = path.posix.dirname(configPath);
+      while (parentPath !== ".") {
+        if (requestedPaths.has(parentPath)) blobs.set(parentPath, null);
+        parentPath = path.posix.dirname(parentPath);
+      }
+      continue;
+    }
+    const [mode, second, third] = entry.slice(0, separator).split(" ");
+    const objectId = isIndex ? second : third;
+    const isRegularFile = mode === "100644" || mode === "100755";
+    const isSelectedBlob = isIndex ? third === "0" : second === "blob";
+    blobs.set(
+      configPath,
+      isRegularFile &&
+        isSelectedBlob &&
+        !blobs.has(configPath) &&
+        objectId &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(objectId)
+        ? objectId
+        : null,
+    );
+  }
+  return blobs;
+};
+
 const parseBaselineDiffPlan = (value: string): GitBaselineDiffPlan | null => {
   const entries = splitNullSeparated(value);
   const renamedFiles: Record<string, string> = {};
@@ -264,6 +302,12 @@ export class Git extends Context.Service<
       directory: string,
       ref?: string,
     ) => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
+    /** Selected config bytes, with explicit unknowns for unreadable entries. */
+    readonly snapshotConfigContents: (input: {
+      readonly directory: string;
+      readonly paths: ReadonlySet<string>;
+      readonly ref?: string;
+    }) => Effect.Effect<ReadonlyMap<string, string | null> | null, ReactDoctorError>;
     /** `git show :<path>` contents; `null` when the file isn't in the index. */
     readonly showStagedContent: (
       directory: string,
@@ -952,6 +996,41 @@ export class Git extends Context.Service<
             Effect.withSpan("Git.snapshotFilePaths"),
           );
         },
+        snapshotConfigContents: ({ directory, paths, ref }) =>
+          Effect.gen(function* () {
+            if (ref !== undefined && !isSafeGitRevision(ref)) return null;
+            const prefix = yield* runGit(directory, ["rev-parse", "--show-prefix"]);
+            if (prefix.status !== 0 || prefix.stdout.trim() !== "") return null;
+            const args =
+              ref === undefined
+                ? ["ls-files", "--stage", "-z", "--"]
+                : ["ls-tree", "-r", "-t", "-z", "--full-tree", ref, "--"];
+            for (const filename of paths) args.push(`:(literal)${filename}`);
+            if (args.join(" ").length > resolveSpawnArgsLengthCap()) return null;
+            const listing = yield* runCommand({
+              command: "git",
+              args,
+              directory,
+              maxStdoutBytes: GIT_LS_FILES_MAX_BUFFER_BYTES,
+            });
+            if (listing.status !== 0) return null;
+            const blobs = parseSnapshotConfigBlobs(listing.stdout, paths, ref === undefined);
+            if (blobs === null) return null;
+            const content = new Map<string, string | null>();
+            for (const [filename, objectId] of blobs) {
+              const result =
+                objectId === null
+                  ? null
+                  : yield* runCommand({
+                      command: "git",
+                      args: ["cat-file", "blob", objectId],
+                      directory,
+                      maxStdoutBytes: GIT_SHOW_MAX_BUFFER_BYTES,
+                    }).pipe(Effect.orElseSucceed(() => null));
+              content.set(filename, result?.status === 0 ? result.stdout : null);
+            }
+            return content;
+          }).pipe(Effect.withSpan("Git.snapshotConfigContents")),
         showStagedContent: (directory, relativePath, options) =>
           runCommand({
             command: "git",
@@ -1092,6 +1171,7 @@ export class Git extends Context.Service<
         stagedFilePaths: () => Effect.succeed(snapshot.stagedFiles ?? []),
         snapshotFilePaths: (_directory, ref) =>
           Effect.succeed(ref === undefined ? [...(snapshot.stagedContent?.keys() ?? [])] : null),
+        snapshotConfigContents: () => Effect.succeed(null),
         showStagedContent: (_directory, relativePath) =>
           Effect.succeed(snapshot.stagedContent?.get(relativePath) ?? null),
         showRefContent: ({ ref, relativePath }) =>

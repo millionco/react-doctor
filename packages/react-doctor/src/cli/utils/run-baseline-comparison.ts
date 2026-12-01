@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Console from "effect/Console";
@@ -53,6 +53,7 @@ export interface RunBaselineComparisonInput {
   readonly headDiagnostics: ReadonlyArray<Diagnostic>;
   readonly resolvedNodeBinaryPath: string | null;
   readonly baselineRef: string;
+  readonly hasExternalJsxRuntimeConfig?: boolean;
   readonly baseFiles?: ReadonlyArray<string>;
   readonly headFiles?: ReadonlyArray<string>;
   readonly headAnalyzedFiles: ReadonlyArray<string>;
@@ -113,10 +114,13 @@ export const runBaselineComparison = async (
       throw error;
     }
   }
-  const temporaryDirectory = mkdtempSync(path.join(tmpdir(), BASELINE_FILES_TEMP_DIR_PREFIX));
+  const temporaryDirectory = mkdtempSync(
+    path.join(realpathSync(tmpdir()), BASELINE_FILES_TEMP_DIR_PREFIX),
+  );
   const snapshot = await materializeBaselineFiles({
     directory: input.directory,
     ref: input.baselineRef,
+    hasExternalJsxRuntimeConfig: input.hasExternalJsxRuntimeConfig,
     files: input.options.deadCode ? input.options.includePaths : baselineIncludePaths,
     baseFiles: input.options.deadCode ? input.baseFiles : baselineBaseFiles,
     headFiles: input.options.deadCode ? input.headFiles : baselineHeadFiles,
@@ -210,6 +214,7 @@ export const runBaselineComparison = async (
     const baseProgram = runInspectEffect(
       {
         directory: snapshot.tempDirectory,
+        jsxRuntimeConfigRoot: snapshot.tempDirectory,
         includePaths: baseIncludePaths,
         maintainabilityFocusPaths,
         customRulesOnly: input.options.customRulesOnly,

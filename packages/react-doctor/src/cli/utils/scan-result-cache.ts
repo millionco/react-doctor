@@ -27,6 +27,7 @@ import {
   WORKTREE_STATUS_GIT_ARGUMENTS,
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
+import { canContainJsx, isCurrentJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import { canUseWorkspaceIndependentScanCache } from "./can-use-workspace-independent-scan-cache.js";
 import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
@@ -59,6 +60,7 @@ interface ScanResultCache {
 
 interface ScanResultCacheKeyInput {
   readonly projectDirectory: string;
+  readonly baselineHasExternalJsxRuntimeConfig?: boolean;
   readonly version: string;
   readonly nodeBinaryPath: string | null;
   readonly options: ResolvedInspectOptions;
@@ -462,7 +464,12 @@ export const resolveScanResultToolchainFingerprint = (
 export const buildScanResultCacheKey = async (
   input: ScanResultCacheKeyInput,
 ): Promise<string | null> => {
-  if (isCacheGloballyDisabled() || input.options.baselineReport) return null;
+  if (
+    isCacheGloballyDisabled() ||
+    input.options.baselineReport ||
+    input.options.jsxRuntimeConfigRoot
+  )
+    return null;
   if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;
   if (shouldBypassNamedViteScanResultCache(input.projectDirectory, input.options.lint)) return null;
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
@@ -517,6 +524,7 @@ export const buildScanResultCacheKey = async (
       // lookup at the same commit.
       lintBatchOrdering: resolveLintBatchOrdering(),
       baselineRef: input.options.baseline?.ref,
+      baselineHasExternalJsxRuntimeConfig: input.baselineHasExternalJsxRuntimeConfig,
       // `null` (not a `lines` scope) and an omitted field hash identically, so a
       // non-lines lookup matches a non-lines store; only real ranges shift the key.
       changedLineRanges: input.options.changedLineRanges ?? undefined,
@@ -614,7 +622,9 @@ export const createScanResultCache = (
         return null;
       }
       return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
-        entry.observerProviderFingerprint
+        entry.observerProviderFingerprint &&
+        payload.jsxRuntimeConfigSnapshot &&
+        isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot)
         ? payload
         : null;
     },
@@ -633,6 +643,14 @@ export const createScanResultCache = (
       if (mirroredLoadingProviderStamp === null) return;
       const observerProviderDirectories = collectObserverProviderDirectories(payload);
       if (observerProviderDirectories === null) return;
+      // Never reconstruct the compiler decision after analysis. An ignored
+      // config may have changed since the lint worker received its settings.
+      const jsxRuntimeConfigSnapshot = payload.jsxRuntimeConfigSnapshot;
+      if (
+        jsxRuntimeConfigSnapshot === undefined &&
+        (payload.analyzedFiles ?? payload.scannedFilePaths).some(canContainJsx)
+      )
+        return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
@@ -641,7 +659,11 @@ export const createScanResultCache = (
         observerProviderFingerprint: computeObserverProviderFingerprint(
           observerProviderDirectories,
         ),
-        payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
+        payload: {
+          ...payload,
+          manifestContentHash: resolveManifestContentHash(projectDirectory),
+          jsxRuntimeConfigSnapshot: jsxRuntimeConfigSnapshot ?? [],
+        },
       });
       persist();
     },

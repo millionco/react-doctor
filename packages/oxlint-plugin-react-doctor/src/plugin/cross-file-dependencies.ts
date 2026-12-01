@@ -55,6 +55,10 @@ import {
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
+import {
+  hasConfiguredJsxRuntime,
+  mayNeedJsxRuntimeConfiguration,
+} from "./utils/has-configured-jsx-runtime.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
 import { getClosedJsonSnapshotLeaf } from "./utils/get-closed-json-snapshot-leaf.js";
@@ -883,7 +887,8 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
     return false;
   }
   collectInheritedStringTokenDependencies(input);
-  const { absoluteFilePath, staticImports } = input;
+  const { absoluteFilePath, staticImports, sourceText } = input;
+  if (mayNeedJsxRuntimeConfiguration(sourceText)) hasConfiguredJsxRuntime(absoluteFilePath);
   const hasReactMemoImport = staticImports.some(
     ({ moduleRequest, entries }) =>
       moduleRequest.value === "react" &&

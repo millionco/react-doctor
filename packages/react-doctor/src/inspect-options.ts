@@ -16,6 +16,8 @@ export interface InspectUiLayers {
 export interface ReactDoctorInspectOptions extends InspectOptions {
   precomputedSourceFileCount?: number;
   precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  /** @internal Root of a materialized Git tree whose temp-directory ancestors are unrelated. */
+  jsxRuntimeConfigRoot?: string;
   categoryFilters?: string[];
   includedTags?: ReadonlySet<string>;
   includeTagDefaults?: boolean;
@@ -68,4 +70,5 @@ export interface ResolvedInspectOptions {
   retainExcludedProjectDeadCodeDiagnostics: boolean;
   precomputedSourceFileCount: number | undefined;
   precomputedSourceFiles: ReadonlyArray<SourceFileEntry> | undefined;
+  jsxRuntimeConfigRoot?: string;
 }

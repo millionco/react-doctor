@@ -1,5 +1,12 @@
 # @react-doctor/api
 
+## 0.9.24
+
+### Patch Changes
+
+- Updated dependencies [[`6bf61c5`](https://github.com/millionco/react-doctor/commit/6bf61c51069aed0a01aaf35a8fcd3b7a53fa383c)]:
+  - @react-doctor/core@0.9.24
+
 ## 0.9.23
 
 ### Patch Changes

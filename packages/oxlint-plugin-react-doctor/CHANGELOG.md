@@ -1,5 +1,376 @@
 # oxlint-plugin-react-doctor
 
+## 0.9.24
+
+### Patch Changes
+
+- [#2134](https://github.com/millionco/react-doctor/pull/2134) [`da13d04`](https://github.com/millionco/react-doctor/commit/da13d04d0b2fae94d39d824f034cc33b471d501b) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify state mutation guidance for nested records and updates that reuse the same state value.
+
+- [#2272](https://github.com/millionco/react-doctor/pull/2272) [`556dbb3`](https://github.com/millionco/react-doctor/commit/556dbb3e02e94a4a76bfa886855bca7aaeff3e4f) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a match already proven by a supported ancestor finder when the immediately following declaration extracts it only in the result's truthy ternary branch. Support a read-only string snapshot in a closed two-statement predicate when both matches use equivalent regex literals. Preserve warnings for uncertain providers, mismatched patterns and paths, and intervening mutations.
+
+- [#2546](https://github.com/millionco/react-doctor/pull/2546) [`257f349`](https://github.com/millionco/react-doctor/commit/257f34977150a23f4f78bb3a9a022e4e6b8d7829) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize direct Boolean conversion of parent configuration without treating the stock conversion function as child-owned data. Preserve warnings for child state, derived values, shadowed conversions, and reassigned bindings.
+
+- [#2444](https://github.com/millionco/react-doctor/pull/2444) [`b6ba66e`](https://github.com/millionco/react-doctor/commit/b6ba66ef427bf81995555e380eeba679f8b5d305) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid incorrect array index key warnings for guarded string splits rendered as stateless text leaves.
+
+- [#2362](https://github.com/millionco/react-doctor/pull/2362) [`17d8ee9`](https://github.com/millionco/react-doctor/commit/17d8ee9724641fd0987aa44f980a51eee2eae065) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve array iteration chains whose later callback needs the completed intermediate array.
+
+- [#2412](https://github.com/millionco/react-doctor/pull/2412) [`8e41245`](https://github.com/millionco/react-doctor/commit/8e412453cee7ef47df3b03ce1ec3a119730d1a7f) Thanks [@aidenybai](https://github.com/aidenybai)! - Make `button-has-type` check the final provable `type` after JSX and `React.createElement` prop spreads.
+
+- [#2262](https://github.com/millionco/react-doctor/pull/2262) [`6c88a6b`](https://github.com/millionco/react-doctor/commit/6c88a6b4b377f8df76a2bcc886b980c3d5507235) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify button-has-type advice for curated scans and upstream plugin mode without changing which buttons are reported.
+
+- [#2105](https://github.com/millionco/react-doctor/pull/2105) [`5ab931d`](https://github.com/millionco/react-doctor/commit/5ab931d586c32a952ad688d511b1833715ebf3b8) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a closed canonical Shopify SDK validation result gate before webhook body dispatch. Unsupported providers, mutable request or result carriers, and unguarded failure paths retain the existing warning.
+
+  Bound repeated readonly-reference and request-header proofs while rechecking provider file contents on every scan.
+
+- [#2693](https://github.com/millionco/react-doctor/pull/2693) [`cf96c0e`](https://github.com/millionco/react-doctor/commit/cf96c0e2b7fa0cbc35d1956084ec7dede38a5ce4) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize cleanup that removes the same callback from a locally owned Cesium Event.
+
+- [#2413](https://github.com/millionco/react-doctor/pull/2413) [`0cd8b7d`](https://github.com/millionco/react-doctor/commit/0cd8b7ddec7830409c8b66c61b7fd638c9c80901) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify why a `Math.random()` call is reported and distinguish the guidance for security tokens from safe temporary file or directory creation.
+
+- [#2663](https://github.com/millionco/react-doctor/pull/2663) [`490ca1c`](https://github.com/millionco/react-doctor/commit/490ca1c7d6c49006591b3351d5780495cc26d809) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify that React 18 ignores returned ref cleanup functions even when a callback detaches through the null path. Explain how to support React 18 without a cleanup return.
+
+- [#2649](https://github.com/millionco/react-doctor/pull/2649) [`d8fc780`](https://github.com/millionco/react-doctor/commit/d8fc7809b1eeefd8c9b1d5470331b9445f581d42) Thanks [@aidenybai](https://github.com/aidenybai)! - Explain that retained callbacks can leave resources active when cleanup misses a registration, even when the component already has a teardown path.
+
+- [#2416](https://github.com/millionco/react-doctor/pull/2416) [`b722efc`](https://github.com/millionco/react-doctor/commit/b722efc36a73bc9b9422b2808e222e26c5121253) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify when the no-flush-sync rule recommends a transition and when synchronous third-party integration still needs flushSync.
+
+- [#1974](https://github.com/millionco/react-doctor/pull/1974) [`7309d70`](https://github.com/millionco/react-doctor/commit/7309d70bf2b9536f987673dd5f435ac1127d97e2) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid inferring parent state updates from setter-named object methods in custom hooks.
+
+- [#2015](https://github.com/millionco/react-doctor/pull/2015) [`ae278ae`](https://github.com/millionco/react-doctor/commit/ae278aea4c9ecc9dcf0a0113114fcf50f006448b) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid warning about a returned ref cleanup when an intrinsic element's null-detach branch already performs the same direct action.
+
+- [#2053](https://github.com/millionco/react-doctor/pull/2053) [`9b37066`](https://github.com/millionco/react-doctor/commit/9b37066b0234fde4c505bc3fe6917656b350206c) Thanks [@aidenybai](https://github.com/aidenybai)! - Describe the configured JSX component naming convention without claiming that React treats uppercase component names as HTML tags.
+
+- [#2408](https://github.com/millionco/react-doctor/pull/2408) [`fa8880c`](https://github.com/millionco/react-doctor/commit/fa8880cee4ba8a2d9c0f94833cb9e6ed6fcf4a2d) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify the `no-reset-all-state-on-prop-change` advice: use a key only when the entire subtree should remount. Keep the owner of state, requests, or subscriptions that must survive mounted and reset only the affected UI state.
+
+- [#2367](https://github.com/millionco/react-doctor/pull/2367) [`819428d`](https://github.com/millionco/react-doctor/commit/819428de0477bda6e8c415b1dc80b5d087ee4f6e) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting an all-state reset when each closed Boolean state slot has one private setter call that preserves its initial value behind the matching state guard.
+
+- [#2713](https://github.com/millionco/react-doctor/pull/2713) [`b57e331`](https://github.com/millionco/react-doctor/commit/b57e331015c3b6c5bfc0702c1433b9e9959e068e) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting effect chains when a local string enum write cannot reach the next effect’s guarded state update.
+
+- [#1984](https://github.com/millionco/react-doctor/pull/1984) [`48def48`](https://github.com/millionco/react-doctor/commit/48def48cc6460dcff9e6f3d055edef4fcea5ab95) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid classifying non-first function component parameters as props when checking mutating array methods. Preserve shared array input checks for every positional parameter of recognized custom hooks.
+
+- [#2056](https://github.com/millionco/react-doctor/pull/2056) [`2719e10`](https://github.com/millionco/react-doctor/commit/2719e1070aeb5e7ab2ad7a9f8a8b4522d110f823) Thanks [@aidenybai](https://github.com/aidenybai)! - Describe legacy class lifecycle concurrency risks without asserting that React 19 removed the APIs, and recommend choosing replacements by the work they perform.
+
+- [#2014](https://github.com/millionco/react-doctor/pull/2014) [`bbe98c1`](https://github.com/millionco/react-doctor/commit/bbe98c1baadd17b9912ffce7ee537cb3d20392bb) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve image parent box evidence through a JSX conditional result branch.
+
+- [#2055](https://github.com/millionco/react-doctor/pull/2055) [`bb265e0`](https://github.com/millionco/react-doctor/commit/bb265e0e047ed9e5d2608876b52172f8737cf9a9) Thanks [@aidenybai](https://github.com/aidenybai)! - Describe Touchable value imports as Pressable migration candidates and require preserving interaction and accessibility behavior before replacement.
+
+- [#2337](https://github.com/millionco/react-doctor/pull/2337) [`931427e`](https://github.com/millionco/react-doctor/commit/931427e4b4a2af653115eb71557abbfbc3b36c06) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting fresh context values inside callbacks that a local helper replaces before invoking, including replacements in catch or finally after a synchronous throw from an awaited operand. Allow unused trailing helper parameters with pure literal or literal-function defaults in the closed replacement proof. Preserve warnings when replacement occurs only after asynchronous suspension.
+
+- [#1945](https://github.com/millionco/react-doctor/pull/1945) [`b3c1f86`](https://github.com/millionco/react-doctor/commit/b3c1f8649057c4918d295289f7a2223e00344fed) Thanks [@aidenybai](https://github.com/aidenybai)! - Report missing callback dependencies when a parameter or destructured prop has a default function that callers can replace.
+
+- [#2369](https://github.com/millionco/react-doctor/pull/2369) [`307d82f`](https://github.com/millionco/react-doctor/commit/307d82f2988dca9b8509c53e8f954887cb353884) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep Next.js image advice out of Docusaurus Link children when the package and import identify a Docusaurus page. Keep the warning when Next.js or a possible import remap is present.
+
+- [#2266](https://github.com/millionco/react-doctor/pull/2266) [`b006aa3`](https://github.com/millionco/react-doctor/commit/b006aa3a61eb619ad8953ebea63d152e70d593fa) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a preceding boolean-state early return that guards a one-shot state transition in useFrame.
+
+- [#1944](https://github.com/millionco/react-doctor/pull/1944) [`1241b39`](https://github.com/millionco/react-doctor/commit/1241b392c81461ff7e06a43c80804aa2d91b499d) Thanks [@aidenybai](https://github.com/aidenybai)! - Prevent external-store analysis from crashing on useState calls without an initializer.
+
+- [#2564](https://github.com/millionco/react-doctor/pull/2564) [`1ba8240`](https://github.com/millionco/react-doctor/commit/1ba82402048a0318eab02052b2f35e8bfa87a02f) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize EventSource cleanup when a React effect calls a local setup helper and closes the connection stored in its private ref.
+
+- [#2298](https://github.com/millionco/react-doctor/pull/2298) [`dbfab57`](https://github.com/millionco/react-doctor/commit/dbfab574e5d91cbaacf65ee89a1a0ecbe4f96810) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve accumulator-spread diagnostics for frozen imports when destructuring assignments, loop targets, or statically selected legacy accessors can replace native collection methods. Keep the bounded-source exception for passive destructuring reads.
+
+- [#2290](https://github.com/millionco/react-doctor/pull/2290) [`7070d80`](https://github.com/millionco/react-doctor/commit/7070d80aa2e18b260b63cce129df5945ac1ecd42) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid redundant missing-root dependency warnings when direct numeric slot reads have matching dependency entries, while retaining complex-expression advice and warnings for unsupported accesses.
+
+- [#2270](https://github.com/millionco/react-doctor/pull/2270) [`9413f2d`](https://github.com/millionco/react-doctor/commit/9413f2dccfb2c26cd6f47e17aca670aef7c9c632) Thanks [@aidenybai](https://github.com/aidenybai)! - Allow function components to forward event-handler props through any props parameter name.
+  Avoid repeated analysis when a component forwards many event-handler props.
+
+  Keep handler naming warnings when destructuring or loop targets replace those event-handler properties.
+
+  Keep warnings when a component declaration's own name is called, passed elsewhere, or reassigned.
+
+  Cache binding-symbol lookups within each file to avoid repeated module scans when checking many components.
+
+- [#2271](https://github.com/millionco/react-doctor/pull/2271) [`fd71f6f`](https://github.com/millionco/react-doctor/commit/fd71f6f5677273b553d6d26ebd2a8aad912ba0f2) Thanks [@aidenybai](https://github.com/aidenybai)! - Explain nested callback Hook violations with top-level placement guidance instead of claiming the callback changes Hook order. Use a neutral Rules of Hooks title while preserving existing detection and conditional-order advice.
+
+- [#2349](https://github.com/millionco/react-doctor/pull/2349) [`2f08bec`](https://github.com/millionco/react-doctor/commit/2f08bec370f16ddc24715bcca8eb7c3ef300afc0) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid deferred-effect state warnings when native scheduling APIs or Promise capabilities escape through containers, returned values, mutable aliases, or constructor arguments and can be replaced with synchronous implementations.
+
+  Preserve native continuation detection after direct name and length metadata reads while continuing to reject modified or escaping scheduling capabilities.
+
+- [#2359](https://github.com/millionco/react-doctor/pull/2359) [`e1c9dab`](https://github.com/millionco/react-doctor/commit/e1c9dab651ca8af59c37848787fa58059e813a4b) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid warning when a fresh ReactDOM root synchronously renders a precomputed node or primitive literal during private setup. Keep warnings for inline JSX, uncertain callers, reused or escaped roots, provider mutations, and unrelated callback work.
+
+- [#2298](https://github.com/millionco/react-doctor/pull/2298) [`dbfab57`](https://github.com/millionco/react-doctor/commit/dbfab574e5d91cbaacf65ee89a1a0ecbe4f96810) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid accumulator-spread warnings for direct imports of frozen finite array and object literals. Keep warnings for mutable, unresolved, re-exported, and escaped values, and invalidate cached results when an imported provider changes.
+
+- [#2710](https://github.com/millionco/react-doctor/pull/2710) [`1039662`](https://github.com/millionco/react-doctor/commit/1039662d3b3c9f8ffc0c424b4086720c9cd37985) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting writes to a private state updater copy when its guard and own data property can be proven.
+
+- [#2548](https://github.com/millionco/react-doctor/pull/2548) [`3774da9`](https://github.com/millionco/react-doctor/commit/3774da92021d59073ed9034a73793e84692eaada) Thanks [@aidenybai](https://github.com/aidenybai)! - Allow state updaters to delete an entry from a dictionary they prove they copied before the deletion.
+
+- [#2448](https://github.com/millionco/react-doctor/pull/2448) [`190b5b6`](https://github.com/millionco/react-doctor/commit/190b5b69d1acd304976aab09f5ad8d86274310ef) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid effect-needs-cleanup false positives for cancellation-guarded async listener registration and guarded reconnect intervals released through local cleanup helpers. Preserve diagnostics when cancellation, registration identity, handle ownership, or cleanup coverage is incomplete.
+
+- [#2363](https://github.com/millionco/react-doctor/pull/2363) [`37371f2`](https://github.com/millionco/react-doctor/commit/37371f2c85d1f85675e5dd2e519f9901cb425bb2) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid index-key warnings when an immutable captured key is proved non-null inside a branch. Keep warnings for reachable index fallbacks, nullable guards, mutable or shadowed values, and keys that remain index-derived.
+
+- [#2402](https://github.com/millionco/react-doctor/pull/2402) [`ddf8c7b`](https://github.com/millionco/react-doctor/commit/ddf8c7b4e056775fc41f510b685b4fe4d17ee341) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid server-render browser-global warnings for private handlers used only as native button click callbacks.
+
+- [#2478](https://github.com/millionco/react-doctor/pull/2478) [`5564a3f`](https://github.com/millionco/react-doctor/commit/5564a3fb66d3ef7c71f1e02d52565118636fee49) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid Fast Refresh warnings for TypeScript default function overload signatures erased at runtime.
+
+- [#2305](https://github.com/millionco/react-doctor/pull/2305) [`2dfb5ea`](https://github.com/millionco/react-doctor/commit/2dfb5ea9c955ecc86643d496492decb2b7ef6121) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify the `no-img-without-dimensions` title and diagnostic message to describe a potentially incomplete size reservation, including images that specify only one dimension or an aspect ratio without a definite axis.
+
+- [#2084](https://github.com/millionco/react-doctor/pull/2084) [`7a7226f`](https://github.com/millionco/react-doctor/commit/7a7226f215411ef0df86735be3d84acb08ac836f) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve native Image for readonly imported maps of static bundled assets in Expo projects.
+
+  Keep erased bindings from hiding runtime provider writes and reuse immutable export and map proofs for repeated image references.
+
+- [#2730](https://github.com/millionco/react-doctor/pull/2730) [`3da2eed`](https://github.com/millionco/react-doctor/commit/3da2eed1111e84aa1c8297915aecce7d19456d9d) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize object URL cleanup that passes the original URL through an inline data property.
+
+- [#2387](https://github.com/millionco/react-doctor/pull/2387) [`a2289de`](https://github.com/millionco/react-doctor/commit/a2289de773f6d0acc0b569448ca4498aa85c515f) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep supported inline Next.js Server Action declarations out of module-scope helper advice.
+
+- [#2393](https://github.com/millionco/react-doctor/pull/2393) [`eba6b5f`](https://github.com/millionco/react-doctor/commit/eba6b5f774701d9dcb51ac42fbbc0f16087f79a3) Thanks [@aidenybai](https://github.com/aidenybai)! - Fix a false positive in `only-export-components` for named default components with TypeScript overload signatures.
+
+- [#2465](https://github.com/millionco/react-doctor/pull/2465) [`2c6783e`](https://github.com/millionco/react-doctor/commit/2c6783e80b82e160884751a2f32939c015c93652) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve render-time calls to named React Hook aliases used as state initializers.
+
+- [#2467](https://github.com/millionco/react-doctor/pull/2467) [`086937f`](https://github.com/millionco/react-doctor/commit/086937f2cbe2c4a8133fb685a625f245ac1d593d) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid warnings for a proven sequential numeric reduction whose final promise is awaited and handled.
+
+- [#2487](https://github.com/millionco/react-doctor/pull/2487) [`5095425`](https://github.com/millionco/react-doctor/commit/50954251fab8ed09c19ed0d91fb72591d75d5b40) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep object and array initializers that call recognized built-in React Hooks inside render.
+
+- [#2561](https://github.com/millionco/react-doctor/pull/2561) [`20ef75a`](https://github.com/millionco/react-doctor/commit/20ef75a649c1dd4607dde5aff97d07fa65dd20b9) Thanks [@aidenybai](https://github.com/aidenybai)! - Resolve dependencies read by a private function returned from a memoized local hook.
+
+- [#2704](https://github.com/millionco/react-doctor/pull/2704) [`c494482`](https://github.com/millionco/react-doctor/commit/c4944822820738fb021420e482d1c46a2e0537da) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize matched unary listener cleanup when both methods use the same private Set and the effect captures a memoized callback.
+
+- [#2717](https://github.com/millionco/react-doctor/pull/2717) [`464089c`](https://github.com/millionco/react-doctor/commit/464089c946da259c1361b6fa2bcc8687c16eb9ac) Thanks [@aidenybai](https://github.com/aidenybai)! - Resolve the actual bindings in `no-mutable-in-deps` so local values that share a browser global or React ref name do not trigger the rule.
+
+  Respect lexical shadowing in `no-effect-event-in-deps` so a regular callback can share an Effect Event's name without inheriting its diagnostic.
+
+- [#2047](https://github.com/millionco/react-doctor/pull/2047) [`4d6dc59`](https://github.com/millionco/react-doctor/commit/4d6dc59e79236307406be73924af0846782e1e65) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize literal children props as label text on self-closing native buttons.
+
+- [#2296](https://github.com/millionco/react-doctor/pull/2296) [`6822806`](https://github.com/millionco/react-doctor/commit/68228068fcce5af5ee8d511f2876fcb05569cb6c) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid decorative pulse warnings for explicitly labeled native indeterminate progress indicators in ordinary HTML contexts. Preserve warnings when values, attributes, or surrounding JSX leave those semantics uncertain.
+
+- [#2381](https://github.com/millionco/react-doctor/pull/2381) [`faf4db6`](https://github.com/millionco/react-doctor/commit/faf4db65e4bdcb18326501dc1597d9d4c91d8ed2) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize native Node timer imports and their matching cleanup in React effects.
+
+- [#2331](https://github.com/millionco/react-doctor/pull/2331) [`9603f65`](https://github.com/millionco/react-doctor/commit/9603f65a8e147a588388810f5a1c84c58cea78e1) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting unrelated registration callbacks as external store listeners when only the first argument is registered.
+
+  Preserve module-store detection when a listener collection receiver uses a TypeScript assertion or non-null assertion.
+
+- [#2372](https://github.com/millionco/react-doctor/pull/2372) [`4f9c118`](https://github.com/millionco/react-doctor/commit/4f9c118373d247d83075f9177e9b483c4c620faf) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize `noopener` and `noreferrer` only when they are separate HTML link tokens.
+
+- [#2048](https://github.com/millionco/react-doctor/pull/2048) [`38a3c97`](https://github.com/millionco/react-doctor/commit/38a3c976aa4705dfef4c537d4f25aa1d42c70ac8) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid treating opaque imported function results as parent callback props solely because their arguments depend on props.
+
+- [#2542](https://github.com/millionco/react-doctor/pull/2542) [`865bc78`](https://github.com/millionco/react-doctor/commit/865bc78b2a9efd6092ecc854bbb1c6fb9fa6b79b) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize ref-owned object URLs revoked behind a direct native availability check when React registers disposal before setup allocates the URL. Preserve warnings when revocation can be skipped or the setup lifetime is uncertain.
+
+- [#2168](https://github.com/millionco/react-doctor/pull/2168) [`97e8627`](https://github.com/millionco/react-doctor/commit/97e8627d66d124ef809425f32ba0d8b61573b32d) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize listeners released by guarded destruction of an owned Splide instance in a React class lifecycle. Keep reporting when cleanup is missing or ownership and lifecycle calls cannot be established.
+
+- [#2703](https://github.com/millionco/react-doctor/pull/2703) [`630e4b8`](https://github.com/millionco/react-doctor/commit/630e4b8f5efd2bb29de229b5475a25a5b8828065) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize paired document listeners replaced and released through a private ref while a private React component is mounted.
+
+- [#2563](https://github.com/millionco/react-doctor/pull/2563) [`031d6a2`](https://github.com/millionco/react-doctor/commit/031d6a206447bcf35d3fd52791c0786d747c81e6) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize cleanup when an effect owns both a resize observer and the mutation observer that refreshes its observed children.
+
+- [#2334](https://github.com/millionco/react-doctor/pull/2334) [`731b1fc`](https://github.com/millionco/react-doctor/commit/731b1fc56fdd620d8a7ba4572feefa8f3200c3f7) Thanks [@aidenybai](https://github.com/aidenybai)! - Resolve parameter defaults and computed destructuring keys outside function body declarations. This prevents false ref-mutation warnings and unsafe Math recommendations when a body binding shadows the provider used by a default expression.
+
+  Track incoming parameter values copied into same-name body vars when checking helper mutations and escapes. This preserves passive-listener and synchronous-XHR recommendations only when the native method remains unmodified.
+
+- [#2547](https://github.com/millionco/react-doctor/pull/2547) [`b219b34`](https://github.com/millionco/react-doctor/commit/b219b3447ab6c82d4e302f7f58e65658488ad7a3) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize passive effect dependencies whose fresh array branch always triggers a render retry. Continue to report missing dependencies and allocations that can reach a committed effect.
+
+- [#2003](https://github.com/millionco/react-doctor/pull/2003) [`0640e2b`](https://github.com/millionco/react-doctor/commit/0640e2b0222f71a3c7c1d383ca10a91465fa219f) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize custom Hook arrow fields on plain class instances while preserving Hook control-flow checks.
+
+- [#2688](https://github.com/millionco/react-doctor/pull/2688) [`40e2f32`](https://github.com/millionco/react-doctor/commit/40e2f3246a8c3f3ca41b7409f175746781759aae) Thanks [@aidenybai](https://github.com/aidenybai)! - Prefer exact TypeScript path aliases over equally specific wildcards when resolving cross-file rule inputs.
+
+- [#2669](https://github.com/millionco/react-doctor/pull/2669) [`591be59`](https://github.com/millionco/react-doctor/commit/591be59b9eacb80e4f6988b717f121250a15edeb) Thanks [@aidenybai](https://github.com/aidenybai)! - Evaluate state setter calls inside an await operand before the suspension when checking effects.
+
+- [#2468](https://github.com/millionco/react-doctor/pull/2468) [`80725c4`](https://github.com/millionco/react-doctor/commit/80725c4f882e21e70753630016b934b80a7c7a29) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize inline function type predicates in filter iteration chains.
+
+- [#2027](https://github.com/millionco/react-doctor/pull/2027) [`d2368eb`](https://github.com/millionco/react-doctor/commit/d2368eb113f6298150f7a93727ea7b2a9248bcc8) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid numeric conditional-render warnings for readonly results of closed local formatters that return only strings or undefined.
+
+- [#2552](https://github.com/millionco/react-doctor/pull/2552) [`5068759`](https://github.com/millionco/react-doctor/commit/50687597bd6478a826aad052fa91b4e78350cb68) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize index keys on memoized count-only placeholder lists when each retained slot has a fixed primitive value and renders only literal or slot presentation. Keep warnings for data-backed mappers, replaced providers, destructured defaults, mutable patterns, and render-time row selection.
+
+- [#2030](https://github.com/millionco/react-doctor/pull/2030) [`0633b35`](https://github.com/millionco/react-doctor/commit/0633b354cffd6553fdd8833e89a7e9ce78584b37) Thanks [@aidenybai](https://github.com/aidenybai)! - Stop reporting supported React Native Dimensions.addEventListener subscriptions as a removed API while preserving existing Dimensions.get checks.
+
+- [#2065](https://github.com/millionco/react-doctor/pull/2065) [`1cdd786`](https://github.com/millionco/react-doctor/commit/1cdd786705e114139aa6e8f76ef1be5b1ec8f245) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid treating non-rendering native button and canonical Button click callbacks as nested components. Preserve warnings for actual component uses and unsupported callback shapes.
+
+- [#2409](https://github.com/millionco/react-doctor/pull/2409) [`2d1fe39`](https://github.com/millionco/react-doctor/commit/2d1fe39bc914d305a0937f2031d414462642c957) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify `no-adjust-state-on-prop-change` advice to preserve necessary effect work, such as canceling pending requests or ignoring stale responses.
+
+- [#2712](https://github.com/millionco/react-doctor/pull/2712) [`4c029a3`](https://github.com/millionco/react-doctor/commit/4c029a35372ce46b7b3a42b4a76cffb66d080c7e) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting an effect chain when an updater copies a local React state record and preserves every field the downstream effect depends on.
+
+- [#2706](https://github.com/millionco/react-doctor/pull/2706) [`5e88a10`](https://github.com/millionco/react-doctor/commit/5e88a1077364892f14e61ab3b2633949ba95135d) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize private one-way initialization flags in prop-dependent effects and keep reporting other state resets.
+
+- [#2650](https://github.com/millionco/react-doctor/pull/2650) [`fb84f78`](https://github.com/millionco/react-doctor/commit/fb84f7828c29f652d4a5cfbe792dcbf6ae45c009) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize matching unmount cleanup for an interval stored in a class-private field, including cleanup through a private helper.
+
+- [#2457](https://github.com/millionco/react-doctor/pull/2457) [`2781467`](https://github.com/millionco/react-doctor/commit/27814675d10e446616d0d18b96617995c0af10a4) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize safe split indexes on local constant strings with proven literal separators.
+
+- [#2350](https://github.com/millionco/react-doctor/pull/2350) [`7912175`](https://github.com/millionco/react-doctor/commit/791217515572409483f7796b1887e22eadbe28dc) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reset warnings for pure identity state updaters that also appear as lazy initializers.
+
+- [#2294](https://github.com/millionco/react-doctor/pull/2294) [`c40ef65`](https://github.com/millionco/react-doctor/commit/c40ef65d62cddda4615d0ad8d3880019b8b3b6a3) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify callback effect advice so an unknown callback does not imply a parent state update. Recommend shared state ownership or event handlers for redundant state mirrors, while preserving effects that synchronize with external systems.
+
+- [#2648](https://github.com/millionco/react-doctor/pull/2648) [`079bf9a`](https://github.com/millionco/react-doctor/commit/079bf9a3e45dc9f93e1a13646ff5084f7ee45383) Thanks [@aidenybai](https://github.com/aidenybai)! - Describe when a value is copied into state and qualify the derivation advice for state that can change independently.
+
+- [#2144](https://github.com/millionco/react-doctor/pull/2144) [`4f2bfec`](https://github.com/millionco/react-doctor/commit/4f2bfec1b74aad6ec07f8e642ecf47de43c80fd3) Thanks [@aidenybai](https://github.com/aidenybai)! - Describe copied prop state as a potential stale-value risk instead of an observed user-visible failure. Preserve the rule's matching behavior.
+
+- [#2297](https://github.com/millionco/react-doctor/pull/2297) [`11f6113`](https://github.com/millionco/react-doctor/commit/11f611389b7bb0e4efad7bb7295d71d4a9473eb0) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify function-hoisting advice when framework compilation can change allocations or function behavior. Keep existing diagnostics and capture analysis unchanged.
+
+- [#2295](https://github.com/millionco/react-doctor/pull/2295) [`4d87215`](https://github.com/millionco/react-doctor/commit/4d87215e9800e152a2e9e8770cd348b51d14518f) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify hydration flicker advice to preserve matching server and initial client output. Explain intentional fallbacks and matching external-store snapshots without promising that a rewrite removes every visible change.
+
+- [#2302](https://github.com/millionco/react-doctor/pull/2302) [`3fb7f73`](https://github.com/millionco/react-doctor/commit/3fb7f7323cf7e856276633031e29e21dc61ac200) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify `react-in-jsx-scope` advice by the selected JSX transform. Missing a source-level `React` binding does not establish a runtime crash: automatic runtimes, custom factories, and build-injected factories can render JSX without an application `React` import. Detection and the opt-in default stay unchanged.
+
+- [#2415](https://github.com/millionco/react-doctor/pull/2415) [`5776cd5`](https://github.com/millionco/react-doctor/commit/5776cd5355215dbd7603e2e43e58b5d2b8bb9aaa) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify the warning and advice for passing live state to parent callbacks. Explain when mirroring can add a render, and preserve child-owned interaction state and required notification timing.
+
+- [#2300](https://github.com/millionco/react-doctor/pull/2300) [`04a65f2`](https://github.com/millionco/react-doctor/commit/04a65f247d59b6bbead53e9027ca774802ba99c6) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify the `no-adjust-state-on-prop-change` diagnostic so an additional render is described as a possible outcome. Keep the rule's detection unchanged.
+
+- [#2265](https://github.com/millionco/react-doctor/pull/2265) [`1d4f24d`](https://github.com/millionco/react-doctor/commit/1d4f24d560c91b15c7ae041d6ed479a058b786ca) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid warning about queried DOM style mutations when only other style properties have dynamic values.
+
+- [#2264](https://github.com/millionco/react-doctor/pull/2264) [`f28d56b`](https://github.com/millionco/react-doctor/commit/f28d56b5a9f3b77148d86050159ca105ad85281a) Thanks [@aidenybai](https://github.com/aidenybai)! - Clarify that React can overwrite imperative DOM edits when state/props change the same style property or className on that node.
+
+- [#2373](https://github.com/millionco/react-doctor/pull/2373) [`2deb7ff`](https://github.com/millionco/react-doctor/commit/2deb7ff8cf1bb9c1bb726e92f6859a948c7c892d) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid unsafe new-tab warnings for native anchors whose explicit href is definitely undefined.
+
+- [#2396](https://github.com/millionco/react-doctor/pull/2396) [`4a54181`](https://github.com/millionco/react-doctor/commit/4a54181e8a131ace52063c9a5b44e54bea586a85) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid a fetch status warning when a JSON parse has an inert fallback and the same response's status is checked before the payload is used.
+
+- [#2358](https://github.com/millionco/react-doctor/pull/2358) [`2bc3dbf`](https://github.com/millionco/react-doctor/commit/2bc3dbf286b80bc4a163d29ce311da4ed861c50e) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize guarded lifecycle state updates from closed class methods returning primitive constants or readonly prop projections.
+
+- [#2385](https://github.com/millionco/react-doctor/pull/2385) [`4245d4d`](https://github.com/millionco/react-doctor/commit/4245d4d55ba26f3d9c79f8741d2ecc70917be6e4) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid a missing keyboard handler warning on a dialog backdrop when a native button inside the dialog performs the same dismissal.
+
+- [#2172](https://github.com/millionco/react-doctor/pull/2172) [`e05c6f4`](https://github.com/millionco/react-doctor/commit/e05c6f4080a523e1d20bac493b5a524f2d30c12b) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid display-name warnings for callbacks nested in default-exported objects and arrays. Continue reporting anonymous components in recognized component positions.
+
+- [#2729](https://github.com/millionco/react-doctor/pull/2729) [`5dcf746`](https://github.com/millionco/react-doctor/commit/5dcf74654db14a95a9472744d665a680fc2072fa) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize writes to fresh records built by inline array reducers inside React state updaters.
+
+- [#2442](https://github.com/millionco/react-doctor/pull/2442) [`661cb18`](https://github.com/millionco/react-doctor/commit/661cb187fbfe4e992acc89f76933e4f51244639f) Thanks [@aidenybai](https://github.com/aidenybai)! - Accept composition early returns using logical OR without accepting partial AND guards. Skip Git-ignored source security findings while preserving scans of ignored browser build artifacts.
+
+- [#2291](https://github.com/millionco/react-doctor/pull/2291) [`834a7a3`](https://github.com/millionco/react-doctor/commit/834a7a34ff60db630083552e360f0615582a26c9) Thanks [@aidenybai](https://github.com/aidenybai)! - Fix `no-pass-data-to-parent` assigning parent callback origin from an unselected sibling when a detached record member resolves to an import. Keep warnings for mutable, escaped, or unresolved records.
+
+- [#2376](https://github.com/millionco/react-doctor/pull/2376) [`71663ed`](https://github.com/millionco/react-doctor/commit/71663eda34cd5ea73a0417c57a8cf76f8326996d) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid warning when a native anchor's blank target and logical rel protection share the same stable predicate.
+
+- [#2360](https://github.com/millionco/react-doctor/pull/2360) [`5677e66`](https://github.com/millionco/react-doctor/commit/5677e66fcdbff91abc1c951a679daa28237af73e) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize closed local fetch helpers with owned cancellation guards, including private shared request caches, without warning on their managed effect subscribers.
+
+- [#2394](https://github.com/millionco/react-doctor/pull/2394) [`90dfa5e`](https://github.com/millionco/react-doctor/commit/90dfa5ee09e049862e1529b0acaea164f3264d32) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid recommending lookup indexes for array searches that cannot repeat within a loop.
+
+- [#1975](https://github.com/millionco/react-doctor/pull/1975) [`308b61e`](https://github.com/millionco/react-doctor/commit/308b61e93058f9b7684eee6a9d08d4234f6e76ca) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid hydration branch warnings when a proven server snapshot keeps the initial server and client output the same. Keep warnings when the hook binding is reassigned or its defining module may use direct `eval` to change it.
+
+- [#2255](https://github.com/millionco/react-doctor/pull/2255) [`b55ed61`](https://github.com/millionco/react-doctor/commit/b55ed617c39544fe42220cb6c48ab1483a0cbf35) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve exact Unicode ID values and use HTML ASCII whitespace when checking duplicate referenced IDs.
+
+- [#2173](https://github.com/millionco/react-doctor/pull/2173) [`fc7bdef`](https://github.com/millionco/react-doctor/commit/fc7bdef6630f2d66d20bba4aabab072645259a1c) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid Rules of Hooks warnings for the non-React `usePlyrLayoutClasses` utility imported directly from `vidstack`. Keep checking genuine hooks, unknown exports, and reassigned bindings.
+
+- [#2755](https://github.com/millionco/react-doctor/pull/2755) [`45a6f4e`](https://github.com/millionco/react-doctor/commit/45a6f4e67a839a59324830b6d406e248860be665) Thanks [@aidenybai](https://github.com/aidenybai)! - Ignore unreachable parent notifications and unreachable state references in effect payloads.
+
+- [#2098](https://github.com/millionco/react-doctor/pull/2098) [`27cc96b`](https://github.com/millionco/react-doctor/commit/27cc96b72f21e77788c7a30e774e66e839ed988d) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize readonly owner snapshots that guard request-scoped error clearing after the final suspension.
+
+- [#2678](https://github.com/millionco/react-doctor/pull/2678) [`580a358`](https://github.com/millionco/react-doctor/commit/580a358a4f12fc62a3da13b215bee13491ad4580) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep immutable aliases of ordinary local data functions out of Hook ordering diagnostics.
+
+- [#2464](https://github.com/millionco/react-doctor/pull/2464) [`996fa94`](https://github.com/millionco/react-doctor/commit/996fa947a515ec3ed19609bdbb5fde3ad08fbdfb) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a leading constant alias that an async reducer immediately awaits as its accumulator.
+
+- [#2480](https://github.com/millionco/react-doctor/pull/2480) [`550b81b`](https://github.com/millionco/react-doctor/commit/550b81b6ae6be9fdebaa34918586b1330d97a28a) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a browser-guarded detached div used to initialize a render-owned ref.
+
+- [#2506](https://github.com/millionco/react-doctor/pull/2506) [`3aa15ad`](https://github.com/millionco/react-doctor/commit/3aa15ad1deabde3591de2712ab2cff8bb96e9b62) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize listener cleanup through a private cached BroadcastChannel accessor.
+
+- [#2513](https://github.com/millionco/react-doctor/pull/2513) [`6294cf6`](https://github.com/millionco/react-doctor/commit/6294cf6867913f3c4376fab7c87a6c7d5e5c9646) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting plain `.current` assignments as ref reads in effect cleanup.
+
+- [#2504](https://github.com/millionco/react-doctor/pull/2504) [`aeeb686`](https://github.com/millionco/react-doctor/commit/aeeb686875181ab92b5e286d03a6c773ead08bd8) Thanks [@aidenybai](https://github.com/aidenybai)! - Skip unreachable object URL allocations in private callbacks called with one literal boolean.
+
+- [#2510](https://github.com/millionco/react-doctor/pull/2510) [`eeff4d4`](https://github.com/millionco/react-doctor/commit/eeff4d40b7a4d5ee6f6c4e99ec1e6032d7b75a24) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize state selected by a live browser style measurement in an effect.
+
+- [#2476](https://github.com/millionco/react-doctor/pull/2476) [`01aa681`](https://github.com/millionco/react-doctor/commit/01aa6811fb73a54de4a5205e98a7e0550b12647c) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid redundant alt-text warnings when a fully static template joins the word into a larger word.
+
+- [#2689](https://github.com/millionco/react-doctor/pull/2689) [`75d2eb4`](https://github.com/millionco/react-doctor/commit/75d2eb4a77c31ec2cf512af31604d09eaa06d0af) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize direct arithmetic state accumulation in effects.
+
+- [#2515](https://github.com/millionco/react-doctor/pull/2515) [`3fc216f`](https://github.com/millionco/react-doctor/commit/3fc216f5437e2ce287dd4e69e49760ca0810a8b1) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize effect state populated from a private DOM query accumulator.
+
+- [#2562](https://github.com/millionco/react-doctor/pull/2562) [`c2b95c8`](https://github.com/millionco/react-doctor/commit/c2b95c8a73713349e9d87d15a57e0e51a8f6b6b7) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize event-wide listener cleanup on a verified DotLottie receiver.
+
+- [#2692](https://github.com/millionco/react-doctor/pull/2692) [`c975342`](https://github.com/millionco/react-doctor/commit/c97534221661f063a5c874ebfa41655ee354f4e6) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize safe explicit promise inputs to `Promise.allSettled` when checking loading flag resets.
+
+- [#2491](https://github.com/millionco/react-doctor/pull/2491) [`cc4331b`](https://github.com/millionco/react-doctor/commit/cc4331bbc30ec578cf484b2347337486ebeade5b) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize effect-local timers scheduled from mutually exclusive setup branches when the effect returns their cleanup.
+
+- [#2512](https://github.com/millionco/react-doctor/pull/2512) [`4bdc3e9`](https://github.com/millionco/react-doctor/commit/4bdc3e9d53a7f1878c12a025a5b9c2b8b84d5da0) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a subscription disposer passed to the official useSyncExternalStore shim.
+
+- [#2482](https://github.com/millionco/react-doctor/pull/2482) [`43a7014`](https://github.com/millionco/react-doctor/commit/43a70146fad7a9ef1de04c14b0856992fbbb58bf) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize stable index keys for private, fixed arrays rendered directly from their slot values.
+
+- [#2486](https://github.com/millionco/react-doctor/pull/2486) [`41433a6`](https://github.com/millionco/react-doctor/commit/41433a6f0cc812409ea6a3178d643241728bc6e6) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize predictable lazy initialization of a native image ref in a synchronous immediately invoked function. Keep reporting ref writes when the guard, browser constructor, or exclusive ref ownership is uncertain.
+
+- [#2516](https://github.com/millionco/react-doctor/pull/2516) [`7ff17d8`](https://github.com/millionco/react-doctor/commit/7ff17d8ea88a6d81893f31d1962cb4466b25d365) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize closed array captures from inline React refs inside effects.
+
+- [#2671](https://github.com/millionco/react-doctor/pull/2671) [`cdd358e`](https://github.com/millionco/react-doctor/commit/cdd358ed3baed1c078cf10c1bc0fddd9321313e3) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a local array literal rebound to a prop or hook result before mutating the new array.
+
+- [#2667](https://github.com/millionco/react-doctor/pull/2667) [`ff979a5`](https://github.com/millionco/react-doctor/commit/ff979a5f02dec8926b2fe5dd3bd085854791de6d) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a completed loading flag reset before later awaited work when the same request cannot reactivate the flag before that await.
+
+- [#2686](https://github.com/millionco/react-doctor/pull/2686) [`ed93f67`](https://github.com/millionco/react-doctor/commit/ed93f67c93eca2bd96d37e7a38cd0cd44cd7810e) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize state setters wired through a private local component to an editable input.
+
+- [#2494](https://github.com/millionco/react-doctor/pull/2494) [`a941e3a`](https://github.com/millionco/react-doctor/commit/a941e3a4e6fdecec83dedfd784987bfde8b89eec) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a local custom hook callback that only writes to a private React ref.
+
+- [#2534](https://github.com/millionco/react-doctor/pull/2534) [`0f31538`](https://github.com/millionco/react-doctor/commit/0f31538b537f45e7d245ce0f9b78f11c53dbdd69) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize cleanup for a load listener on a private Mapbox map when the effect removes that same map.
+
+- [#2496](https://github.com/millionco/react-doctor/pull/2496) [`0997c6f`](https://github.com/millionco/react-doctor/commit/0997c6f49333384e5ceb0d252f48713432dcccbb) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a loading reset in finally when the same unchanged parameter guards the preceding raise and the reset.
+
+- [#2462](https://github.com/millionco/react-doctor/pull/2462) [`04e7500`](https://github.com/millionco/react-doctor/commit/04e7500f0ab2fb6bc7d10cfbecd9d0170700f355) Thanks [@aidenybai](https://github.com/aidenybai)! - Allow content-growing textareas when resize and field sizing are declared through different styling channels.
+
+- [#2525](https://github.com/millionco/react-doctor/pull/2525) [`4cfdb9c`](https://github.com/millionco/react-doctor/commit/4cfdb9cd785edfebcdbef101970d98e0c13480a0) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting module-scope const functions as rebuilt every render in exhaustive dependencies.
+
+- [#2395](https://github.com/millionco/react-doctor/pull/2395) [`e1f5724`](https://github.com/millionco/react-doctor/commit/e1f5724a19fa238556f6f431707200fabb31d2c7) Thanks [@aidenybai](https://github.com/aidenybai)! - In curated mode, avoid `display-name` warnings when every call to a private `forwardRef` factory immediately names its own result.
+
+- [#2559](https://github.com/millionco/react-doctor/pull/2559) [`274fbae`](https://github.com/millionco/react-doctor/commit/274fbaedd3e3feff03affabc44219752798cbc6f) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a native button that disables itself before awaiting an immediate browser fetch.
+
+- [#2495](https://github.com/millionco/react-doctor/pull/2495) [`5f83b24`](https://github.com/millionco/react-doctor/commit/5f83b243599c6c6e9735fba535183964f3d9fa12) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize effect cancellation guards followed by pure record checks on an unescaped native JSON response.
+
+- [#2536](https://github.com/millionco/react-doctor/pull/2536) [`3c5285a`](https://github.com/millionco/react-doctor/commit/3c5285aab4ba63808e408a9fe632a9a32feeb8d5) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid treating a proven Next.js HTTP middleware adapter as a React Hook when an API handler awaits it.
+
+- [#2492](https://github.com/millionco/react-doctor/pull/2492) [`66f5593`](https://github.com/millionco/react-doctor/commit/66f55932331eb3e0c61f7d041508c16d2e22c8d5) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize exported React components rendered through a named JSX import in a sibling Next.js App Router page.
+
+- [#2674](https://github.com/millionco/react-doctor/pull/2674) [`e0db812`](https://github.com/millionco/react-doctor/commit/e0db8127fda40dece8d0e1e1bc3c834da60bf863) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize an effect's owned abort signal checked immediately before its asynchronous state update.
+
+- [#2471](https://github.com/millionco/react-doctor/pull/2471) [`f08beee`](https://github.com/millionco/react-doctor/commit/f08beee70e92f003948581ab33da47fb0fa4b247) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize cache invalidation in a proven local mutation lifecycle spread.
+
+- [#2540](https://github.com/millionco/react-doctor/pull/2540) [`0fb40cd`](https://github.com/millionco/react-doctor/commit/0fb40cda8d3585148bf3f36d0f33ea96c726842b) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize viewport state initialized from browser dimensions and refreshed only by its own resize listener in `no-chain-state-updates`. Preserve warnings when an application handler can also write the state or the listener receiver is ambiguous.
+
+- [#2685](https://github.com/millionco/react-doctor/pull/2685) [`876a306`](https://github.com/millionco/react-doctor/commit/876a306886c9b5ee6550dff2236fc16848c86542) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid subscription cleanup warnings for private coordinate subtraction methods that only return arithmetic on their arguments.
+
+- [#2522](https://github.com/millionco/react-doctor/pull/2522) [`86f1980`](https://github.com/millionco/react-doctor/commit/86f19808d6c65a987446edad88363dcded63d76c) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize mutations of private Maps initialized with a same-binding fallback in React state updaters.
+
+- [#2539](https://github.com/millionco/react-doctor/pull/2539) [`419fb31`](https://github.com/millionco/react-doctor/commit/419fb31b763f85060bf2bc04034c6a8cce79dbfb) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting a private readiness marker that is set after a guarded browser storage check. Keep reporting markers that can be rearmed, rendered, or set through a path that skips the check.
+
+- [#2488](https://github.com/millionco/react-doctor/pull/2488) [`a9f8f5e`](https://github.com/millionco/react-doctor/commit/a9f8f5e3ba3f319c618f6f0f2191d6c59e1d4312) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize state writes from registered native IntersectionObserver callbacks.
+
+- [#2489](https://github.com/millionco/react-doctor/pull/2489) [`8661add`](https://github.com/millionco/react-doctor/commit/8661add1a342ef35d975d84b98ccb0df25771c8e) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep derived-state warnings quiet when separate effects retain an input and reset it independently.
+
+- [#2498](https://github.com/millionco/react-doctor/pull/2498) [`0f4c35b`](https://github.com/millionco/react-doctor/commit/0f4c35be0344bfa859f6473a031c75cbc41688dc) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize effect state that retains the last nonempty optional prop while the current prop is missing.
+
+- [#2691](https://github.com/millionco/react-doctor/pull/2691) [`ad75e59`](https://github.com/millionco/react-doctor/commit/ad75e599ba6569bd386f7bfc710fed1d7e576265) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize directly returned cleanup callbacks from locally defined event listener registrations.
+
+- [#2499](https://github.com/millionco/react-doctor/pull/2499) [`240ce01`](https://github.com/millionco/react-doctor/commit/240ce01195221c3493a9bd3b216e04d71f1912b3) Thanks [@aidenybai](https://github.com/aidenybai)! - Treat an empty-dependency React callback as stable when it is a direct effect dependency.
+
+- [#2543](https://github.com/millionco/react-doctor/pull/2543) [`731932d`](https://github.com/millionco/react-doctor/commit/731932daba317b85938e7b0e20d28f12a4739603) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize loading resets after a terminal Promise catch that handles rejection with native logging and local React state in a statically resolved Vite project.
+
+- [#2668](https://github.com/millionco/react-doctor/pull/2668) [`5647a0f`](https://github.com/millionco/react-doctor/commit/5647a0f67ab10128f4ad4916f5e3991720687c7d) Thanks [@aidenybai](https://github.com/aidenybai)! - Ignore callback ref cleanup returns that cannot execute.
+
+- [#2541](https://github.com/millionco/react-doctor/pull/2541) [`144c404`](https://github.com/millionco/react-doctor/commit/144c404acb7456f1aa70ec68afa62288add97406) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize a private viewport snapshot that reuses its previous value when both browser dimensions are unchanged. Keep `no-chain-state-updates` warnings when the record can escape or be mutated, measurement comparisons differ, or window timer calls can run strings.
+
+- [#2280](https://github.com/millionco/react-doctor/pull/2280) [`f3abd53`](https://github.com/millionco/react-doctor/commit/f3abd53f2cc3275fac9f70044368363fe3e55123) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize native bare `getComputedStyle` reads through existing local-return paths in `no-chain-state-updates`, while retaining warnings for visibly replaced or escaped providers.
+
+- [#1973](https://github.com/millionco/react-doctor/pull/1973) [`1471ac5`](https://github.com/millionco/react-doctor/commit/1471ac5b822aac54b0b9bc251611c66be049282d) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve state used by local helpers invoked during component rendering.
+
+- [#2063](https://github.com/millionco/react-doctor/pull/2063) [`4628244`](https://github.com/millionco/react-doctor/commit/462824494c27602862e699a8b6601453f3ba2e8a) Thanks [@aidenybai](https://github.com/aidenybai)! - Detect direct calls to readonly inline callback parameters that are also rendered as JSX components.
+
+- [#2778](https://github.com/millionco/react-doctor/pull/2778) [`315a4d1`](https://github.com/millionco/react-doctor/commit/315a4d14b90ab838a70c50a1bf61edd055938f8a) Thanks [@aidenybai](https://github.com/aidenybai)! - Resolve computed array method names before reporting direct mutation of React state. Read-only calls through constant keys stay quiet, and statically known mutating keys still report.
+
+- [#2666](https://github.com/millionco/react-doctor/pull/2666) [`1ddd822`](https://github.com/millionco/react-doctor/commit/1ddd822739b6de649b359a2945fc29f627a7cacf) Thanks [@aidenybai](https://github.com/aidenybai)! - Only report callbacks called from an effect when their binding resolves to a component prop.
+
+- [#2456](https://github.com/millionco/react-doctor/pull/2456) [`14c4d9c`](https://github.com/millionco/react-doctor/commit/14c4d9c529d1c72d58ef7950d91dbbec973a756c) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize object URL cleanup in a `finally` block after an immediately preceding allocation, including when the protected code returns early.
+
+- [#2379](https://github.com/millionco/react-doctor/pull/2379) [`dd52e4b`](https://github.com/millionco/react-doctor/commit/dd52e4bfb301f70f62a55f89a04795c6fcd9ab71) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep already escaped JSX entities quiet when the parser decodes their text values.
+
+- [#2123](https://github.com/millionco/react-doctor/pull/2123) [`217e89a`](https://github.com/millionco/react-doctor/commit/217e89a7aab01dcaaa4b4a1b494bfaa807415c5f) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve runtime value references and writes when erased TypeScript declarations share their names, so provider exposure cannot bypass diagnostic proofs.
+
+- [#2673](https://github.com/millionco/react-doctor/pull/2673) [`da97966`](https://github.com/millionco/react-doctor/commit/da979660892d9399dd6ceea88e655521a7d65861) Thanks [@aidenybai](https://github.com/aidenybai)! - Skip prop callback diagnostics on branches that cannot execute during render or effects.
+
+- [#1976](https://github.com/millionco/react-doctor/pull/1976) [`7f5442f`](https://github.com/millionco/react-doctor/commit/7f5442fe196087ae04bb7d5352e4013f20112cfb) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid reporting forwarded ref attachment as a prop callback that pushes state to a parent.
+
+- [#2718](https://github.com/millionco/react-doctor/pull/2718) [`990b1ba`](https://github.com/millionco/react-doctor/commit/990b1ba18659c8dd638f8c0bcfd26538c56fc707) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid fresh dependency warnings when a local initializer is replaced unconditionally by a stable value or a local constructor returns the same shared object.
+
+- [#2388](https://github.com/millionco/react-doctor/pull/2388) [`48469cd`](https://github.com/millionco/react-doctor/commit/48469cdd2808b1fd14f8ef9953a83d6e6f80ea9e) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid attributing listener resubscriptions to a stable callback returned by a resolved local Hook.
+
+- [#2322](https://github.com/millionco/react-doctor/pull/2322) [`dc3b1ab`](https://github.com/millionco/react-doctor/commit/dc3b1ab53a84c8862a3b3afda88282f0e458a64f) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep block function bindings local in explicit ES modules so they no longer hide outer functions or native timers from rules.
+
+- [#2581](https://github.com/millionco/react-doctor/pull/2581) [`9e86fde`](https://github.com/millionco/react-doctor/commit/9e86fded5eb07d8282b447eba0664c15df211bfe) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize fixed image containers in stock Gatsby source scans with styled-components and static stylesheets.
+
+- [#2293](https://github.com/millionco/react-doctor/pull/2293) [`92a67db`](https://github.com/millionco/react-doctor/commit/92a67db962ccb5ea1934523cd11a4c5820a2f026) Thanks [@aidenybai](https://github.com/aidenybai)! - Qualify unstable dependency warnings to describe possible recreation during render without claiming that every Hook callback runs.
+
+- [#2276](https://github.com/millionco/react-doctor/pull/2276) [`8c25a92`](https://github.com/millionco/react-doctor/commit/8c25a920c18a9faa39d817ab82d9bedd0ee2fa16) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid requesting a keyboard equivalent for an exact empty-string click prop. The invalid React event prop still needs to be removed or replaced with a callable handler.
+
+- [#1946](https://github.com/millionco/react-doctor/pull/1946) [`e03c66c`](https://github.com/millionco/react-doctor/commit/e03c66c43b229f1d6841a0a0403a8540e35f71e8) Thanks [@aidenybai](https://github.com/aidenybai)! - Recognize unshadowed `global.document` DOM receivers so focus effects can clear their request flags without a false state-adjustment warning. Preserve warnings for shadowed globals and unrelated prop resets.
+
+- [#2357](https://github.com/millionco/react-doctor/pull/2357) [`dbc4cac`](https://github.com/millionco/react-doctor/commit/dbc4cacbeaa84aa9eb3787681d84dc03e2b6a51c) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve sequential VS Code QuickPick calls that share the current input UI.
+
+- [#2361](https://github.com/millionco/react-doctor/pull/2361) [`d558ba8`](https://github.com/millionco/react-doctor/commit/d558ba8a6535d2389cacbfcbc475f69e568a1ecc) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid recommending Map indexes for small local lookup tables whose literal contents and readonly uses are proven.
+
+- [#2273](https://github.com/millionco/react-doctor/pull/2273) [`b45886c`](https://github.com/millionco/react-doctor/commit/b45886ce268503541452d124eefc74c4b8436f39) Thanks [@aidenybai](https://github.com/aidenybai)! - Remove the unsupported assertion that a Tailwind `transition-all` finding proves users see janky animation.
+
+- [#2036](https://github.com/millionco/react-doctor/pull/2036) [`c8141a6`](https://github.com/millionco/react-doctor/commit/c8141a6492774077333a615b6de551bd33f2215e) Thanks [@aidenybai](https://github.com/aidenybai)! - Keep uninitialized typed state declarations quiet when constructor state initialization is required. Explicit state field initializers and the alternate constructor mode retain their existing diagnostics.
+
+- [#1968](https://github.com/millionco/react-doctor/pull/1968) [`da2550e`](https://github.com/millionco/react-doctor/commit/da2550e1f4b2ce0d5d8ae808e2aa986016573169) Thanks [@aidenybai](https://github.com/aidenybai)! - Skip handler-only state warnings for declarations after an unconditional component return or throw.
+
+- [#2282](https://github.com/millionco/react-doctor/pull/2282) [`e50c77a`](https://github.com/millionco/react-doctor/commit/e50c77a298fdf6b8db9a2f633f2fd66d94eda65a) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid unsupported-property warnings for literal `aria-autocomplete="none"` on statically known native single-selects in curated mode.
+
+- [#2123](https://github.com/millionco/react-doctor/pull/2123) [`217e89a`](https://github.com/millionco/react-doctor/commit/217e89a7aab01dcaaa4b4a1b494bfaa807415c5f) Thanks [@aidenybai](https://github.com/aidenybai)! - Avoid unnecessary callback dependencies for closed local records read only through invariant string fields.
+
+- [#2449](https://github.com/millionco/react-doctor/pull/2449) [`23bad1e`](https://github.com/millionco/react-doctor/commit/23bad1e9a9650a49378ede3affb4b1e15de951a0) Thanks [@aidenybai](https://github.com/aidenybai)! - Preserve guarded state self-sync through direct readonly helpers with closed primitive reset values. Keep warnings for unrelated state writes and unsupported helper shapes.
+
 ## 0.9.23
 
 ### Patch Changes

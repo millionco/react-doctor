@@ -324,17 +324,37 @@ const collectInheritedStringTokenDependencies: CrossFileDependencyCollector = ({
   const program = getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);
-  let dependsOnSnapshotGraph = false;
+  let dependsOnProjectGraph = false;
   walkAst(program, (node) => {
-    if (dependsOnSnapshotGraph) return false;
+    if (dependsOnProjectGraph) return false;
     if (!isNodeOfType(node, "CallExpression")) return;
     if (getClosedJsonSnapshotLeaf({ iteratorCall: node, scopes, hasAntdComponentRole: true })) {
-      dependsOnSnapshotGraph = true;
+      dependsOnProjectGraph = true;
       return false;
+    }
+    const method = stripParenExpression(node.callee);
+    const callback = node.arguments[0];
+    if (
+      isNodeOfType(method, "MemberExpression") &&
+      getStaticPropertyName(method) === "map" &&
+      isNodeOfType(callback, "ArrowFunctionExpression") &&
+      callback.params.length === 2 &&
+      isNodeOfType(stripParenExpression(callback.body), "ConditionalExpression")
+    ) {
+      const split = stripParenExpression(method.object);
+      if (
+        isNodeOfType(split, "CallExpression") &&
+        isNodeOfType(split.callee, "MemberExpression") &&
+        getStaticPropertyName(split.callee) === "split" &&
+        isNodeOfType(split.arguments[0], "Identifier")
+      ) {
+        dependsOnProjectGraph = true;
+        return false;
+      }
     }
     isInheritedStringTokenReceiver(node, absoluteFilePath, scopes);
   });
-  if (dependsOnSnapshotGraph) return false;
+  if (dependsOnProjectGraph) return false;
 };
 
 const collectNativeIframeReadinessDependencies: CrossFileDependencyCollector = (input) => {

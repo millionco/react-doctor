@@ -11,6 +11,7 @@ import {
   type ReactStateProviderScope,
   hasConfiguredReactImportOverrideAbove,
   hasNamedReactCallbackRefImports,
+  hasNamedReactStateImport,
   hasStockInstalledReactJsxRuntime,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
@@ -38,7 +39,8 @@ const mayUseNamedReactStateProvider = (filename: string, source: string): boolea
     const parsed = parseSync(filename, source);
     return (
       parsed.errors.some((error) => error.severity === "Error") ||
-      hasNamedReactCallbackRefImports(parsed.module.staticImports)
+      hasNamedReactCallbackRefImports(parsed.module.staticImports) ||
+      hasNamedReactStateImport(parsed.module.staticImports)
     );
   } catch {
     return true;
@@ -326,9 +328,9 @@ export const materializeSourceTree = (input: {
         }
         for (const relativePath of configPaths) {
           const target = path.resolve(resolvedTempDirectory, relativePath);
+          const original = path.resolve(originalRoot, relativePath);
           const selected = selectedConfigs.configs.get(relativePath);
           if (JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(relativePath))) {
-            const original = path.resolve(originalRoot, relativePath);
             try {
               if (
                 selected === undefined &&
@@ -348,7 +350,9 @@ export const materializeSourceTree = (input: {
             const stat = fs.lstatSync(target, { throwIfNoEntry: false });
             const same =
               selected === undefined
-                ? stat === undefined || omittedHeadRuntimeConfigs.has(target)
+                ? (stat === undefined || omittedHeadRuntimeConfigs.has(target)) &&
+                  (headOnlyOriginalConfigs.has(original) ||
+                    fs.lstatSync(original, { throwIfNoEntry: false }) === undefined)
                 : selected !== null &&
                   stat?.isFile() &&
                   stat.size === Buffer.byteLength(selected) &&

@@ -189,6 +189,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-derived-useState",
       "no-direct-state-mutation",
       "no-dynamic-import-path",
+      "no-effect-chain",
       "no-event-handler",
       "no-full-lodash-import",
       "no-hydration-branch-on-browser-global",

@@ -97,7 +97,7 @@ export const createCrossFileClosureSnapshot = (
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,
         sourceText,
-        ruleIds: ["effect-needs-cleanup"],
+        ruleIds: ["effect-needs-cleanup", "no-effect-chain"],
       });
       if (trace === null) return null;
       contentPaths.add(filename);

@@ -7,11 +7,13 @@ import {
 } from "./utils/has-configured-react-import-override.js";
 import { getSelectedReactJsxConfiguration } from "./utils/resolve-tsconfig-alias.js";
 import {
+  hasAlternateInstalledReactProvider,
   hasAlternateReactHookProvider,
   hasStockInstalledReactJsxRuntime,
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
   hasNamedReactCallbackRefImports,
+  hasNamedReactStateImport,
   mayUseReactStateProvider,
 } from "./utils/react-state-provider-snapshot.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
@@ -1119,6 +1121,14 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
       collectClassWindowListenerDependencies,
     ],
     ["effect-needs-cleanup", collectEffectCleanupDependencies],
+    [
+      "no-effect-chain",
+      ({ absoluteFilePath, staticImports }) => {
+        if (!hasNamedReactStateImport(staticImports)) return;
+        hasConfiguredReactImportOverride(absoluteFilePath, "react");
+        hasAlternateInstalledReactProvider(absoluteFilePath);
+      },
+    ],
     ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],

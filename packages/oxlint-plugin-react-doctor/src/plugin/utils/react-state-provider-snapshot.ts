@@ -50,8 +50,16 @@ const hasStockReactProvider = (
 
 export const mayUseReactStateProvider = (source: string): boolean =>
   source.includes("import") &&
-  source.includes("<") &&
-  (source.includes("addEventListener") || source.includes("\\u"));
+  (source.includes("useState") ||
+    source.includes("\\u") ||
+    (source.includes("<") && source.includes("addEventListener")));
+
+export const hasNamedReactStateImport = (imports: ReadonlyArray<StaticImport>): boolean =>
+  imports.some(
+    ({ moduleRequest, entries }) =>
+      moduleRequest.value === "react" &&
+      entries.some(({ isType, importName }) => !isType && importName.name === "useState"),
+  );
 
 export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImport>): boolean => {
   const hookNames = new Set<string>();

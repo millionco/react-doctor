@@ -16,6 +16,31 @@ import { someAst } from "./some-ast.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 
+const getRuntimeConstInitializer = (symbol: SymbolDescriptor): EsTreeNode | null => {
+  const declaration = symbol.declarationNode.parent;
+  return isNodeOfType(declaration, "VariableDeclaration") && !declaration.declare
+    ? getDirectConstInitializer(symbol)
+    : null;
+};
+
+const hasStableCopyOriginIdentity = (origin: EsTreeNode): boolean => {
+  const pending = [origin];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (!next) return false;
+    const value = stripParenExpression(next);
+    if (isNodeOfType(value, "ObjectExpression")) continue;
+    if (isNodeOfType(value, "LogicalExpression") && value.operator === "||") {
+      pending.push(value.right);
+    } else if (isNodeOfType(value, "ConditionalExpression")) {
+      pending.push(value.consequent, value.alternate);
+    } else {
+      return false;
+    }
+  }
+  return true;
+};
+
 const getWrittenPropertyName = (
   member: EsTreeNodeOfType<"MemberExpression">,
   scopes: ScopeAnalysis,
@@ -27,7 +52,7 @@ const getWrittenPropertyName = (
   const symbol = scopes.symbolFor(property);
   if (!symbol || findEnclosingFunction(symbol.bindingIdentifier) !== findEnclosingFunction(member))
     return null;
-  return getStaticStringExpression(getDirectConstInitializer(symbol));
+  return getStaticStringExpression(getRuntimeConstInitializer(symbol));
 };
 
 const isReturnedDraft = (reference: EsTreeNode): boolean => {
@@ -70,17 +95,17 @@ const isSingleGuardCopyOnWriteContainer = (
     ? scopes.symbolFor(initializer)
     : null;
   if (originalAlias) {
-    const aliasInitializer = getDirectConstInitializer(originalAlias);
-    const aliasValue = aliasInitializer ? stripParenExpression(aliasInitializer) : null;
+    const aliasInitializer = getRuntimeConstInitializer(originalAlias);
     // The fallback excludes NaN, the only value unequal to itself.
     if (
       !isNodeOfType(symbol.declarationNode, "VariableDeclarator") ||
       symbol.declarationNode.id !== symbol.bindingIdentifier ||
+      !isNodeOfType(symbol.declarationNode.parent, "VariableDeclaration") ||
+      symbol.declarationNode.parent.declare ||
       originalAlias.scope !== symbol.scope ||
       originalAlias.bindingIdentifier.range[0] >= symbol.bindingIdentifier.range[0] ||
-      !isNodeOfType(aliasValue, "LogicalExpression") ||
-      aliasValue.operator !== "||" ||
-      !isNodeOfType(stripParenExpression(aliasValue.right), "ObjectExpression")
+      !aliasInitializer ||
+      !hasStableCopyOriginIdentity(aliasInitializer)
     )
       return false;
   } else {
@@ -148,7 +173,7 @@ const isSingleGuardCopyOnWriteContainer = (
   while (mutationStatement.parent && mutationStatement.parent !== block)
     mutationStatement = mutationStatement.parent;
   const guardIndex = block.body.findIndex((statement) => statement === guard);
-  if (block.body.findIndex((child) => child === mutationStatement) !== guardIndex + 1) return false;
+  if (!originalAlias && block.body[guardIndex + 1] !== mutationStatement) return false;
   const test = stripParenExpression(guard.test);
   if (isNodeOfType(test, "BinaryExpression") && test.operator === "===") {
     const left = stripParenExpression(test.left);
@@ -157,43 +182,47 @@ const isSingleGuardCopyOnWriteContainer = (
     if (scopes.symbolFor(left)?.id === symbol.id) original = right;
     else if (scopes.symbolFor(right)?.id === symbol.id) original = left;
     if (originalAlias) {
-      const receiver = findTransparentExpressionRoot(identifier);
-      const member = receiver.parent;
       if (
         !original ||
         scopes.symbolFor(original) !== originalAlias ||
-        !isNodeOfType(member, "MemberExpression") ||
-        member.object !== receiver
-      )
-        return false;
-      const target = findTransparentExpressionRoot(member);
-      const propertyWrite = target.parent;
-      if (
-        !isNodeOfType(propertyWrite, "AssignmentExpression") ||
-        propertyWrite.operator !== "=" ||
-        propertyWrite.left !== target ||
-        !isNodeOfType(mutationStatement, "ExpressionStatement") ||
-        mutationStatement.expression !== findTransparentExpressionRoot(propertyWrite)
-      )
-        return false;
-      const propertyName = getWrittenPropertyName(member, scopes);
-      if (
-        propertyName === null ||
-        propertyName === "__proto__" ||
-        !getStaticObjectPropertyValue(copy, propertyName) ||
         hasUnsupportedLexicalRuntime(scopes) ||
         !hasCompleteSymbolReferences(symbol, owner, scopes)
       )
         return false;
+
+      const ownedReceivers = new Set<EsTreeNode>();
+      for (const entry of block.body.slice(guardIndex + 1)) {
+        if (!isNodeOfType(entry, "ExpressionStatement")) break;
+        const write = stripParenExpression(entry.expression);
+        if (!isNodeOfType(write, "AssignmentExpression") || write.operator !== "=") break;
+        const member = stripParenExpression(write.left);
+        if (
+          !isNodeOfType(member, "MemberExpression") ||
+          member.optional ||
+          scopes.symbolFor(stripParenExpression(member.object)) !== symbol
+        )
+          break;
+        const key = getWrittenPropertyName(member, scopes);
+        if (key === null || key === "__proto__" || !getStaticObjectPropertyValue(copy, key)) break;
+        ownedReceivers.add(findTransparentExpressionRoot(member.object));
+      }
+      if (!ownedReceivers.has(findTransparentExpressionRoot(identifier))) return false;
       return symbol.references.every((reference) => {
         if (findEnclosingFunction(reference.identifier) !== owner) return false;
         const root = findTransparentExpressionRoot(reference.identifier);
         if (root === assignment.left) return true;
+        const parent = root.parent;
+        const comparesSavedOrigin =
+          isNodeOfType(parent, "BinaryExpression") &&
+          (parent.operator === "===" || parent.operator === "!==") &&
+          scopes.symbolFor(
+            stripParenExpression(parent.left === root ? parent.right : parent.left),
+          ) === originalAlias;
         return (
           reference.flag === "read" &&
-          (root === receiver ||
+          (ownedReceivers.has(root) ||
             root === spread.argument ||
-            root.parent === test ||
+            comparesSavedOrigin ||
             isReturnedDraft(root))
         );
       });

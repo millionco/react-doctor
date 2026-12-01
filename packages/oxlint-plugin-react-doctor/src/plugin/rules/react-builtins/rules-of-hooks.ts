@@ -26,6 +26,7 @@ import {
 import { isAliasedHookFreeDataFunction } from "../../utils/is-aliased-hook-free-data-function.js";
 import { isImportedStaticDataGetter } from "../../utils/is-imported-static-data-getter.js";
 import { isImportedSupabaseServerClientFactory } from "../../utils/is-imported-supabase-server-client-factory.js";
+import { isCommonJsStringUtilityCall } from "../../utils/is-common-js-string-utility-call.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNonReactEffectEventCallee } from "../../utils/is-non-react-effect-event-callee.js";
 import { isNodeConditionallyExecuted } from "../../utils/is-node-conditionally-executed.js";
@@ -1190,6 +1191,7 @@ export const rulesOfHooks = defineRule({
         if (isLocalNonHookFunctionCallee(node, context.scopes, settings)) return;
         if (isImportedStaticDataGetter(node.callee, context)) return;
         if (isImportedSupabaseServerClientFactory(node, context)) return;
+        if (isCommonJsStringUtilityCall(context.filename, node, context.scopes)) return;
 
         if (isProjectOwnedMdxComponentsGetter(node)) return;
 

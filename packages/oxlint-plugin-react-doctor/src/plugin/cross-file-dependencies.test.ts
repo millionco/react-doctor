@@ -1147,6 +1147,32 @@ describe("imported hook getter dependencies", () => {
     expect(trace?.contentPaths).toContain(barrelPath);
     expect(trace?.contentPaths).toContain(recordPath);
   });
+
+  it("re-lints CommonJS utility calls whose resolution can change with filesystem identity", () => {
+    const consumer = writeFixtureFile(
+      "src/consumer.js",
+      `
+        const { usePathFormat } = require("../utils/format");
+        async function loadPaths(pattern) { return usePathFormat(pattern + ".demo"); }
+        module.exports = loadPaths;
+      `,
+    );
+    expect(collectFor(consumer, ["rules-of-hooks"])).toBeNull();
+  });
+
+  it("keeps unrelated CommonJS calls eligible for the sidecar cache", () => {
+    const consumer = writeFixtureFile(
+      "src/consumer.js",
+      `
+        const { formatPath } = require("../utils/format");
+        function loadPaths(pattern) { return formatPath(pattern + ".demo"); }
+        module.exports = loadPaths;
+      `,
+    );
+    const trace = collectFor(consumer, ["rules-of-hooks"]);
+    expect(trace).not.toBeNull();
+    expect(trace?.contentPaths.size).toBe(0);
+  });
 });
 
 it("records the API Platform provider manifest", () => {

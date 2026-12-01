@@ -210,6 +210,7 @@ export const hasConfiguredReactImportOverride = (
 export const hasConfiguredReactImportOverrideAbove = (
   directory: string,
   omittedRuntimeConfigs?: ReadonlySet<string>,
+  source = "react",
 ): boolean => {
   try {
     const lexicalRoot = path.resolve(directory);
@@ -221,7 +222,7 @@ export const hasConfiguredReactImportOverrideAbove = (
         !fs.existsSync(path.join(root, ".git")) &&
         hasConfiguredReactImportOverrideInDirectory(
           parent,
-          "react",
+          source,
           undefined,
           omittedRuntimeConfigs,
         )

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import {
   REACT_18_DOM_CLIENT_FILES,
   REACT_19_DOM_CLIENT_FILES,
@@ -20,9 +21,12 @@ import {
   recordExistenceProbe,
   recordRealpathProbe,
 } from "./cross-file-probe-recorder.js";
-import { hasConfiguredReactImportOverride } from "./has-configured-react-import-override.js";
+import {
+  hasConfiguredReactImportOverride,
+  hasConfiguredReactImportOverrideAbove,
+} from "./has-configured-react-import-override.js";
 import { isPathInside } from "./is-path-inside.js";
-import { readPackageManifest } from "./read-nearest-package-manifest.js";
+import { readPackageManifest, resetManifestCaches } from "./read-nearest-package-manifest.js";
 
 const usesStockConditionalEntry = (
   entry: unknown,
@@ -297,6 +301,61 @@ export const hasStockInstalledReactJsxRuntime = (
   }
 };
 
+const REACT_HOST_SOURCES = ["react-dom/client", "scheduler"];
+
+export const hasOmittedReactHostOverride = (directory: string): boolean => {
+  resetManifestCaches();
+  return REACT_HOST_SOURCES.some((source) =>
+    hasConfiguredReactImportOverrideAbove(directory, undefined, source),
+  );
+};
+
+interface ReactHostProviderDirectories {
+  readonly react: string;
+  readonly "react-dom": string;
+}
+
+const resolveInstalledDirectory = (
+  filename: string,
+  packageName: keyof ReactHostProviderDirectories,
+): string | null => {
+  const installed = findInstalledProvider(filename, packageName, undefined, true);
+  if (!installed || installed.standalone) return null;
+  const directory = fs.realpathSync.native(installed.path);
+  return fs.statSync(directory).isDirectory() ? directory : null;
+};
+
+export const resolveSnapshotReactHostOrigin = (
+  logicalFilename: string,
+  physicalRootFilename: string,
+): ReactHostProviderDirectories | null => {
+  try {
+    const current = fs.lstatSync(logicalFilename, { throwIfNoEntry: false });
+    const physicalFilename = current
+      ? fs.realpathSync.native(logicalFilename)
+      : path.join(
+          fs.realpathSync.native(path.dirname(logicalFilename)),
+          path.basename(logicalFilename),
+        );
+    // A relocated child importer can carry an original scope that the snapshot cannot mirror.
+    if (physicalFilename !== physicalRootFilename) return null;
+    const react = resolveInstalledDirectory(logicalFilename, "react");
+    const reactDom = resolveInstalledDirectory(logicalFilename, "react-dom");
+    if (
+      !react ||
+      !reactDom ||
+      (physicalFilename !== logicalFilename &&
+        (resolveInstalledDirectory(physicalFilename, "react") !== react ||
+          resolveInstalledDirectory(physicalFilename, "react-dom") !== reactDom))
+    ) {
+      return null;
+    }
+    return { react, "react-dom": reactDom };
+  } catch {
+    return null;
+  }
+};
+
 // The first batching-dependent proof is covered by the measured 18.3.1 client.
 const STOCK_BATCHED_CLIENT_VERSION = "18.3.1";
 const STOCK_SCHEDULER_VERSION = "0.23.2";
@@ -327,7 +386,16 @@ const resolveStockBatchedClientPackage = (
   ) {
     return null;
   }
-  return fs.realpathSync.native(installed.path);
+  const directory = fs.realpathSync.native(installed.path);
+  const resolve = createRequire(filename).resolve;
+  if (resolve(packageName) !== path.join(directory, "index.js")) return null;
+  if (
+    packageName === "react-dom" &&
+    resolve("react-dom/client") !== path.join(directory, "client.js")
+  ) {
+    return null;
+  }
+  return directory;
 };
 
 const hasStockScheduler = (filename: string): boolean => {
@@ -349,7 +417,12 @@ const hasStockScheduler = (filename: string): boolean => {
     return false;
   }
   const physicalDirectory = fs.realpathSync.native(directory);
-  if (!hasDefaultCjsPackageScope(physicalDirectory)) return false;
+  if (
+    createRequire(filename).resolve("scheduler") !== path.join(physicalDirectory, "index.js") ||
+    !hasDefaultCjsPackageScope(physicalDirectory)
+  ) {
+    return false;
+  }
   for (const [relative, expected] of STOCK_SCHEDULER_ENTRY_DIGESTS) {
     const file = path.join(physicalDirectory, relative);
     recordContentProbe(path.join(directory, relative));
@@ -401,3 +474,10 @@ export const hasAlternateReactHookProvider = (filename: string | undefined): boo
   filename === undefined ||
   hasConfiguredReactImportOverride(filename, "react") ||
   hasAlternateInstalledReactProvider(filename);
+
+export const mayUseGuardedNestedCopyReactHost = (sourceText: string): boolean =>
+  sourceText.includes("...") &&
+  ((sourceText.includes("react-dom/client") &&
+    sourceText.includes("createRoot") &&
+    sourceText.includes("useState")) ||
+    sourceText.includes("\\"));

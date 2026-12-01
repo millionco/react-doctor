@@ -86,14 +86,8 @@ const hasOnlyComponentBindingReferences = (
   }
   if (isNodeOfType(component, "FunctionExpression") && component.id) return false;
   const symbols = getFunctionBindingSymbols(component, context.scopes, bindingSymbolsByScope);
-  if (isNodeOfType(component, "FunctionDeclaration") && component.id) {
-    const functionBindingIdentifier = component.id;
-    const innerFunctionBindingSymbols = context.scopes
-      .ownScopeFor(component)
-      ?.symbols.filter((symbol) => symbol.bindingIdentifier === functionBindingIdentifier);
-    if (!innerFunctionBindingSymbols || innerFunctionBindingSymbols.length === 0) return false;
-    symbols.push(...innerFunctionBindingSymbols);
-  }
+  if (isNodeOfType(component, "FunctionDeclaration") && component.id && symbols.length === 0)
+    return false;
   let hasJsxReference = false;
   for (const symbol of symbols) {
     for (const reference of symbol.references) {

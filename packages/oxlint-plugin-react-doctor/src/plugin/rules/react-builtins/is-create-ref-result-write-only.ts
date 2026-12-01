@@ -919,7 +919,7 @@ const isSynchronouslyInvokedLocalFunction = (
 ): boolean => {
   if (
     !functionNode ||
-    !callerFunction ||
+    !isFunctionLike(callerFunction) ||
     !isFunctionLike(functionNode) ||
     functionNode.async ||
     functionNode.generator

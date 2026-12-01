@@ -119,8 +119,6 @@ const isClosedModuleComponent = (owner: EsTreeNode, scopes: ScopeAnalysis): bool
   let declaration: EsTreeNode | null | undefined;
   if (isNodeOfType(owner, "FunctionDeclaration")) {
     if (binding.declarationNode !== owner || binding.kind !== "function") return false;
-    const selfBinding = scopes.ownScopeFor(owner)?.symbolsByName.get(binding.name);
-    if (selfBinding?.declarationNode !== owner || selfBinding.references.length !== 0) return false;
     declaration = owner;
   } else {
     const initializer = findTransparentExpressionRoot(owner);
@@ -224,9 +222,6 @@ export const isClosedNativeClickHandler = (handler: EsTreeNode, context: RuleCon
   }
   if (isNodeOfType(handler, "FunctionDeclaration")) {
     if (handler.parent !== owner.body || binding.declarationNode !== handler) return false;
-    const selfBinding = scopes.ownScopeFor(handler)?.symbolsByName.get(binding.name);
-    if (selfBinding?.declarationNode !== handler || selfBinding.references.length !== 0)
-      return false;
   } else {
     const initializer = findTransparentExpressionRoot(handler);
     const declaration = initializer.parent;

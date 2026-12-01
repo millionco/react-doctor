@@ -1839,11 +1839,24 @@ const findSubscribeLikeUsages = (
     }
   }
   const effectInvokedFunctions = collectEffectOwnedResourceCallbackFunctions(callback, context);
+  const returnedCall = isNodeOfType(cleanupArgument, "CallExpression") ? cleanupArgument : null;
 
   walkAst(callback, (child: EsTreeNode) => {
     if (child !== callback && isFunctionLike(child)) {
       if (child === cleanupArgument) return false;
       if (!effectInvokedFunctions.has(child) && !isSynchronousIteratorCallback(child)) return false;
+      if (
+        child.generator &&
+        returnedCall &&
+        resolveExactLocalFunction(returnedCall.callee, context.scopes) === child &&
+        isExclusivelyFocusEffectCallback(callback, context) &&
+        getFunctionBindingSymbols(child, context.scopes).every(
+          (symbol) =>
+            hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes) &&
+            symbol.references.every((reference) => reference.identifier === returnedCall.callee),
+        )
+      )
+        return false;
     }
 
     if (isSocketConstruction(child)) {
@@ -12663,6 +12676,12 @@ const isReleaseReachableForUsage = (
     return isReactRefCallbackCleanupOwnedByEffect(usageFunction, releaseFunction, usage, context);
   }
   if (isSelfReleasingListenerRelease(releaseNode, releaseFunction, usage, context)) return true;
+  if (
+    usage.registrationVerbName === "addEventListener" &&
+    isLocallyRegisteredEventHandlerFunction(releaseFunction, context)
+  ) {
+    return false;
+  }
   return isPotentiallyReachableFunction(releaseFunction, context);
 };
 

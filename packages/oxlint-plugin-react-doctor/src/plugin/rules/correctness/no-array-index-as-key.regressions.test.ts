@@ -3,6 +3,181 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { noArrayIndexAsKey } from "./no-array-index-as-key.js";
 
 describe("correctness/no-array-index-as-key regressions", () => {
+  describe("position-based template replacements", () => {
+    const catalog = 'const templates = ["Hi {person}!", "{person} and {person}"];';
+    const selected = "templates[Math.floor(Math.random() * templates.length)]";
+    const replacement = "[part, <Token key={index}>{label}</Token>]";
+
+    const runInterpolation = ({
+      source = selected,
+      project = replacement,
+      setup = "",
+      tail = ".slice(0, -1)",
+      delimiter = '"{person}"',
+      parameters = "{ label, other }: { label: string; other: any }",
+    }: {
+      source?: string;
+      project?: string;
+      setup?: string;
+      tail?: string;
+      delimiter?: string;
+      parameters?: string;
+    } = {}) =>
+      runRule(
+        noArrayIndexAsKey,
+        `import React from "react";
+        const Token = ({ children }) => <strong>{children}</strong>;
+        ${catalog}
+        ${setup}
+        export function Summary(${parameters}) {
+          const template = ${source};
+          return template.split(${delimiter}).flatMap((part, index, collection) => ${project})${tail};
+        }`,
+      );
+
+    it.each([selected, '"One {person}, again {person}"', "templates[0]"])(
+      "keeps ordinal replacement keys for %s",
+      (source) => {
+        const result = runInterpolation({ source });
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toEqual([]);
+      },
+    );
+
+    it.each([
+      {
+        parameters: "props: { label: string | null }",
+        project: '[part, <Token key={index}>{props.label ?? "Welcome"}</Token>]',
+      },
+      {
+        setup: 'import type { User as Account } from "discord.js";',
+        parameters: "{ account }: { account: Account | null }",
+        project: "[part, <Token key={index}>{account?.displayName ?? account?.username}</Token>]",
+      },
+    ])("keeps ordinal keys for typed text properties", (options) => {
+      const result = runInterpolation(options);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      ["an unknown template", { source: "other" }],
+      ["an open catalog lookup", { source: "templates[other]" }],
+      ["an escaped catalog", { setup: "publish(templates);" }],
+      ["an overwritten template", { setup: 'templates[0] = "alternate";' }],
+      ["an item-dependent element", { project: "[part, <Token key={index}>{part}</Token>]" }],
+      ["an editable host", { project: "[part, <span contentEditable key={index}>{label}</span>]" }],
+      [
+        "a local accessor with changing output",
+        {
+          project: "[part, <Token key={index}>{slots.next}</Token>]",
+          setup: "const slots = { get next() { return items.shift(); } };",
+        },
+      ],
+      [
+        "an unknown child from an object parameter",
+        { project: "[part, <Token key={index}>{other.next}</Token>]" },
+      ],
+      [
+        "an imported type with an unrelated source",
+        {
+          setup: 'import type { User } from "my-components";',
+          parameters: "{ account }: { account: User }",
+          project: "[part, <Token key={index}>{account.displayName}</Token>]",
+        },
+      ],
+      [
+        "a stable binding that contains a React element",
+        {
+          setup: 'const field = <input defaultValue="New" />;',
+          project: "[part, <Token key={index}>{field}</Token>]",
+        },
+      ],
+      [
+        "a named attribute rendered as a child",
+        {
+          setup: "const Value = ({ value }) => <strong>{value}</strong>;",
+          project: "[part, <Value key={index} value={other.next} />]",
+        },
+      ],
+      [
+        "an explicit children attribute",
+        { project: "[part, <Token key={index} children={other.next} />]" },
+      ],
+      [
+        "a wrapper default with effects",
+        {
+          setup: "const Defaulted = ({ children = nextValue() }) => <strong>{children}</strong>;",
+          project: "[part, <Defaulted key={index}>{label}</Defaulted>]",
+        },
+      ],
+      [
+        "a wrapper that creates nested interactive children",
+        {
+          setup:
+            "const Markup = ({ children }) => <strong>{[<input defaultValue={children} />]}</strong>;",
+          project: "[part, <Markup key={index}>{label}</Markup>]",
+        },
+      ],
+      [
+        "a wrapper that sets the children attribute",
+        {
+          setup: "const Value = ({ value }) => <strong children={value} />;",
+          project: "[part, <Value key={index} value={other.next} />]",
+        },
+      ],
+      [
+        "a wrapper that supplies raw markup",
+        {
+          setup: "const Value = ({ value }) => <strong dangerouslySetInnerHTML={value} />;",
+          project: "[part, <Value key={index} value={other.next} />]",
+        },
+      ],
+      [
+        "an opaque replacement component",
+        { project: "[part, <Provided key={index}>{label}</Provided>]" },
+      ],
+      [
+        "a stateful replacement component",
+        {
+          setup:
+            "function Editable({ children }) { const [value] = React.useState(children); return <input defaultValue={value} />; }",
+          project: "[part, <Editable key={index}>{label}</Editable>]",
+        },
+      ],
+      [
+        "a wrapper deployed as a customized native element",
+        {
+          setup: 'const Value = ({ children }) => <strong is="live-label">{children}</strong>;',
+          project: "[part, <Value key={index}>{label}</Value>]",
+        },
+      ],
+      [
+        "a wrapper with externally assigned defaults",
+        {
+          setup: 'Token.defaultProps = { children: <input defaultValue="New" /> };',
+          project: "[part, <Token key={index} />]",
+        },
+      ],
+      ["an effectful value", { project: "[part, <Token key={index}>{readText()}</Token>]" }],
+      ["a destructured chooser write", { setup: "({ accessor: Math.random } = alternate);" }],
+      ["an escaped array provider", { setup: "configure(Array);" }],
+      ["an index-dependent element", { project: "[part, <Token key={index} token={index} />]" }],
+      ["a collection reference", { project: "[part, <Token key={index} all={collection} />]" }],
+      ["arbitrary extra output", { project: "[part, <Token key={index}>{label}</Token>, other]" }],
+      ["a shifted result window", { tail: ".slice(1)" }],
+      ["a computed delimiter", { delimiter: "other" }],
+      ["a replaced random selection", { setup: "Math.random = () => 10;" }],
+      ["a replaced split implementation", { setup: "String.prototype.split = customTokenizer;" }],
+    ] satisfies Array<[string, Parameters<typeof runInterpolation>[0]]>)(
+      "keeps the warning for %s",
+      (_, options) => {
+        const result = runInterpolation(options);
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toHaveLength(1);
+      },
+    );
+  });
   it("stays silent on immutable decorative Array.from elements", () => {
     const result = runRule(
       noArrayIndexAsKey,

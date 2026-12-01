@@ -13,6 +13,7 @@ import { findLiteralIndexDependencyCoverage } from "../../utils/find-literal-ind
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
+import { collectMemoizedCallbackCoveredDependencies } from "../../utils/collect-memoized-callback-covered-dependencies.js";
 import type {
   ReferenceDescriptor,
   ScopeAnalysis,
@@ -2889,6 +2890,10 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (isCoveredByDeclared) continue;
           missingCaptureKeys.push(captureKey);
         }
+        const callbackCoveredKeys =
+          shouldUseCuratedBehavior && hookName === "useEffect" && missingCaptureKeys.length > 0
+            ? collectMemoizedCallbackCoveredDependencies(node, depsArgument, context.scopes)
+            : null;
         const literalIndexCoverage = findLiteralIndexDependencyCoverage({
           callback: callbackToAnalyze ?? callbackArgument,
           dependencies: depsArgument,
@@ -2896,7 +2901,8 @@ If the missing value is recreated every render, move it inside the hook or stabi
           scopes: context.scopes,
         });
         const reportableMissingCaptureKeys = missingCaptureKeys.filter(
-          (captureKey) => !literalIndexCoverage.has(captureKey),
+          (captureKey) =>
+            !literalIndexCoverage.has(captureKey) && !callbackCoveredKeys?.has(captureKey),
         );
         const shouldGroupMissingDeps = !hasLiteralDepElement;
         if (reportableMissingCaptureKeys.length > 0 && shouldGroupMissingDeps) {

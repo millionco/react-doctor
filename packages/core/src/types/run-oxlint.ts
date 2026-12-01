@@ -1,3 +1,7 @@
+import type {
+  ReactStateProviderScope,
+  ReactStateProviderSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import type { OxlintSpawnSlotsHandle } from "../utils/create-oxlint-spawn-slots.js";
 import type { ReactDoctorConfig } from "./config.js";
 import type { SourceFileEntry } from "./diagnostic.js";
@@ -8,6 +12,7 @@ export interface RunOxlintOptions {
   project: ProjectInfo;
   includePaths?: string[];
   precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  reactStateProviderScope?: ReactStateProviderScope;
   nodeBinaryPath?: string;
   customRulesOnly?: boolean;
   respectInlineDisables?: boolean;
@@ -45,6 +50,7 @@ export interface RunOxlintOptions {
    * mode, or a logger message in human mode).
    */
   onPartialFailure?: (reason: string) => void;
+  onReactStateProviderSnapshot?: (snapshot: ReactStateProviderSnapshot) => void;
   onFileCoverage?: (coverage: LintFileCoverage) => void;
   onFileProgress?: (scannedFileCount: number, totalFileCount: number) => void;
   /**

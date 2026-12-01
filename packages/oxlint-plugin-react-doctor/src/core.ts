@@ -26,6 +26,32 @@ export const FRAMEWORK_SPECIFIC_RULE_KEYS: ReadonlySet<string> = new Set(
 );
 
 export { MOTION_LIBRARY_PACKAGES } from "./plugin/constants/style.js";
+export {
+  REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "./plugin/constants/fast-refresh.js";
+export {
+  getUnverifiedReactCompilerSnapshotFilename,
+  hasConfiguredReactImportOverrideAbove,
+  REACT_IMPORT_SNAPSHOT_COMPILER_NAMES,
+  UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
+} from "./plugin/utils/has-configured-react-import-override.js";
+export {
+  captureReactStateProviderSnapshot,
+  isCurrentReactStateProviderSnapshot,
+  mayUseReactStateProvider,
+  hasNamedReactCallbackRefImports,
+  REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
+  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
+  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  type ReactStateProviderScope,
+  type ReactStateProviderSnapshot,
+} from "./plugin/utils/react-state-provider-snapshot.js";
+export {
+  hasAlternateInstalledReactProvider,
+  hasStockInstalledReactJsxRuntime,
+} from "./plugin/utils/has-alternate-installed-react-provider.js";
+export { getSelectedJsxConfigExtendsPaths } from "./plugin/utils/resolve-tsconfig-alias.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
@@ -60,3 +86,10 @@ export type { EsTreeNode } from "./plugin/utils/es-tree-node.js";
 export type { FileScan, ScanFinding, ScannedFile } from "./plugin/utils/file-scan.js";
 export type { Rule, RuleExecution, RuleFramework, RuleSeverity } from "./plugin/utils/rule.js";
 export type { OxlintRuleSeverity } from "./types.js";
+
+export { hasConfiguredJsxRuntimeAbove } from "./plugin/utils/has-configured-jsx-runtime.js";
+export {
+  JSX_BUILD_CONFIG_FILENAMES,
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
+} from "./plugin/constants/jsx-runtime-config.js";

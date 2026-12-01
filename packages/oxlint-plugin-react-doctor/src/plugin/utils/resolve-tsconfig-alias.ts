@@ -2,23 +2,26 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS,
+  CROSS_FILE_PARSE_MAX_BYTES,
   TSCONFIG_EXTENDS_MAX_DEPTH,
 } from "../constants/thresholds.js";
 import {
   captureCrossFileProbes,
   recordContentProbe,
+  recordDirectoryProbe,
   recordExistenceProbe,
+  recordRealpathProbe,
   replayCrossFileProbes,
 } from "./cross-file-probe-recorder.js";
 import type { CapturedCrossFileProbes } from "./cross-file-probe-recorder.js";
 import { STANDARD_REACT_JSX_MODES } from "../constants/react.js";
+import { isPathInside } from "./is-path-inside.js";
 import { findNearestPackageDirectory } from "./read-nearest-package-manifest.js";
 import {
   resolveModuleFileFromAbsolutePath,
   resolveUniqueDirectModuleFile,
 } from "./resolve-relative-import-path.js";
 import { getPackageScriptTsconfigPaths } from "./get-package-script-tsconfig-paths.js";
-import { isPathInside } from "./is-path-inside.js";
 
 interface ResolvedTsconfig {
   // Directory that bare `baseUrl` imports and `paths` targets resolve
@@ -110,6 +113,13 @@ export const parseTsconfigFile = (
   } catch {
     return null;
   }
+  return parseTsconfigText(sourceText, parseMode);
+};
+
+const parseTsconfigText = (
+  sourceText: string,
+  parseMode: "legacy" | "json" | "jsonc",
+): Record<string, unknown> | null => {
   try {
     const parsed: unknown = JSON.parse(
       parseMode === "json"
@@ -639,9 +649,17 @@ const matchPathPattern = (source: string, pattern: string): string | null => {
   return null;
 };
 
-export const hasConfiguredTsconfigImportResolution = (directory: string, source: string): boolean =>
+export const hasConfiguredTsconfigImportResolution = (
+  directory: string,
+  source: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  verifiedCompilerConfigs?: ReadonlySet<string>,
+): boolean =>
   PROJECT_CONFIG_FILE_NAMES.some((filename) => {
-    const config = parseTsconfigFile(path.join(directory, filename), []);
+    const configPath = path.join(directory, filename);
+    if (omittedRuntimeConfigs?.has(configPath) || verifiedCompilerConfigs?.has(configPath))
+      return false;
+    const config = parseTsconfigFile(configPath, []);
     if (!config) return false;
     if (Object.hasOwn(config, "extends")) return true;
     const options = config.compilerOptions;
@@ -651,6 +669,34 @@ export const hasConfiguredTsconfigImportResolution = (directory: string, source:
       (pattern) => matchPathPattern(source, pattern) !== null,
     );
   });
+
+const JSX_RUNTIME_SPECIFIERS = ["react", "react/jsx-runtime", "react/jsx-dev-runtime"];
+
+export const hasConfiguredJsxRuntimeInTsconfig = (filename: string): boolean => {
+  const config = parseTsconfigFile(filename, [], "jsonc");
+  if (!config || Array.isArray(config) || "extends" in config || "references" in config)
+    return true;
+  if (config.compilerOptions === undefined) return false;
+  const options = config.compilerOptions;
+  if (!isObjectRecord(options) || Array.isArray(options)) return true;
+  const { baseUrl, jsxImportSource, jsxFactory, jsxFragmentFactory, jsx, paths } = options;
+  if (
+    baseUrl !== undefined ||
+    (jsxImportSource !== undefined && jsxImportSource !== "react") ||
+    (jsxFactory !== undefined && jsxFactory !== "React.createElement") ||
+    (jsxFragmentFactory !== undefined && jsxFragmentFactory !== "React.Fragment") ||
+    (jsx !== undefined &&
+      jsx !== "react" &&
+      jsx !== "react-jsx" &&
+      jsx !== "react-jsxdev" &&
+      jsx !== "preserve")
+  ) {
+    return true;
+  }
+  return [...parsePathsField(paths).keys()].some((pattern) =>
+    JSX_RUNTIME_SPECIFIERS.some((source) => matchPathPattern(source, pattern) !== null),
+  );
+};
 
 // Resolves a non-relative import `source` (e.g. `@/components/Search`)
 // through the nearest tsconfig/jsconfig `paths` + `baseUrl` to a
@@ -864,6 +910,189 @@ export const hasStandardReactJsxConfiguration = (fromFilename: string): boolean 
   const captured = captureCrossFileProbes(() => findStandardReactJsxConfiguration(directory));
   standardReactJsxByDirectory.set(directory, captured);
   return captured.value;
+};
+
+export type SelectedReactJsxDialect = "automatic" | "classic" | "unknown";
+
+export interface SelectedReactJsxConfiguration {
+  readonly dialect: SelectedReactJsxDialect;
+  readonly verifiedCompilerConfigs: ReadonlySet<string>;
+}
+
+const UNKNOWN_REACT_JSX_CONFIGURATION: SelectedReactJsxConfiguration = {
+  dialect: "unknown",
+  verifiedCompilerConfigs: new Set(),
+};
+
+const RELATIVE_JSX_EXTENDS_PATH = /^\.{1,2}\/(?:[\w.-]+\/)*[\w.-]+$/;
+
+// Selected snapshots distinguish a verified missing path from an unavailable read.
+export type SelectedJsxCompilerConfigs = ReadonlyMap<string, string | null | undefined>;
+
+const resolveRelativeJsxExtendsPaths = (
+  configPath: string,
+  reference: unknown,
+): ReadonlyArray<string> => {
+  if (typeof reference !== "string" || !RELATIVE_JSX_EXTENDS_PATH.test(reference)) return [];
+  const parent = path.resolve(path.dirname(configPath), reference);
+  return parent.endsWith(".json") ? [parent] : [parent, parent + ".json"];
+};
+
+export const getSelectedJsxConfigExtendsPaths = (
+  configPath: string,
+  source: string,
+): ReadonlyArray<string> => {
+  if (Buffer.byteLength(source) > CROSS_FILE_PARSE_MAX_BYTES) return [];
+  return resolveRelativeJsxExtendsPaths(configPath, parseTsconfigText(source, "jsonc")?.extends);
+};
+
+const readSelectedJsxConfig = (
+  configPath: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  selectedCompilerConfigs?: SelectedJsxCompilerConfigs,
+): Record<string, unknown> | null | undefined => {
+  if (selectedCompilerConfigs) {
+    if (!selectedCompilerConfigs.has(configPath)) return null;
+    const source = selectedCompilerConfigs.get(configPath);
+    if (source === undefined) return undefined;
+    if (source === null || Buffer.byteLength(source) > CROSS_FILE_PARSE_MAX_BYTES) return null;
+    const selected = parseTsconfigText(source, "jsonc");
+    return Array.isArray(selected) ? null : selected;
+  }
+  if (omittedRuntimeConfigs?.has(configPath)) return undefined;
+  recordExistenceProbe(configPath);
+  recordContentProbe(configPath);
+  recordRealpathProbe(configPath);
+  recordDirectoryProbe(path.dirname(configPath));
+  const entry = fs.lstatSync(configPath, { throwIfNoEntry: false });
+  if (!entry) return undefined;
+  if (
+    !entry.isFile() ||
+    entry.size > CROSS_FILE_PARSE_MAX_BYTES ||
+    fs.realpathSync.native(configPath) !== configPath
+  ) {
+    return null;
+  }
+  const config = parseTsconfigFile(configPath, [], "jsonc");
+  return Array.isArray(config) ? null : config;
+};
+
+const readSelectedJsxConfigDialect = (
+  configPath: string,
+  config: Record<string, unknown>,
+  rootDirectory: string | undefined,
+  omittedRuntimeConfigs: ReadonlySet<string> | undefined,
+  visited: Set<string>,
+  selectedCompilerConfigs?: SelectedJsxCompilerConfigs,
+): SelectedReactJsxDialect | undefined => {
+  if (
+    visited.size > TSCONFIG_EXTENDS_MAX_DEPTH ||
+    visited.has(configPath) ||
+    Object.hasOwn(config, "references") ||
+    JSX_RUNTIME_SPECIFIERS.some((specifier) => hasUnsupportedOrMatchingAlias(config, specifier))
+  ) {
+    return "unknown";
+  }
+  visited.add(configPath);
+  const options = isObjectRecord(config.compilerOptions) ? config.compilerOptions : {};
+  const { jsx, jsxImportSource, jsxFactory, jsxFragmentFactory } = options;
+  if (
+    (jsxImportSource !== undefined && jsxImportSource !== "react") ||
+    (jsxFactory !== undefined && jsxFactory !== "React.createElement") ||
+    (jsxFragmentFactory !== undefined && jsxFragmentFactory !== "React.Fragment")
+  ) {
+    return "unknown";
+  }
+
+  let inherited: SelectedReactJsxDialect | undefined;
+  if (Object.hasOwn(config, "extends")) {
+    const [exact, fallback] = resolveRelativeJsxExtendsPaths(configPath, config.extends);
+    if (!exact || (rootDirectory && !isPathInside(exact, rootDirectory))) return "unknown";
+    let parentPath = exact;
+    let parent = readSelectedJsxConfig(parentPath, omittedRuntimeConfigs, selectedCompilerConfigs);
+    if (parent === undefined && fallback) {
+      parentPath = fallback;
+      parent = readSelectedJsxConfig(parentPath, omittedRuntimeConfigs, selectedCompilerConfigs);
+    }
+    if (!parent) return "unknown";
+    inherited = readSelectedJsxConfigDialect(
+      parentPath,
+      parent,
+      rootDirectory,
+      omittedRuntimeConfigs,
+      visited,
+      selectedCompilerConfigs,
+    );
+    if (inherited === "unknown") return "unknown";
+  }
+  if (jsx === undefined) return inherited;
+  if (jsx === "react") return "classic";
+  if (jsx === "react-jsx" || jsx === "react-jsxdev") return "automatic";
+  return "unknown";
+};
+
+export const getSelectedReactJsxConfiguration = (
+  fromFilename: string | undefined,
+  rootDirectory?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  selectedCompilerConfigs?: SelectedJsxCompilerConfigs,
+): SelectedReactJsxConfiguration => {
+  if (!fromFilename || !path.isAbsolute(fromFilename)) return UNKNOWN_REACT_JSX_CONFIGURATION;
+  const filename = path.normalize(fromFilename);
+  const root = rootDirectory === undefined ? undefined : path.resolve(rootDirectory);
+  if (root && !isPathInside(filename, root)) return UNKNOWN_REACT_JSX_CONFIGURATION;
+  try {
+    recordExistenceProbe(filename);
+    recordRealpathProbe(filename);
+    if (
+      !fs.statSync(filename, { throwIfNoEntry: false })?.isFile() ||
+      fs.realpathSync.native(filename) !== filename
+    ) {
+      return UNKNOWN_REACT_JSX_CONFIGURATION;
+    }
+    // TypeScript does not use a Git boundary when looking for compiler config.
+    let directory = path.dirname(filename);
+    let dialect: SelectedReactJsxDialect = "unknown";
+    const verifiedCompilerConfigs = new Set<string>();
+    for (let depth = 0; depth < CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS; depth++) {
+      let hasConfig = false;
+      for (const configName of TSCONFIG_FILE_NAMES) {
+        const configPath = path.join(directory, configName);
+        const config = readSelectedJsxConfig(
+          configPath,
+          omittedRuntimeConfigs,
+          selectedCompilerConfigs,
+        );
+        if (config === undefined) {
+          if (selectedCompilerConfigs) verifiedCompilerConfigs.add(configPath);
+          continue;
+        }
+        if (!config || hasConfig) return UNKNOWN_REACT_JSX_CONFIGURATION;
+        hasConfig = true;
+        const configChain = new Set<string>();
+        const selected = readSelectedJsxConfigDialect(
+          configPath,
+          config,
+          root,
+          omittedRuntimeConfigs,
+          configChain,
+          selectedCompilerConfigs,
+        );
+        if (!selected || selected === "unknown") return UNKNOWN_REACT_JSX_CONFIGURATION;
+        // A surrounding project can also select the source. If its known mode
+        // differs, the source alone does not establish which emitter applies.
+        if (dialect !== "unknown" && dialect !== selected) return UNKNOWN_REACT_JSX_CONFIGURATION;
+        dialect = selected;
+        for (const path of configChain) verifiedCompilerConfigs.add(path);
+      }
+      const parent = path.dirname(directory);
+      if (directory === root || parent === directory) return { dialect, verifiedCompilerConfigs };
+      directory = parent;
+    }
+  } catch {
+    // Missing or unreadable inputs cannot establish the selected JSX dialect.
+  }
+  return UNKNOWN_REACT_JSX_CONFIGURATION;
 };
 
 let tsconfigAliasCacheGeneration = 0;

@@ -619,6 +619,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["ink-no-raw-text", collectInkNoRawTextDependencies],
     ["advanced-event-handler-refs", collectImportedMemoizedHandlerDependencies],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
+    ["class-component-missing-component-will-unmount-teardown", collectImportedValueDependencies],
     ["effect-needs-cleanup", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["exhaustive-deps", collectForwardedHookDependencies],

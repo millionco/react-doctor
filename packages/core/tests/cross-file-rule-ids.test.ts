@@ -144,6 +144,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
     expect([...CROSS_FILE_RULE_IDS].sort()).toEqual([
       "advanced-event-handler-refs",
       "anchor-target-exists",
+      "class-component-missing-component-will-unmount-teardown",
       "client-passive-event-listeners",
       "effect-listener-cleanup-reference-mismatch",
       "effect-needs-cleanup",

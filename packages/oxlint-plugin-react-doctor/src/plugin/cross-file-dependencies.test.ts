@@ -731,8 +731,27 @@ export default function Page() {
       expect(trace).not.toBeNull();
       expect(trace?.contentPaths.has(fixturePath("package.json"))).toBe(true);
       expect(trace?.existencePaths.has(fixturePath("app/package.json"))).toBe(true);
+      expect(
+        Array.from(trace?.existencePaths ?? [], (probePath) => path.normalize(probePath)),
+      ).toContain(fixturePath("."));
     }
   });
+
+  it.each(["nextjs-missing-metadata", "nextjs-no-use-search-params-without-suspense"])(
+    "records the owning package location before resolving page dependencies for %s",
+    (ruleId) => {
+      writeFixtureFile("packages/example/package.json", '{"dependencies":{"react":"^19.0.0"}}');
+      const pagePath = writeFixtureFile(
+        "packages/example/app/page.tsx",
+        "export default () => <div />;",
+      );
+      const trace = collectFor(pagePath, [ruleId]);
+      expect(trace?.contentPaths.has(fixturePath("packages/example/package.json"))).toBe(true);
+      expect(
+        Array.from(trace?.existencePaths ?? [], (probePath) => path.normalize(probePath)),
+      ).toContain(fixturePath("packages/example"));
+    },
+  );
 
   it("records ancestor layout probes for a page file only", () => {
     writeFixtureFile("app/layout.tsx", "export default ({ children }) => children;\n");

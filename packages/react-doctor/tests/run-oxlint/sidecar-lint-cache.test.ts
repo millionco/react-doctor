@@ -168,6 +168,46 @@ describe("sidecar lint cache", () => {
     expect(replayed).toBe(considered);
   });
 
+  it("drops a cached Next.js warning when its package link moves inside the scan root", async () => {
+    const projectDir = setupFixture("linked-package-boundary");
+    const outside = path.join(tempRoot, "outside-package");
+    const inside = path.join(projectDir, "inside-package");
+    const linked = path.join(projectDir, "linked-package");
+    const relativePagePath = "linked-package/app/page.tsx";
+    const rule = "nextjs-missing-metadata";
+    for (const packageDirectory of [outside, inside]) {
+      writeFile(
+        path.join(packageDirectory, "package.json"),
+        '{"dependencies":{"react":"^19.0.0"}}',
+      );
+      writeFile(
+        path.join(packageDirectory, "app/page.tsx"),
+        "export default function Page() { return null; }",
+      );
+    }
+    fs.symlinkSync(outside, linked, "junction");
+
+    const scanLinkedPackage = (sidecarLintCacheEnabled: boolean) =>
+      runOxlint({
+        rootDirectory: projectDir,
+        project: buildTestProject({ rootDirectory: projectDir, framework: "nextjs" }),
+        includePaths: [relativePagePath],
+        userConfig: { rules: { "react-doctor/nextjs-missing-metadata": "warn" } },
+        perFileLintCacheEnabled: true,
+        sidecarLintCacheEnabled,
+      });
+    const before = await scanLinkedPackage(true);
+    expect(ruleHitsOn(before, rule, relativePagePath)).toHaveLength(1);
+    expect(serialize(await scanLinkedPackage(true))).toBe(serialize(before));
+
+    fs.unlinkSync(linked);
+    fs.symlinkSync(inside, linked, "junction");
+    const incremental = await scanLinkedPackage(true);
+    const full = await scanLinkedPackage(false);
+    expect(ruleHitsOn(full, rule, relativePagePath)).toHaveLength(0);
+    expect(serialize(incremental)).toBe(serialize(full));
+  });
+
   it("flips an unchanged importer's verdict when the barrel stops being a barrel", async () => {
     const projectDir = setupFixture("barrel-flip");
     const before = await scan(projectDir);

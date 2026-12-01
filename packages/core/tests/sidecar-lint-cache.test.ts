@@ -8,6 +8,7 @@ import {
   SIDECAR_LINT_CACHE_SCHEMA_VERSION,
 } from "../src/constants.js";
 import { createSidecarLintCache } from "../src/runners/oxlint/sidecar-lint-cache.js";
+import { createSidecarProbeAnswerResolver } from "../src/runners/oxlint/resolve-sidecar-probe-answer.js";
 import type {
   SidecarDependencyProbe,
   SidecarFileEntry,
@@ -91,6 +92,98 @@ describe("createSidecarLintCache", () => {
     expect(reader.lookup("src/clean.tsx hashB")?.diagnostics).toEqual([]);
     expect(reader.lookup("src/never-seen.tsx hashZ")).toBeNull();
   });
+
+  it("invalidates a persisted entry when a package link moves to identical source under the scan root", () => {
+    const cacheDirectory = makeCacheDir();
+    const rootDirectory = makeCacheDir();
+    const outsidePackage = makeCacheDir();
+    const insidePackage = path.join(rootDirectory, "inside");
+    const linkedPackage = path.join(rootDirectory, "linked");
+    fs.mkdirSync(insidePackage);
+    const content = JSON.stringify({ dependencies: { react: "^19.0.0" } });
+    for (const directory of [outsidePackage, insidePackage]) {
+      fs.writeFileSync(path.join(directory, "package.json"), content);
+    }
+    fs.symlinkSync(outsidePackage, linkedPackage, "junction");
+
+    const fileKey = "linked/page.tsx same-source";
+    const createAnswers = () =>
+      createSidecarProbeAnswerResolver({ rootDirectory, contentHashByRelativePath: new Map() });
+    const before = createAnswers();
+    const cache = createSidecarLintCache(cacheDirectory, "package-boundary");
+    const initial = [
+      cache.internProbe("exists", "linked", before.answerFor("exists", "linked")),
+      cache.internProbe(
+        "content",
+        "linked/package.json",
+        before.answerFor("content", "linked/package.json"),
+      ),
+    ];
+    cache.store(fileKey, { probeIds: initial, diagnostics: [diagnostic()] });
+    cache.persist();
+
+    const reopenedCache = createSidecarLintCache(cacheDirectory, "package-boundary");
+    const cachedEntry = reopenedCache.lookup(fileKey);
+    if (!cachedEntry) throw new Error("Expected a persisted cache entry");
+    expect(reopenedCache.isReplayable(cachedEntry, before.answerFor)).toBe(true);
+
+    fs.unlinkSync(linkedPackage);
+    fs.symlinkSync(insidePackage, linkedPackage, "junction");
+    const after = createAnswers();
+    expect(after.answerFor("content", "linked/package.json")).toBe(
+      before.answerFor("content", "linked/package.json"),
+    );
+    expect(
+      createSidecarLintCache(cacheDirectory, "package-boundary").isReplayable(
+        cachedEntry,
+        after.answerFor,
+      ),
+    ).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "invalidates a persisted entry when a file link moves to an identical importer",
+    () => {
+      const cacheDirectory = makeCacheDir();
+      const rootDirectory = makeCacheDir();
+      const firstImporter = path.join(makeCacheDir(), "view.mjs");
+      const secondImporter = path.join(makeCacheDir(), "view.mjs");
+      const relativeLink = "importer.mjs";
+      const link = path.join(rootDirectory, relativeLink);
+      fs.writeFileSync(firstImporter, 'import "provider";');
+      fs.copyFileSync(firstImporter, secondImporter);
+      fs.symlinkSync(firstImporter, link, "file");
+
+      const createAnswers = () =>
+        createSidecarProbeAnswerResolver({ rootDirectory, contentHashByRelativePath: new Map() });
+      const before = createAnswers();
+      const writer = createSidecarLintCache(cacheDirectory, "physical-importer");
+      const fileKey = "src/page.tsx same-source";
+      const probeIds = [
+        writer.internProbe("exists", relativeLink, before.answerFor("exists", relativeLink)),
+        writer.internProbe("content", relativeLink, before.answerFor("content", relativeLink)),
+      ];
+      writer.store(fileKey, { probeIds, diagnostics: [diagnostic()] });
+      writer.persist();
+      const reopened = createSidecarLintCache(cacheDirectory, "physical-importer");
+      const cached = reopened.lookup(fileKey);
+      if (!cached) throw new Error("Expected a persisted cache entry");
+      expect(reopened.isReplayable(cached, before.answerFor)).toBe(true);
+
+      fs.unlinkSync(link);
+      fs.symlinkSync(secondImporter, link, "file");
+      const after = createAnswers();
+      expect(after.answerFor("content", relativeLink)).toBe(
+        before.answerFor("content", relativeLink),
+      );
+      expect(
+        createSidecarLintCache(cacheDirectory, "physical-importer").isReplayable(
+          cached,
+          after.answerFor,
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("interns one record per distinct (kind, path, answer) across entries", () => {
     const cacheDir = makeCacheDir();

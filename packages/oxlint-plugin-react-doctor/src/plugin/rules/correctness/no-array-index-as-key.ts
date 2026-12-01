@@ -1,4 +1,5 @@
 import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
+import { isClosedLiteralTextPlaceholder } from "../../utils/is-closed-literal-text-placeholder.js";
 import { isReactPropRegExpTextLeaf } from "../../utils/is-react-prop-regexp-text-leaf.js";
 import { isArrayApplyPlaceholderMap } from "../../utils/is-array-apply-placeholder-map.js";
 import { STRING_SPLIT_MAX_ARGUMENT_COUNT } from "../../constants/thresholds.js";
@@ -2209,6 +2210,20 @@ export const noArrayIndexAsKey = defineRule({
         )
           return;
         const indexName = indexUse.identifier.name;
+        const iteratorCall = indexUse.binding.iteratorCall;
+        const keyedElement = node.parent?.parent;
+        if (
+          iteratorCall &&
+          isNodeOfType(keyedElement, "JSXElement") &&
+          isClosedLiteralTextPlaceholder({
+            jsxElement: keyedElement,
+            keyAttribute: node,
+            iteratorCall,
+            scopes: context.scopes,
+          })
+        ) {
+          return;
+        }
         const keyTemplate = resolveKeyTemplateLiteral(node.value.expression);
 
         const itemNames = findIteratorItemNamesOfBinding(indexUse.binding);

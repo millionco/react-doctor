@@ -1,5 +1,6 @@
 import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
 import { isClosedLiteralTextPlaceholder } from "../../utils/is-closed-literal-text-placeholder.js";
+import { hasFixedAnimatedSlotKeys } from "./utils/has-fixed-animated-slot-keys.js";
 import { isReactPropRegExpTextLeaf } from "../../utils/is-react-prop-regexp-text-leaf.js";
 import { isArrayApplyPlaceholderMap } from "../../utils/is-array-apply-placeholder-map.js";
 import { STRING_SPLIT_MAX_ARGUMENT_COUNT } from "../../constants/thresholds.js";
@@ -2209,6 +2210,7 @@ export const noArrayIndexAsKey = defineRule({
             }) ||
             isMemoizedCountSlotMap(indexUse.binding.iteratorCall, context) ||
             isArrayApplyPlaceholderMap(indexUse.binding.iteratorCall, context.scopes) ||
+            hasFixedAnimatedSlotKeys(node, indexUse.binding.iteratorCall, context) ||
             isPlaceholderIndexProjectionMap(indexUse.binding.iteratorCall, context.scopes) ||
             isFixedNestedTextMap(indexUse.binding.iteratorCall, node, context.scopes))
         )

@@ -1,9 +1,12 @@
+import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
+import { isReactPropRegExpTextLeaf } from "../../utils/is-react-prop-regexp-text-leaf.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
 import { isPrimitiveAccumulator } from "../../utils/is-primitive-accumulator.js";
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
+import { getNonNullishGuardedKeyValue } from "../../utils/get-non-nullish-guarded-key-value.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { findEnclosingClass } from "../../utils/find-enclosing-class.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
@@ -1967,12 +1970,24 @@ export const noArrayIndexAsKey = defineRule({
         if (!isNodeOfType(node.name, "JSXIdentifier") || node.name.name !== "key") return;
         if (!node.value || !isNodeOfType(node.value, "JSXExpressionContainer")) return;
 
-        const indexUse = getReportableIndexUse(node.value.expression, node);
+        const originalIndexUse = getReportableIndexUse(node.value.expression, node);
+        if (!originalIndexUse) return;
+        const selectedKeyValue = getNonNullishGuardedKeyValue({
+          keyExpression: node.value.expression,
+          keyUse: node,
+          mapCallback: originalIndexUse.binding.bindingFunction,
+          iteratorCall: originalIndexUse.binding.iteratorCall,
+          scopes: context.scopes,
+        });
+        const indexUse = selectedKeyValue
+          ? getReportableIndexUse(selectedKeyValue, node)
+          : originalIndexUse;
         if (!indexUse) return;
         if (
           indexUse.binding.iteratorCall &&
           (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
-            isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context))
+            isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||
+            isMemoizedCountSlotMap(indexUse.binding.iteratorCall, context))
         )
           return;
         const indexName = indexUse.identifier.name;
@@ -2023,6 +2038,17 @@ export const noArrayIndexAsKey = defineRule({
               const jsxElement = openingElement.parent;
               if (jsxElement && isNodeOfType(jsxElement, "JSXElement")) {
                 const isInlineTextRun = INLINE_TEXT_LEAF_TAGS.has(elementName.name);
+                if (
+                  isInlineTextRun &&
+                  indexUse.binding.iteratorCall &&
+                  isReactPropRegExpTextLeaf({
+                    jsxElement,
+                    iteratorCall: indexUse.binding.iteratorCall,
+                    indexIdentifier: indexUse.identifier,
+                    context,
+                  })
+                )
+                  return;
                 let primitiveItemNames = EMPTY_NAME_SET;
                 if (
                   iteratorCallee &&

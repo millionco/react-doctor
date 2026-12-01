@@ -16,6 +16,7 @@ import { splitTailwindClassName } from "../../utils/split-tailwind-class-name.js
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { getEffectiveStyleProperty } from "./utils/get-effective-style-property.js";
 import { getEffectiveTailwindClassNameToken } from "./utils/get-effective-tailwind-class-name-token.js";
+import { getImageRenderParentElement } from "./utils/get-image-render-parent-element.js";
 import { getInlineStyleExpression } from "./utils/get-inline-style-expression.js";
 import { getStylePropertyKey } from "./utils/get-style-property-key.js";
 import { getStylePropertyStringValue } from "./utils/get-style-property-string-value.js";
@@ -354,9 +355,8 @@ const getExternalCssParentBoxAxes = (
   context: RuleContext,
   resolver: StaticCssStyleResolver,
 ): ParentBoxAxes => {
-  const imageElement = node.parent;
-  const parentElement = imageElement?.parent;
-  return isNodeOfType(imageElement, "JSXElement") && isNodeOfType(parentElement, "JSXElement")
+  const parentElement = getImageRenderParentElement(node);
+  return parentElement
     ? getExternalCssElementBoxAxes(parentElement.openingElement, context, resolver)
     : { hasHeight: false, hasWidth: false };
 };
@@ -709,13 +709,8 @@ const hasReservedParentBox = (
   context: RuleContext,
   hasTailwind: boolean,
 ): boolean => {
-  const element = node.parent;
-  const parentElement = element?.parent;
-  if (
-    !isNodeOfType(element, "JSXElement") ||
-    !isNodeOfType(parentElement, "JSXElement") ||
-    hasJsxSpreadAttribute(parentElement.openingElement.attributes)
-  ) {
+  const parentElement = getImageRenderParentElement(node);
+  if (!parentElement || hasJsxSpreadAttribute(parentElement.openingElement.attributes)) {
     return false;
   }
   const parentOpeningElement = parentElement.openingElement;
@@ -794,9 +789,8 @@ const hasUnresolvedParentBox = (
   context: RuleContext,
   hasTailwind: boolean,
 ): boolean => {
-  const element = node.parent;
-  const parentElement = element?.parent;
-  if (!isNodeOfType(element, "JSXElement") || !isNodeOfType(parentElement, "JSXElement")) {
+  const parentElement = getImageRenderParentElement(node);
+  if (!parentElement) {
     return false;
   }
   if (!hasTailwind && getStaticClassName(parentElement.openingElement)) return true;
@@ -809,7 +803,7 @@ const hasUnresolvedParentBox = (
 
 export const noImgWithoutDimensions = defineRule({
   id: "no-img-without-dimensions",
-  title: "Image has no reserved layout space",
+  title: "Image may lack a complete size reservation",
   severity: "warn",
   category: "Performance",
   defaultEnabled: false,
@@ -846,7 +840,7 @@ export const noImgWithoutDimensions = defineRule({
         context.report({
           node,
           message:
-            "This image reserves no dimensions or aspect ratio before loading, so surrounding content can shift. Add width and height or an explicit aspect-ratio box.",
+            "This image may not reserve its full size before loading, so surrounding content can shift. Add width and height or an explicit aspect-ratio box.",
         });
       },
     };

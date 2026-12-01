@@ -20,6 +20,7 @@ export const GET_HANDLER_BINDING_RESOLUTION_DEPTH = 3;
 export const UPDATER_WRAPPER_RESOLUTION_DEPTH = 3;
 export const SYNCHRONOUS_THROW_RESOLUTION_DEPTH = 3;
 export const FUNCTION_RESOLUTION_MAX_DEPTH = 15;
+export const HOOK_FREE_DATA_EXPRESSION_MAX_DEPTH = 128;
 // How many identifier→initializer hops jsx-key follows when proving a
 // `{...spread}` after an explicit `key` cannot carry a `key` of its own
 // (`const tokenProps = { ... }` chains). Bounded so a pathological
@@ -80,4 +81,12 @@ export const REDUCER_PATH_STATE_LIMIT = 1000;
 export const MAX_MEMO_COMPARATOR_SYMBOLIC_ATOM_COUNT = 8;
 export const LARGE_TEXT_OPTIMIZATION_THRESHOLD_CHARS = 1000;
 export const STATIC_STRING_VALUE_LIMIT = 32;
+export const FROZEN_COLLECTION_PROPERTY_KEY_MAX_EXPRESSIONS = 64;
+export const FROZEN_COLLECTION_PROPERTY_KEY_MAX_CHARS = 256;
 export const INERT_REF_ONE_SHOT_TIMER_MAX_DELAY_MS = 300;
+
+export const RETAINED_CLEANUP_SMALL_HANDLER_COUNT = 500;
+export const RETAINED_CLEANUP_LARGE_HANDLER_COUNT = 2500;
+export const RETAINED_CLEANUP_MAXIMUM_VISIT_SCALING_MULTIPLIER = 15;
+export const NON_REACT_UTILITY_WORK_SMALL_CALL_COUNT = 32;
+export const NON_REACT_UTILITY_WORK_LARGE_CALL_COUNT = 128;

@@ -20,11 +20,13 @@ import { buildRuleSeverityControls } from "./build-rule-severity-controls.js";
 import { canOxlintExtendConfig } from "./can-oxlint-extend-config.js";
 import { collectIgnorePatterns } from "./collect-ignore-patterns.js";
 import { detectUserLintConfigPaths } from "./detect-user-lint-config.js";
+import { snapshotAdoptedLintConfigs } from "./utils/snapshot-adopted-lint-configs.js";
 import { readAdoptedLintConfigSettings } from "./read-adopted-lint-config-settings.js";
 import { ReactDoctorError } from "./errors.js";
 import { neutralizeDisableDirectives } from "./neutralize-disable-directives.js";
 import { computeRulesetHash } from "./runners/oxlint/compute-ruleset-hash.js";
 import { createOxlintConfig } from "./runners/oxlint/config.js";
+import { internWorkerSidecarProbeIds } from "./runners/oxlint/intern-worker-sidecar-probe-ids.js";
 import { isOxlintWorkerPoolAvailable, runOxlintProbeJob } from "./runners/oxlint/run-oxlint-job.js";
 import type { RunOxlintProbeJobInput } from "./runners/oxlint/run-oxlint-job.js";
 import { collectUnpluginAutoImportGlobalScopes } from "./runners/oxlint/collect-unplugin-auto-import-global-scopes.js";
@@ -227,26 +229,7 @@ const collectSidecarProbesForFiles = async (input: {
         probeIdsByFile.set(file, null);
         continue;
       }
-      const probeIds: number[] = [];
-      for (const pathIndex of trace.content) {
-        probeIds.push(
-          internRelativeProbe(
-            "content",
-            result.paths[pathIndex],
-            result.existenceAnswers[pathIndex],
-          ),
-        );
-      }
-      for (const pathIndex of trace.existence) {
-        probeIds.push(
-          internRelativeProbe(
-            "exists",
-            result.paths[pathIndex],
-            result.existenceAnswers[pathIndex],
-          ),
-        );
-      }
-      probeIdsByFile.set(file, probeIds);
+      probeIdsByFile.set(file, internWorkerSidecarProbeIds(result, trace, internRelativeProbe));
     }
   };
   const runParentLane = async (): Promise<void> => {
@@ -435,7 +418,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   // oxlint's resolver can't follow those — adopting them guarantees
   // the parser crash + misleading warning. Drop them up front so the
   // scan starts in the same state the fallback would land in.
-  const extendsPaths = detectedConfigPaths.filter(canOxlintExtendConfig);
+  const adoptableConfigPaths = detectedConfigPaths.filter(canOxlintExtendConfig);
   const adoptedSettings =
     detectedConfigPaths.length > 0 ? readAdoptedLintConfigSettings(detectedConfigPaths) : {};
   const userPlugins =
@@ -456,8 +439,16 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   // cleanup.
   const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-oxlintrc-"));
   const configPath = path.join(configDirectory, "oxlintrc.json");
+  const workingDirectory = fs.existsSync(path.join(rootDirectory, "oxlint-suppressions.json"))
+    ? configDirectory
+    : undefined;
 
   try {
+    const extendsPaths = snapshotAdoptedLintConfigs({
+      configPaths: adoptableConfigPaths,
+      rootDirectory,
+      snapshotDirectory: configDirectory,
+    });
     const diagnosticContextDirectory = path.join(configDirectory, "contexts");
     fs.mkdirSync(diagnosticContextDirectory);
     const oxlintBinary = resolveOxlintBinary();
@@ -473,7 +464,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     if (project.hasTypeScript) {
       const tsconfigRelativePath = resolveTsConfigRelativePath(rootDirectory);
       if (tsconfigRelativePath) {
-        sharedArgs.push("--tsconfig", tsconfigRelativePath);
+        sharedArgs.push("--tsconfig", path.resolve(rootDirectory, tsconfigRelativePath));
         try {
           tsconfigContent = fs.readFileSync(
             path.resolve(rootDirectory, tsconfigRelativePath),
@@ -569,6 +560,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         runtimeGlobals,
         unpluginAutoImportGlobalScopes,
         serverAuthFunctionNames,
+        onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
         severityControls,
         adoptedSettings,
@@ -644,6 +636,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         return spawnLintBatches({
           baseArgs: passBaseArgs,
           fileBatches: passFileBatches,
+          workingDirectory,
           rootDirectory,
           nodeBinaryPath,
           project: lintProject,
@@ -1058,6 +1051,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       spawnLintBatches({
         baseArgs,
         fileBatches,
+        workingDirectory,
         rootDirectory,
         nodeBinaryPath,
         project: lintProject,

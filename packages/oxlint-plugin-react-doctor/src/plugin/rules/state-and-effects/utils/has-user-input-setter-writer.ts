@@ -41,7 +41,7 @@ import { isNodeReachableWithinFunction } from "../../../utils/is-node-reachable-
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { isWithinAssignmentTarget } from "../../../utils/is-within-assignment-target.js";
 import type { RuleContext } from "../../../utils/rule-context.js";
-import { hasLocalInputSetterRelay } from "./has-local-input-setter-relay.js";
+import { hasInputSetterRelay } from "./has-input-setter-relay.js";
 import { isEventHandlerName } from "./event-handler-reference.js";
 import { getCallExpr } from "./effect/ast.js";
 import type { ProgramAnalysis } from "./effect/get-program-analysis.js";
@@ -1637,7 +1637,7 @@ export const hasUserInputSetterWriter = (
         continue;
       }
     }
-    if (!nativeEventWitnessOnly && hasLocalInputSetterRelay(identifier, componentFunction, context))
+    if (!nativeEventWitnessOnly && hasInputSetterRelay(identifier, componentFunction, context))
       return true;
     if (
       !nativeEventWitnessOnly &&

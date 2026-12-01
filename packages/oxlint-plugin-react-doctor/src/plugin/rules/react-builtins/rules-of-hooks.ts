@@ -1,5 +1,9 @@
 import { collectTanstackFormRenderFunctions } from "../../utils/collect-tanstack-form-render-functions.js";
 import { collectReactStaticPluginRenderFunctions } from "../../utils/collect-react-static-plugin-render-functions.js";
+import {
+  getServiceHookFieldName,
+  resolveServiceHookInvocation,
+} from "./utils/service-hook-field.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { findNextPagesDefaultComponent } from "../../utils/find-next-pages-default-component.js";
 import { isAngularComponentClass } from "../../utils/is-angular-component-class.js";
@@ -676,8 +680,14 @@ const getCallExpressionCalleeName = (
 // Best-effort name inference: looks at the function's parent for a
 // VariableDeclarator / AssignmentExpression / Property / CallExpression
 // that gives the function a usable name.
-const inferFunctionName = (functionNode: EsTreeNode, scopes: ScopeAnalysis): string | null => {
-  const classHookFieldName = getPlainClassHookFieldName(functionNode, scopes);
+const inferFunctionName = (
+  functionNode: EsTreeNode,
+  scopes: ScopeAnalysis,
+  filename?: string,
+): string | null => {
+  const classHookFieldName = getPlainClassHookFieldName(functionNode, scopes, () =>
+    getServiceHookFieldName(functionNode, scopes, filename),
+  );
   if (classHookFieldName !== null) return classHookFieldName;
   if (
     (isNodeOfType(functionNode, "FunctionDeclaration") ||
@@ -920,7 +930,7 @@ const findEnclosingFunctionInfo = (
       isNodeOfType(current, "ArrowFunctionExpression")
     ) {
       const facadeName = getStaticFacadeComponentName(current, context);
-      const resolvedName = facadeName ?? inferFunctionName(current, scopes);
+      const resolvedName = facadeName ?? inferFunctionName(current, scopes, context.filename);
       const displayName = resolvedName ?? "anonymous";
       return {
         node: current,
@@ -1170,7 +1180,11 @@ export const rulesOfHooks = defineRule({
         );
       },
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
-        const hookContext = isHookCall(node, context.scopes, settings);
+        const standardHook = isHookCall(node, context.scopes, settings);
+        const serviceHook = standardHook
+          ? null
+          : resolveServiceHookInvocation(node, context.filename, context.scopes);
+        const hookContext = standardHook ?? (serviceHook ? { hookName: serviceHook } : null);
         if (!hookContext) return;
         const { hookName } = hookContext;
 
@@ -1216,7 +1230,9 @@ export const rulesOfHooks = defineRule({
         if (
           !enclosing.isStaticFacadeComponent &&
           isInsideClassComponent(node) &&
-          getPlainClassHookFieldName(enclosing.node, context.scopes) === null
+          getPlainClassHookFieldName(enclosing.node, context.scopes, () =>
+            getServiceHookFieldName(enclosing.node, context.scopes, context.filename),
+          ) === null
         ) {
           if (
             isPackageImportedNonReactHookCallee(node) ||
@@ -1323,8 +1339,13 @@ export const rulesOfHooks = defineRule({
               }
               outerWalker = outerInfo.node;
             }
-            if (!outerIsComponentOrHook) return;
-            context.report({ node: node.callee, message: buildNestedCallbackMessage(hookName) });
+            if (!outerIsComponentOrHook && !serviceHook) return;
+            context.report({
+              node: node.callee,
+              message: serviceHook
+                ? buildConditionalMessage(hookName)
+                : buildNestedCallbackMessage(hookName),
+            });
             return;
           }
 

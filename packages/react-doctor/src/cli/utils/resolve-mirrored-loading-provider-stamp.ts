@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   hasAlternateReactHookProvider,
-  mayUseClosedLocalWatchCleanup,
+  mayUseClosedSetCleanup,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import { SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES } from "./constants.js";
@@ -29,7 +29,7 @@ export const resolveMirroredLoadingProviderStamp = (
       if (
         !source.includes("\\") &&
         !(source.includes("useState") && source.includes("useEffect")) &&
-        !mayUseClosedLocalWatchCleanup(source)
+        !mayUseClosedSetCleanup(source)
       ) {
         continue;
       }

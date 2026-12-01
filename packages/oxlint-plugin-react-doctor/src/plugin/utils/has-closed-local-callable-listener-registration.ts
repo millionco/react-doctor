@@ -264,11 +264,29 @@ const getSetOperationReceiver = (
   return isNodeOfType(receiver, "Identifier") ? receiver : null;
 };
 
+const isPrivateSetObservation = (identifier: EsTreeNode): boolean => {
+  const receiver = findTransparentExpressionRoot(identifier);
+  const parent = receiver.parent;
+  return (
+    (isNodeOfType(parent, "SpreadElement") &&
+      parent.argument === receiver &&
+      isNodeOfType(parent.parent, "ArrayExpression")) ||
+    (isNodeOfType(parent, "MemberExpression") &&
+      parent.object === receiver &&
+      !parent.optional &&
+      !parent.computed &&
+      isNodeOfType(parent.property, "Identifier") &&
+      parent.property.name === "size" &&
+      !isWithinAssignmentTarget(parent))
+  );
+};
+
 const hasOwnedSetRegistry = (
   addReceiver: EsTreeNodeOfType<"Identifier">,
   deleteReceiver: EsTreeNodeOfType<"Identifier">,
-  ownerFunction: EsTreeNode,
+  ownerFunction: EsTreeNode | null,
   context: RuleContext,
+  allowObservations = false,
 ): boolean => {
   const registry = context.scopes.symbolFor(addReceiver);
   if (
@@ -279,7 +297,9 @@ const hasOwnedSetRegistry = (
     !registry.references.every(
       (reference) =>
         reference.flag === "read" &&
-        (reference.identifier === addReceiver || reference.identifier === deleteReceiver),
+        (reference.identifier === addReceiver ||
+          reference.identifier === deleteReceiver ||
+          (allowObservations && isPrivateSetObservation(reference.identifier))),
     )
   )
     return false;
@@ -396,6 +416,62 @@ export const hasClosedPairOfSetListenerMethods = (
   const deleteReference = findRegistryReference("off", "delete");
   if (!addReference || !deleteReference) return false;
   return hasOwnedSetRegistry(addReference, deleteReference, ownerFunction, context);
+};
+
+export const hasClosedReturnedSetDisposer = (method: EsTreeNode, context: RuleContext): boolean => {
+  if (
+    !isFunctionLike(method) ||
+    method.async ||
+    method.generator ||
+    method.params.length !== 1 ||
+    !isNodeOfType(method.params[0], "Identifier") ||
+    !isNodeOfType(method.body, "BlockStatement") ||
+    method.body.body.length !== 2
+  ) {
+    return false;
+  }
+  const [added, returned] = method.body.body;
+  if (
+    !isNodeOfType(added, "ExpressionStatement") ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    !returned.argument
+  ) {
+    return false;
+  }
+  const value = stripParenExpression(returned.argument);
+  if (!isNodeOfType(value, "ObjectExpression") || value.properties.length !== 1) return false;
+  const [property] = value.properties;
+  if (
+    !isNodeOfType(property, "Property") ||
+    property.kind !== "init" ||
+    property.computed ||
+    getStaticPropertyKeyName(property) !== "unsubscribe"
+  ) {
+    return false;
+  }
+  const disposer = stripParenExpression(property.value);
+  if (
+    !isNodeOfType(disposer, "ArrowFunctionExpression") ||
+    disposer.async ||
+    disposer.params.length
+  ) {
+    return false;
+  }
+  let released = disposer.body;
+  if (isNodeOfType(released, "BlockStatement")) {
+    const [statement] = released.body;
+    if (released.body.length !== 1 || !isNodeOfType(statement, "ExpressionStatement")) return false;
+    released = statement.expression;
+  }
+  const listener = context.scopes.symbolFor(method.params[0]);
+  if (!listener) return false;
+  const addReference = getSetOperationReceiver(added.expression, "add", listener, context);
+  const deleteReference = getSetOperationReceiver(released, "delete", listener, context);
+  return Boolean(
+    addReference &&
+    deleteReference &&
+    hasOwnedSetRegistry(addReference, deleteReference, null, context, true),
+  );
 };
 
 export const hasClosedLocalCallableListenerRegistration = (

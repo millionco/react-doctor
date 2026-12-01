@@ -7,13 +7,12 @@ import { hasClosedPairOfSetListenerMethods } from "../../../utils/has-closed-loc
 import { getClassBindingSymbol } from "../../../utils/get-class-binding-symbol.js";
 import { getSingleReturnExpression } from "../../../utils/get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "../../../utils/get-static-property-key-name.js";
-import { hasClosedReactValueImports } from "../../../utils/has-closed-react-value-imports.js";
+import { hasClosedReactSetRuntime } from "../../../utils/has-closed-react-set-runtime.js";
 import { hasCompleteSymbolReferences } from "../../../utils/has-complete-symbol-references.js";
 import { hasAlternateReactHookProvider } from "../../../utils/has-alternate-installed-react-provider.js";
 import { isDirectNamedReactApiCall } from "../../../utils/is-direct-named-react-api-call.js";
 import { isReactApiCall } from "../../../utils/is-react-api-call.js";
 import { isFunctionLike } from "../../../utils/is-function-like.js";
-import { isKeyedDraftTypeReference } from "../../../utils/is-keyed-draft-type-reference.js";
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { someAst } from "../../../utils/some-ast.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
@@ -231,45 +230,6 @@ const methodReturnsExactListenerDisposer = (
   return pending.size === 0;
 };
 
-const hasClosedWatchRuntime = (context: RuleContext): boolean => {
-  const { scopes } = context;
-  if (!hasClosedReactValueImports(scopes)) return false;
-  return !someAst(scopes.rootScope.node, (node) => {
-    if (isKeyedDraftTypeReference(node)) return false;
-    if (isNodeOfType(node, "TSDeclareFunction")) return true;
-    if (
-      (isNodeOfType(node, "VariableDeclaration") ||
-        isNodeOfType(node, "ClassDeclaration") ||
-        isNodeOfType(node, "TSEnumDeclaration") ||
-        isNodeOfType(node, "TSModuleDeclaration")) &&
-      node.declare
-    ) {
-      return true;
-    }
-    if (isNodeOfType(node, "Identifier") && scopes.isGlobalReference(node)) {
-      if (node.name === "Set" || node.name === "undefined") return false;
-      const parent = node.parent;
-      return !(
-        node.name === "window" &&
-        isNodeOfType(parent, "UnaryExpression") &&
-        parent.operator === "typeof" &&
-        parent.argument === node
-      );
-    }
-    if (!isNodeOfType(node, "Property") && !isNodeOfType(node, "MemberExpression")) return false;
-    const key = getStaticPropertyKeyName(node, {
-      allowComputedString: true,
-      stringifyNonStringLiterals: true,
-    });
-    return (
-      (node.computed && key === null) ||
-      (key !== null && UNSAFE_MEMBER_NAMES.has(key)) ||
-      key === "__lookupGetter__" ||
-      key === "__lookupSetter__"
-    );
-  });
-};
-
 export const resolveClosedLocalWatchMethod = (
   callback: EsTreeNode,
   watchCall: EsTreeNode,
@@ -432,7 +392,7 @@ export const resolveClosedLocalWatchMethod = (
         propertyName === null || UNSAFE_MEMBER_NAMES.has(propertyName) || propertyName === "watch"
       );
     }) ||
-    !hasClosedWatchRuntime(context) ||
+    !hasClosedReactSetRuntime(context) ||
     hasAlternateReactHookProvider(context.filename)
   ) {
     return null;

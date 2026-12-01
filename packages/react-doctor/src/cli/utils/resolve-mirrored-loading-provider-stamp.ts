@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  collectCrossFileDependencyProbes,
   hasAlternateReactHookProvider,
   mayUseClosedLocalWatchCleanup,
   resetManifestCaches,
@@ -11,6 +12,7 @@ import { SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES } from "./constants.js";
 export const resolveMirroredLoadingProviderStamp = (
   projectDirectory: string,
   analyzedFiles: ReadonlyArray<string> | undefined,
+  options: { readonly checkImportedHostYield?: boolean } = {},
 ): string | null => {
   if (!analyzedFiles) return null;
   resetManifestCaches();
@@ -26,8 +28,23 @@ export const resolveMirroredLoadingProviderStamp = (
       const stat = fs.statSync(filename);
       if (!stat.isFile() || stat.size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
       const source = fs.readFileSync(filename, "utf8");
+      const hasEscape = source.includes("\\");
+      if (options.checkImportedHostYield && source.includes("await") && source.includes("import")) {
+        // This census runs after lint. Probing now cannot attest which
+        // relative provider the lint pass saw, so skip whole-result storage.
+        if (!/\.[cm]?[jt]sx?$/i.test(filename)) return null;
+        // A relative specifier contains "./" or an escape that spells it.
+        if (hasEscape || source.includes("./")) {
+          const trace = collectCrossFileDependencyProbes({
+            absoluteFilePath: filename,
+            sourceText: source,
+            ruleIds: ["async-await-in-loop"],
+          });
+          if (trace === null || trace.existencePaths.size > 0) return null;
+        }
+      }
       if (
-        !source.includes("\\") &&
+        !hasEscape &&
         !(source.includes("useState") && source.includes("useEffect")) &&
         !mayUseClosedLocalWatchCleanup(source)
       ) {

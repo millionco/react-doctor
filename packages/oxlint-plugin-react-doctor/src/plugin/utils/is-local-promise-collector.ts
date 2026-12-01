@@ -68,7 +68,14 @@ export const isLocalPromiseCollector = (
   )
     return false;
   const methodName = getStaticPropertyName(callee);
-  if (methodName !== "all" && methodName !== "allSettled") return false;
+  if (
+    methodName !== "all" &&
+    methodName !== "allSettled" &&
+    methodName !== "race" &&
+    methodName !== "any"
+  ) {
+    return false;
+  }
   const collectedArgument = collectedExpression.arguments[0];
   if (!collectedArgument) return false;
   const unwrappedArgument = stripParenExpression(collectedArgument);

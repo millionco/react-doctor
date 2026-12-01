@@ -34,6 +34,7 @@ import { isLiveComputedStyleStateChoice } from "./utils/is-live-computed-style-s
 import { isPortalMountStateWrite } from "./utils/is-portal-mount-state-write.js";
 import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 import { isStateSnapshotWithDeferredReset } from "./utils/is-state-snapshot-with-deferred-reset.js";
+import { isReturnedSubscriptionStateReset } from "./utils/is-returned-subscription-state-reset.js";
 
 const writesPropDerivedValue = (analysis: ProgramAnalysis, fact: EffectStateWriteFact): boolean => {
   if (fact.writesPropDerivedMemberValue) return true;
@@ -174,6 +175,7 @@ export const noAdjustStateOnPropChange = defineRule({
             continue;
           }
           if (isLiveComputedStyleStateChoice(analysis, context, fact)) continue;
+          if (isReturnedSubscriptionStateReset(analysis, context, node, fact)) continue;
           context.report({
             node: fact.writeSite.node,
             message:

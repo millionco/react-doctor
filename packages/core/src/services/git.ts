@@ -21,7 +21,6 @@ import {
   GITHUB_VIEWER_PERMISSION_TIMEOUT_MS,
   GIT_LS_FILES_MAX_BUFFER_BYTES,
   GIT_SHOW_MAX_BUFFER_BYTES,
-  JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
   SPAWN_ARGS_MAX_LENGTH_CHARS,
   SPAWN_ARGS_MAX_LENGTH_CHARS_DARWIN,
   SPAWN_ARGS_MAX_LENGTH_CHARS_POSIX,
@@ -32,6 +31,7 @@ import {
   GitInvocationFailed,
   ReactDoctorError,
 } from "../errors.js";
+import { JSX_ONLY_RUNTIME_CONFIG_FILENAMES } from "../lint-config-filenames.js";
 import { parseChangedLineRanges } from "../parse-changed-line-ranges.js";
 import { isDirectory, isFile } from "../project-info/fs-utils.js";
 import type { ChangedFileLineRanges } from "../types/index.js";

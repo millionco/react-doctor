@@ -15,14 +15,13 @@ import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
 import { parseSync } from "oxc-parser";
-import {
-  LINT_IGNORE_STYLE_FILENAMES,
-  LINT_LINGUIST_FILENAME,
-  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
-  JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
-  STAGED_FILES_PROJECT_CONFIG_FILENAMES,
-} from "./constants.js";
+import { LINT_IGNORE_STYLE_FILENAMES, LINT_LINGUIST_FILENAME } from "./constants.js";
 import type { ReactDoctorError } from "./errors.js";
+import {
+  JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
+  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+  STAGED_FILES_PROJECT_CONFIG_FILENAMES,
+} from "./lint-config-filenames.js";
 import type { SnapshotConfigContents } from "./services/git.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";

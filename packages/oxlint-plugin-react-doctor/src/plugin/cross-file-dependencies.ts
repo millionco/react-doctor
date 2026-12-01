@@ -41,6 +41,10 @@ import {
 } from "./utils/classify-package-platform.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
 import { captureCrossFileProbes, recordExistenceProbe } from "./utils/cross-file-probe-recorder.js";
+import {
+  hasConfiguredReactJsxOverride,
+  mayUseConciseObserverCleanup,
+} from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
@@ -234,6 +238,12 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
   );
   if (usesReactEffect) hasOrdinaryViteReactProvider(input.absoluteFilePath);
+  if (
+    mayUseConciseObserverCleanup(input.sourceText) &&
+    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
+  ) {
+    hasConfiguredReactJsxOverride(input.absoluteFilePath);
+  }
 };
 
 // All named Hook imports cover the selected listener subset; resolving React

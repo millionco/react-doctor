@@ -639,14 +639,26 @@ const matchPathPattern = (source: string, pattern: string): string | null => {
   return null;
 };
 
-export const hasConfiguredTsconfigImportResolution = (directory: string, source: string): boolean =>
+export const hasConfiguredTsconfigImportResolution = (
+  directory: string,
+  source: string,
+  checkJsxFactory = false,
+): boolean =>
   PROJECT_CONFIG_FILE_NAMES.some((filename) => {
-    const config = parseTsconfigFile(path.join(directory, filename), []);
-    if (!config) return false;
+    const configPath = path.join(directory, filename);
+    const config = parseTsconfigFile(configPath, []);
+    if (!config) return checkJsxFactory && fs.existsSync(configPath);
     if (Object.hasOwn(config, "extends")) return true;
     const options = config.compilerOptions;
     if (!isObjectRecord(options)) return false;
     if (Object.hasOwn(options, "baseUrl")) return true;
+    if (
+      checkJsxFactory &&
+      ((Object.hasOwn(options, "jsxImportSource") && options.jsxImportSource !== "react") ||
+        Object.hasOwn(options, "jsxFactory") ||
+        Object.hasOwn(options, "jsxFragmentFactory"))
+    )
+      return true;
     return [...parsePathsField(options.paths).keys()].some(
       (pattern) => matchPathPattern(source, pattern) !== null,
     );

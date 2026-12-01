@@ -1,3 +1,8 @@
+import {
+  REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "oxlint-plugin-react-doctor/core";
+
 // SOURCE_FILE_PATTERN, GIT_LS_FILES_MAX_BUFFER_BYTES, and
 // IGNORED_DIRECTORIES live in `./project-info/constants.js`
 // (the project-discovery subtree). Re-exported here so core
@@ -533,12 +538,8 @@ export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
   "jsconfig.json",
   "package.json",
   "pnpm-workspace.yaml",
-  "vite.config.ts",
-  "vite.config.mts",
-  "vite.config.cts",
-  "vite.config.js",
-  "vite.config.mjs",
-  "vite.config.cjs",
+  ...RUNTIME_BUILD_CONFIG_FILENAMES,
+  ...REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
 ] as const;
 
 /**

@@ -235,6 +235,36 @@ describe("scan result cache", () => {
     expect(cache.lookup(key)?.diagnostics).toEqual([diagnostic(projectDirectory)]);
   });
 
+  it("revalidates nested JSX providers even when the Git key stays the same", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nested-observer-provider", {
+      files: {
+        ".gitignore": "src/tsconfig.json\n",
+        "src/App.tsx": "export const App = () => <div />; // MutationObserver + ResizeObserver\n",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...basePayload(projectDirectory),
+      analyzedFiles: ["src/App.tsx"],
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const config = path.join(projectDirectory, "src", "tsconfig.json");
+    fs.writeFileSync(
+      config,
+      "\uFEFF" + JSON.stringify({ compilerOptions: { jsxImportSource: "preact" } }),
+    );
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    fs.unlinkSync(config);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

@@ -13,6 +13,7 @@ import { isInheritedStringTokenReceiver } from "./utils/is-inherited-string-toke
 import { isTypedReduxStoreFactoryInitialization } from "./rules/state-and-effects/utils/is-typed-redux-store-factory-initialization.js";
 import { resolveReactRefSymbol } from "./utils/react-ref-origin.js";
 import { hasOrdinaryReactResolution } from "./utils/has-ordinary-react-resolution.js";
+import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/has-ordinary-vite-react-provider.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
   readNearestPackageManifest,
@@ -223,6 +224,14 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
   for (const entry of flattenImportEntries(staticImports)) {
     resolveCrossFileFunctionExport(absoluteFilePath, entry.source, entry.exportedName);
   }
+};
+
+const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectValueHelperDependencies(input);
+  const usesReactEffect = flattenImportEntries(input.staticImports).some(
+    ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
+  );
+  if (usesReactEffect) hasOrdinaryViteReactProvider(input.absoluteFilePath);
 };
 
 // All named Hook imports cover the selected listener subset; resolving React
@@ -767,7 +776,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["advanced-event-handler-refs", collectImportedMemoizedHandlerDependencies],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
     ["class-component-missing-component-will-unmount-teardown", collectImportedValueDependencies],
-    ["effect-needs-cleanup", collectEffectValueHelperDependencies],
+    ["effect-needs-cleanup", collectEffectCleanupDependencies],
     ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],

@@ -42,6 +42,7 @@ export interface BaselineComparison {
   readonly hasUnfingerprintableLintInput: boolean;
   readonly displayDiagnostics: ReadonlyArray<Diagnostic>;
   readonly baselineDelta: NonNullable<InspectResult["baselineDelta"]>;
+  readonly hasProviderSensitiveBaseLint: boolean;
 }
 
 export interface RunBaselineComparisonInput {
@@ -215,6 +216,7 @@ export const runBaselineComparison = async (
       {
         directory: snapshot.tempDirectory,
         jsxRuntimeConfigRoot: snapshot.tempDirectory,
+        reactStateProviderScope: snapshot.reactStateProviderScope,
         includePaths: baseIncludePaths,
         maintainabilityFocusPaths,
         customRulesOnly: input.options.customRulesOnly,
@@ -283,6 +285,13 @@ export const runBaselineComparison = async (
       hasUnfingerprintableLintInput:
         input.options.lint &&
         hasUnfingerprintableStencilLintInput(snapshot.tempDirectory, materializedLintPaths),
+      hasProviderSensitiveBaseLint:
+        input.options.lint &&
+        Boolean(
+          snapshot.reactProviderCandidateFiles?.some((filename) =>
+            baselineLintPaths.has(toForwardSlashes(filename)),
+          ),
+        ),
       displayDiagnostics: diagnosticDelta.newDiagnostics,
       baselineDelta: {
         baseRef: input.baselineRef,

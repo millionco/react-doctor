@@ -2,7 +2,12 @@ import {
   createServiceHookClosureSnapshot,
   isCurrentServiceHookClosureSnapshot,
 } from "./service-hook-closure-snapshot.js";
+import {
+  createCrossFileClosureSnapshot,
+  isCurrentCrossFileClosureSnapshot,
+} from "./cross-file-closure-snapshot.js";
 import crypto from "node:crypto";
+import { isCurrentReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -42,6 +47,8 @@ import type { ResolvedInspectOptions } from "../../inspect-options.js";
 
 export { shouldStoreScanPayload } from "./scan-result-cache-payload.js";
 export type { CachedScanPayload } from "./scan-result-cache-payload.js";
+
+const BASELINE_PROVIDER_CLOSURE_VERSION = 1;
 
 interface PersistedScanResultCacheEntry {
   readonly key: string;
@@ -471,7 +478,8 @@ export const buildScanResultCacheKey = async (
   if (
     isCacheGloballyDisabled() ||
     input.options.baselineReport ||
-    input.options.jsxRuntimeConfigRoot
+    input.options.jsxRuntimeConfigRoot ||
+    input.options.reactStateProviderScope
   )
     return null;
   if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;
@@ -529,6 +537,9 @@ export const buildScanResultCacheKey = async (
       lintBatchOrdering: resolveLintBatchOrdering(),
       baselineRef: input.options.baseline?.ref,
       baselineHasExternalJsxRuntimeConfig: input.baselineHasExternalJsxRuntimeConfig,
+      baselineProviderClosureVersion: input.options.baseline
+        ? BASELINE_PROVIDER_CLOSURE_VERSION
+        : undefined,
       // `null` (not a `lines` scope) and an omitted field hash identically, so a
       // non-lines lookup matches a non-lines store; only real ranges shift the key.
       changedLineRanges: input.options.changedLineRanges ?? undefined,
@@ -625,14 +636,25 @@ export const createScanResultCache = (
       ) {
         return null;
       }
-      return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
-        entry.observerProviderFingerprint &&
-        payload.jsxRuntimeConfigSnapshot &&
-        isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot) &&
-        payload.serviceHookClosureSnapshot &&
-        isCurrentServiceHookClosureSnapshot(payload.serviceHookClosureSnapshot)
-        ? payload
-        : null;
+      if (
+        computeObserverProviderFingerprint(entry.observerProviderDirectories) !==
+        entry.observerProviderFingerprint
+      ) {
+        return null;
+      }
+      if (
+        !payload.reactStateProviderSnapshot ||
+        !isCurrentReactStateProviderSnapshot(payload.reactStateProviderSnapshot) ||
+        !payload.crossFileClosureSnapshot ||
+        !isCurrentCrossFileClosureSnapshot(payload.crossFileClosureSnapshot) ||
+        !payload.jsxRuntimeConfigSnapshot ||
+        !isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot) ||
+        !payload.serviceHookClosureSnapshot ||
+        !isCurrentServiceHookClosureSnapshot(payload.serviceHookClosureSnapshot)
+      ) {
+        return null;
+      }
+      return payload;
     },
     store: (key, payload) => {
       if (
@@ -662,6 +684,11 @@ export const createScanResultCache = (
         payload.analyzedFiles ?? payload.scannedFilePaths,
       );
       if (serviceHookClosureSnapshot === null) return;
+      const crossFileClosureSnapshot = createCrossFileClosureSnapshot(
+        projectDirectory,
+        payload.analyzedFiles ?? payload.scannedFilePaths,
+      );
+      if (crossFileClosureSnapshot === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
@@ -675,6 +702,8 @@ export const createScanResultCache = (
           manifestContentHash: resolveManifestContentHash(projectDirectory),
           jsxRuntimeConfigSnapshot: jsxRuntimeConfigSnapshot ?? [],
           serviceHookClosureSnapshot,
+          crossFileClosureSnapshot,
+          reactStateProviderSnapshot: payload.reactStateProviderSnapshot ?? [],
         },
       });
       persist();

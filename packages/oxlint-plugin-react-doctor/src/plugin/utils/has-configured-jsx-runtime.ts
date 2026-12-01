@@ -26,27 +26,38 @@ const TYPESCRIPT_COMPILER_FLAGS: ReadonlySet<string> = new Set([
   "-p",
   "--build",
   "-b",
+]);
+const ESBUILD_COMPILER_FLAGS: ReadonlySet<string> = new Set(["--tsconfig", "--tsconfig-raw"]);
+const JSX_OVERRIDE_FLAGS: ReadonlySet<string> = new Set([
   "--jsx",
   "--jsximportsource",
   "--jsxfragmentfactory",
   "--jsxfactory",
+  "--jsx-import-source",
+  "--jsx-fragment",
+  "--jsx-factory",
 ]);
 
 const maySelectAlternateJsxCompiler = (script: string): boolean =>
-  script.split(/[;&|\n]/).some((command) => {
-    const tokens = command.trim().split(/\s+/);
-    const hasBabel = tokens.includes("babel");
-    const hasTypeScript = tokens.includes("tsc");
-    return (
-      (hasBabel || hasTypeScript) &&
-      tokens.some((token) => {
-        const flag = token.split("=", 1)[0];
-        return (
-          (hasBabel && BABEL_COMPILER_FLAGS.has(flag)) ||
-          (hasTypeScript && TYPESCRIPT_COMPILER_FLAGS.has(flag.toLowerCase()))
-        );
-      })
+  (script.match(/(?:[^;&|\n'"]|"[^"]*"|'[^']*')+/g) ?? []).some((command) => {
+    const tokens = (command.match(/(?:[^\s'"]+|"[^"]*"|'[^']*')+/g) ?? []).map((token) =>
+      token.replace(/^(["'])(.*)\1$/, "$2"),
     );
+    const binaries = tokens.map((token) => token.split(/[/\\]/).at(-1));
+    const hasBabel = binaries.some((binary) => binary === "babel" || binary === "babel.js");
+    const hasTypeScript = binaries.some((binary) => binary === "tsc" || binary === "tsc.js");
+    const hasEsbuild = binaries.some((binary) => binary === "esbuild" || binary === "esbuild.exe");
+    const hasVite = binaries.some((binary) => binary === "vite" || binary === "vite.js");
+    return tokens.some((token) => {
+      const flag = token.split("=", 1)[0].toLowerCase();
+      return (
+        JSX_OVERRIDE_FLAGS.has(flag) ||
+        (hasBabel && BABEL_COMPILER_FLAGS.has(flag)) ||
+        (hasTypeScript && TYPESCRIPT_COMPILER_FLAGS.has(flag)) ||
+        (hasEsbuild && ESBUILD_COMPILER_FLAGS.has(flag)) ||
+        (hasVite && (flag === "-c" || flag === "--config"))
+      );
+    });
   });
 
 const JSX_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
@@ -119,17 +130,23 @@ export const hasConfiguredJsxRuntimeInManifest = (source: string): boolean => {
 export const mayNeedJsxRuntimeConfiguration = (source: string): boolean =>
   source.includes("<") && (source.includes("map") || source.includes("\\u"));
 
-const hasConfiguredJsxRuntimeFiles = (directory: string): boolean => {
+const hasConfiguredJsxRuntimeFiles = (
+  directory: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  verifiedCompilerConfigs?: ReadonlySet<string>,
+): boolean => {
   const unverifiedSnapshot = path.join(directory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME);
   recordExistenceProbe(unverifiedSnapshot);
   if (fs.statSync(unverifiedSnapshot, { throwIfNoEntry: false })) return true;
   for (const name of JSX_BUILD_CONFIG_FILENAMES) {
     const config = path.join(directory, name);
+    if (omittedRuntimeConfigs?.has(config)) continue;
     recordExistenceProbe(config);
     if (fs.statSync(config, { throwIfNoEntry: false })) return true;
   }
   for (const name of JSX_COMPILER_CONFIG_FILENAMES) {
     const config = path.join(directory, name);
+    if (omittedRuntimeConfigs?.has(config) || verifiedCompilerConfigs?.has(config)) continue;
     recordContentProbe(config);
     recordExistenceProbe(config);
     const stat = fs.statSync(config, { throwIfNoEntry: false });
@@ -157,18 +174,26 @@ const hasConfiguredJsxRuntimeFiles = (directory: string): boolean => {
 
 const hasConfiguredJsxRuntimeInDirectory = (
   initialDirectory: string,
-  configuredByDirectory?: Map<string, boolean>,
   searchRoot?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  verifiedCompilerConfigs?: ReadonlySet<string>,
+  configuredByDirectory?: Map<string, boolean>,
 ): boolean => {
   if (searchRoot !== undefined && !isPathInside(initialDirectory, searchRoot)) return true;
   let directory = initialDirectory;
   try {
     for (let level = 0; level < CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS; level++) {
       const configured =
-        configuredByDirectory?.get(directory) ?? hasConfiguredJsxRuntimeFiles(directory);
+        configuredByDirectory?.get(directory) ??
+        hasConfiguredJsxRuntimeFiles(directory, omittedRuntimeConfigs, verifiedCompilerConfigs);
       configuredByDirectory?.set(directory, configured);
       if (configured) return true;
       if (directory === searchRoot) return false;
+      if (!configuredByDirectory) {
+        const repositoryBoundary = path.join(directory, ".git");
+        recordExistenceProbe(repositoryBoundary);
+        if (fs.existsSync(repositoryBoundary)) return false;
+      }
       const parent = path.dirname(directory);
       if (parent === directory) return searchRoot !== undefined;
       directory = parent;
@@ -179,18 +204,61 @@ const hasConfiguredJsxRuntimeInDirectory = (
   return true;
 };
 
-export const hasConfiguredJsxRuntime = (filename: string | undefined): boolean =>
-  !filename ||
-  !path.isAbsolute(filename) ||
-  hasConfiguredJsxRuntimeInDirectory(path.dirname(filename));
+export const hasConfiguredJsxRuntime = (
+  filename: string | undefined,
+  searchRoot?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  verifiedCompilerConfigs?: ReadonlySet<string>,
+): boolean => {
+  if (!filename || !path.isAbsolute(filename)) return true;
+  const configuredByDirectory =
+    searchRoot === undefined && !omittedRuntimeConfigs && !verifiedCompilerConfigs
+      ? new Map<string, boolean>()
+      : undefined;
+  try {
+    const physical = fs.realpathSync.native(filename);
+    return [filename, physical].some((file) =>
+      hasConfiguredJsxRuntimeInDirectory(
+        path.dirname(file),
+        searchRoot,
+        omittedRuntimeConfigs,
+        verifiedCompilerConfigs,
+        configuredByDirectory,
+      ),
+    );
+  } catch {
+    return configuredByDirectory
+      ? hasConfiguredJsxRuntimeInDirectory(
+          path.dirname(filename),
+          undefined,
+          undefined,
+          undefined,
+          configuredByDirectory,
+        )
+      : true;
+  }
+};
 
-export const hasConfiguredJsxRuntimeAbove = (directory: string): boolean => {
+export const hasConfiguredJsxRuntimeAbove = (
+  directory: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+): boolean => {
   try {
     const lexicalRoot = path.resolve(directory);
     const roots = new Set([lexicalRoot, fs.realpathSync(lexicalRoot)]);
     return [...roots].some((root) => {
       const parent = path.dirname(root);
-      return parent !== root && hasConfiguredJsxRuntimeInDirectory(parent);
+      return (
+        parent !== root &&
+        (!omittedRuntimeConfigs || !fs.existsSync(path.join(root, ".git"))) &&
+        hasConfiguredJsxRuntimeInDirectory(
+          parent,
+          undefined,
+          omittedRuntimeConfigs,
+          undefined,
+          omittedRuntimeConfigs ? undefined : new Map(),
+        )
+      );
     });
   } catch {
     return true;
@@ -223,7 +291,13 @@ export const captureJsxRuntimeConfigSnapshot = (
     jsxRuntimeConfigRoot === undefined ? undefined : path.resolve(jsxRuntimeConfigRoot);
   return [...directories].sort().map((directory) => ({
     directory,
-    stock: !hasConfiguredJsxRuntimeInDirectory(directory, configuredByDirectory, searchRoot),
+    stock: !hasConfiguredJsxRuntimeInDirectory(
+      directory,
+      searchRoot,
+      undefined,
+      undefined,
+      configuredByDirectory,
+    ),
   }));
 };
 
@@ -231,7 +305,13 @@ export const isCurrentJsxRuntimeConfigSnapshot = (snapshot: JsxRuntimeConfigSnap
   const configuredByDirectory = new Map<string, boolean>();
   return snapshot.every(
     ({ directory, stock }) =>
-      hasConfiguredJsxRuntimeInDirectory(directory, configuredByDirectory) !== stock,
+      hasConfiguredJsxRuntimeInDirectory(
+        directory,
+        undefined,
+        undefined,
+        undefined,
+        configuredByDirectory,
+      ) !== stock,
   );
 };
 

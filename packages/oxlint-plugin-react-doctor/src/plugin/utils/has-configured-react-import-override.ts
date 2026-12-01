@@ -11,7 +11,17 @@ import {
   findNearestPackageDirectory,
   readPackageManifest,
 } from "./read-nearest-package-manifest.js";
+import { isPathInside } from "./is-path-inside.js";
 import { hasConfiguredTsconfigImportResolution } from "./resolve-tsconfig-alias.js";
+
+export const UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME = ".react-doctor-unverified-react-import";
+export const REACT_IMPORT_SNAPSHOT_COMPILER_NAMES = [
+  "tsconfig.json",
+  "tsconfig.base.json",
+  "jsconfig.json",
+] as const;
+export const getUnverifiedReactCompilerSnapshotFilename = (compilerName: string): string =>
+  `${UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME}.${compilerName}`;
 
 const VITE_CONFIG_FILENAMES = FAST_REFRESH_CONFIG_FILENAMES.filter((name) =>
   name.startsWith("vite."),
@@ -55,6 +65,7 @@ const hasWorkspaceOverrides = (directory: string, checkPatches: boolean): boolea
 const hasManifestOverride = (directory: string, additionalSource?: string): boolean => {
   const manifest = readPackageManifest(directory);
   const pnpm = manifest?.pnpm;
+  const alias = manifest?.alias;
   const checkSelfReference = additionalSource !== undefined;
   const packageNames = additionalSource === "react-dom/client" ? ["react", "react-dom"] : ["react"];
   const dependencies = [
@@ -69,6 +80,10 @@ const hasManifestOverride = (directory: string, additionalSource?: string): bool
       packageNames.includes(manifest.name) &&
       manifest.exports !== undefined) ||
     [manifest?.browser, manifest?.overrides, manifest?.resolutions].some(isNonemptyMap) ||
+    (checkSelfReference &&
+      typeof alias === "object" &&
+      alias !== null &&
+      ["react", additionalSource].some((name) => Object.hasOwn(alias, name))) ||
     (additionalSource === "react" &&
       [manifest?.alias, manifest?.babel, manifest?.source].some(isNonemptyMap)) ||
     (typeof pnpm === "object" &&
@@ -94,14 +109,14 @@ const hasManifestOverride = (directory: string, additionalSource?: string): bool
   );
 };
 
-export const hasConfiguredReactImportOverride = (
-  filename: string | undefined,
+const hasConfiguredReactImportOverrideInDirectory = (
+  initialDirectory: string,
   additionalSource?: string,
+  configurationRoot?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  verifiedCompilerConfigs?: ReadonlySet<string>,
   checkJsxFactory = false,
 ): boolean => {
-  if (!filename || !path.isAbsolute(filename)) return false;
-  const packageDirectory = findNearestPackageDirectory(filename);
-  if (!packageDirectory) return false;
   // HACK: a Vite config may replace React through its resolver without changing the import.
   const configFilenames =
     additionalSource === "react"
@@ -109,26 +124,51 @@ export const hasConfiguredReactImportOverride = (
       : additionalSource
         ? RUNTIME_BUILD_CONFIG_FILENAMES
         : VITE_CONFIG_FILENAMES;
-  let directory = additionalSource === undefined ? packageDirectory : path.dirname(filename);
+  let directory = initialDirectory;
   while (true) {
+    const unverifiedSnapshot = path.join(directory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME);
+    if (additionalSource === "react") {
+      recordExistenceProbe(unverifiedSnapshot);
+      if (fs.existsSync(unverifiedSnapshot)) return true;
+      if (configurationRoot !== undefined) {
+        for (const name of REACT_IMPORT_SNAPSHOT_COMPILER_NAMES) {
+          if (verifiedCompilerConfigs?.has(path.join(directory, name))) continue;
+          const marker = path.join(directory, getUnverifiedReactCompilerSnapshotFilename(name));
+          recordExistenceProbe(marker);
+          if (fs.existsSync(marker)) return true;
+        }
+      }
+    }
     if (
-      hasConfiguredTsconfigImportResolution(directory, "react", checkJsxFactory) ||
+      hasConfiguredTsconfigImportResolution(
+        directory,
+        "react",
+        omittedRuntimeConfigs,
+        verifiedCompilerConfigs,
+        checkJsxFactory,
+      ) ||
       (checkJsxFactory &&
         (hasConfiguredTsconfigImportResolution(directory, "react/jsx-runtime") ||
           hasConfiguredTsconfigImportResolution(directory, "react/jsx-dev-runtime"))) ||
       (additionalSource !== undefined &&
         additionalSource !== "react" &&
-        hasConfiguredTsconfigImportResolution(directory, additionalSource)) ||
+        hasConfiguredTsconfigImportResolution(
+          directory,
+          additionalSource,
+          omittedRuntimeConfigs,
+        )) ||
       hasManifestOverride(directory, additionalSource) ||
       hasWorkspaceOverrides(directory, additionalSource !== undefined) ||
       configFilenames.some((name) => {
         const configPath = path.join(directory, name);
+        if (omittedRuntimeConfigs?.has(configPath)) return false;
         recordExistenceProbe(configPath);
         return fs.existsSync(configPath);
       })
     ) {
       return true;
     }
+    if (directory === configurationRoot) return false;
     const parent = path.dirname(directory);
     if (parent === directory) return false;
     const repositoryBoundary = path.join(directory, ".git");
@@ -138,8 +178,62 @@ export const hasConfiguredReactImportOverride = (
   }
 };
 
+export const hasConfiguredReactImportOverride = (
+  filename: string | undefined,
+  additionalSource?: string,
+  configurationRoot?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+  verifiedCompilerConfigs?: ReadonlySet<string>,
+  checkJsxFactory = false,
+): boolean => {
+  if (!filename || !path.isAbsolute(filename)) return false;
+  const sourceDirectory = path.dirname(filename);
+  if (additionalSource === "react") {
+    if (configurationRoot && !isPathInside(sourceDirectory, configurationRoot)) return true;
+    return hasConfiguredReactImportOverrideInDirectory(
+      sourceDirectory,
+      additionalSource,
+      configurationRoot,
+      omittedRuntimeConfigs,
+      verifiedCompilerConfigs,
+      checkJsxFactory,
+    );
+  }
+  const packageDirectory = findNearestPackageDirectory(filename);
+  if (!packageDirectory) return false;
+  return hasConfiguredReactImportOverrideInDirectory(
+    additionalSource === undefined ? packageDirectory : sourceDirectory,
+    additionalSource,
+  );
+};
+
+export const hasConfiguredReactImportOverrideAbove = (
+  directory: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+): boolean => {
+  try {
+    const lexicalRoot = path.resolve(directory);
+    const roots = new Set([lexicalRoot, fs.realpathSync.native(lexicalRoot)]);
+    return [...roots].some((root) => {
+      const parent = path.dirname(root);
+      return (
+        parent !== root &&
+        !fs.existsSync(path.join(root, ".git")) &&
+        hasConfiguredReactImportOverrideInDirectory(
+          parent,
+          "react",
+          undefined,
+          omittedRuntimeConfigs,
+        )
+      );
+    });
+  } catch {
+    return true;
+  }
+};
+
 export const hasConfiguredReactJsxOverride = (filename: string | undefined): boolean =>
-  hasConfiguredReactImportOverride(filename, "react", true);
+  hasConfiguredReactImportOverride(filename, "react", undefined, undefined, undefined, true);
 
 export const mayUseConciseObserverCleanup = (sourceText: string): boolean =>
   (sourceText.includes("MutationObserver") && sourceText.includes("ResizeObserver")) ||

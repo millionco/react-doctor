@@ -34,8 +34,31 @@ export {
   REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
   RUNTIME_BUILD_CONFIG_FILENAMES,
 } from "./plugin/constants/fast-refresh.js";
+export {
+  getUnverifiedReactCompilerSnapshotFilename,
+  hasConfiguredReactImportOverrideAbove,
+  REACT_IMPORT_SNAPSHOT_COMPILER_NAMES,
+  UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
+} from "./plugin/utils/has-configured-react-import-override.js";
+export {
+  captureReactStateProviderSnapshot,
+  isCurrentReactStateProviderSnapshot,
+  mayUseReactStateProvider,
+  hasNamedReactCallbackRefImports,
+  REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
+  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
+  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  type ReactStateProviderScope,
+  type ReactStateProviderSnapshot,
+} from "./plugin/utils/react-state-provider-snapshot.js";
+export {
+  hasAlternateInstalledReactProvider,
+  hasStockInstalledReactJsxRuntime,
+} from "./plugin/utils/has-alternate-installed-react-provider.js";
+export { getSelectedJsxConfigExtendsPaths } from "./plugin/utils/resolve-tsconfig-alias.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
+  JSX_BUILD_CONFIG_FILENAMES,
   JSX_RUNTIME_CONFIG_FILENAMES,
   JSX_COMPILER_MANIFEST_FILENAME,
   UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,

@@ -15,6 +15,8 @@ import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-
 import { isCachedAsyncResultIdentityStamp } from "./utils/is-cached-async-result-identity-stamp.js";
 import { isMatchedSdkStateSnapshot } from "./utils/is-matched-sdk-state-snapshot.js";
 
+import { isCommittedModeValueHold } from "./utils/is-committed-mode-value-hold.js";
+
 const getStateName = (stateDeclarator: EsTreeNode): string => {
   if (!isNodeOfType(stateDeclarator, "VariableDeclarator")) return "<state>";
   if (!isNodeOfType(stateDeclarator.id, "ArrayPattern")) return "<state>";
@@ -95,6 +97,8 @@ export const noDerivedState = defineRule({
           ) {
             continue;
           }
+          if (isCommittedModeValueHold(context, node, fact.callExpression, fact.stateDeclarator))
+            continue;
           if (
             hasUserInputSetterWriter(analysis, context, fact.setterReference, node, false, {
               nativeEventWitnessOnly: true,

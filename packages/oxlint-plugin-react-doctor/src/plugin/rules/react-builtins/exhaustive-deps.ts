@@ -88,6 +88,7 @@ import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-gu
 import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import { getCoveredWindowListenerCaptures } from "./exhaustive-deps-window-listener-captures.js";
+import { resolveDeclaredEffectAliasSource } from "./exhaustive-deps-declared-effect-alias.js";
 import {
   type CoveredLookupEffect,
   getCoveredLookupEffect,
@@ -852,8 +853,12 @@ const collectCaptureDepKeys = (
   projectedBooleanMemoTest?: EsTreeNode,
   coveredWindowListenerCaptures?: ReadonlyMap<SymbolDescriptor, ReadonlySet<string>>,
   coveredLookupEffect?: CoveredLookupEffect,
+  declaredAliasSymbols?: ReadonlySet<SymbolDescriptor>,
 ): CaptureCollection => {
   const keys = new Set<string>();
+  const projectedAliases = declaredAliasSymbols
+    ? new Map<SymbolDescriptor, SymbolDescriptor | null>()
+    : null;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -943,6 +948,35 @@ const collectCaptureDepKeys = (
     ) {
       stableCapturedNames.add(depKey);
       continue;
+    }
+    if (
+      hookCall &&
+      declaredAliasSymbols &&
+      projectedAliases &&
+      depKey.startsWith(`${symbol.name}.`)
+    ) {
+      if (!projectedAliases.has(symbol)) {
+        const aliasAlreadyDeclared = [...(declaredKeys ?? [])].some(
+          (key) => key === symbol.name || key.startsWith(`${symbol.name}.`),
+        );
+        projectedAliases.set(
+          symbol,
+          aliasAlreadyDeclared
+            ? null
+            : resolveDeclaredEffectAliasSource(
+                symbol,
+                callback,
+                hookCall,
+                declaredAliasSymbols,
+                scopes,
+              ),
+        );
+      }
+      const source = projectedAliases.get(symbol);
+      if (source) {
+        keys.add(source.name);
+        continue;
+      }
     }
     if (depKey === symbol.name) {
       if (declaredExactBindingKeys?.has(depKey)) {
@@ -3300,6 +3334,14 @@ If the missing value is recreated every render, move it inside the hook or stabi
             : undefined;
         const declaredKeys = new Set<string>();
         const declaredExactBindingKeys = new Set<string>();
+        const declaredAliasSymbols =
+          hookName === "useEffect" &&
+          depsArgument.elements.every(
+            (element) => element && !isNodeOfType(element, "SpreadElement"),
+          ) &&
+          isReactApiCall(node, hookName, context.scopes, { resolveNamedAliases: true })
+            ? new Set<SymbolDescriptor>()
+            : null;
         const declaredKeyToReportNode = new Map<string, EsTreeNode>();
         const seenDeclaredKeys = new Set<string>();
         let didReportRefCurrentDep = false;
@@ -3374,7 +3416,13 @@ If the missing value is recreated every render, move it inside the hook or stabi
           }
           seenDeclaredKeys.add(key);
           declaredKeys.add(key);
-          if (isNodeOfType(stripped, "Identifier")) declaredExactBindingKeys.add(key);
+          if (isNodeOfType(stripped, "Identifier")) {
+            declaredExactBindingKeys.add(key);
+            if (declaredAliasSymbols) {
+              const symbol = context.scopes.symbolFor(stripped);
+              if (symbol) declaredAliasSymbols.add(symbol);
+            }
+          }
           declaredKeyToReportNode.set(key, elementNode);
         }
         const {
@@ -3406,6 +3454,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
                 context.scopes,
               )
             : undefined,
+          declaredAliasSymbols ?? undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

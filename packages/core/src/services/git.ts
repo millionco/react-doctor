@@ -259,6 +259,11 @@ export class Git extends Context.Service<
     readonly stagedFilePaths: (
       directory: string,
     ) => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
+    /** Paths present in the index, or in the selected commit when a ref is given. */
+    readonly snapshotFilePaths: (
+      directory: string,
+      ref?: string,
+    ) => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
     /** `git show :<path>` contents; `null` when the file isn't in the index. */
     readonly showStagedContent: (
       directory: string,
@@ -934,6 +939,19 @@ export class Git extends Context.Service<
               return splitNullSeparated(result.stdout);
             }),
           ),
+        snapshotFilePaths: (directory, ref) => {
+          if (ref !== undefined && !isSafeGitRevision(ref)) return Effect.succeed(null);
+          const args =
+            ref === undefined
+              ? ["ls-files", "--cached", "-z"]
+              : ["ls-tree", "-r", "-z", "--name-only", ref];
+          return runGit(directory, args).pipe(
+            Effect.map((result) =>
+              result.status === 0 ? splitNullSeparated(result.stdout) : null,
+            ),
+            Effect.withSpan("Git.snapshotFilePaths"),
+          );
+        },
         showStagedContent: (directory, relativePath, options) =>
           runCommand({
             command: "git",
@@ -1072,6 +1090,8 @@ export class Git extends Context.Service<
         baselineDiffPlan: () => Effect.succeed(snapshot.baselineDiffPlan ?? null),
         diffSelection: () => Effect.succeed(snapshot.diffSelection ?? null),
         stagedFilePaths: () => Effect.succeed(snapshot.stagedFiles ?? []),
+        snapshotFilePaths: (_directory, ref) =>
+          Effect.succeed(ref === undefined ? [...(snapshot.stagedContent?.keys() ?? [])] : null),
         showStagedContent: (_directory, relativePath) =>
           Effect.succeed(snapshot.stagedContent?.get(relativePath) ?? null),
         showRefContent: ({ ref, relativePath }) =>

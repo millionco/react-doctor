@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import path from "node:path";
-import { CONFIG_FINGERPRINT_FILENAMES } from "../constants.js";
+import { CONFIG_FINGERPRINT_FILENAMES } from "../runners/oxlint/constants.js";
 import { hashFileContents } from "./hash-file-contents.js";
 
 // Content-hashed (not stat-fingerprinted) so the fingerprint survives a fresh

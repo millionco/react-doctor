@@ -36,10 +36,14 @@ export const materializeBaselineFiles = (input: {
       const untrackedFiles = diffPlan?.untrackedFiles ?? [];
       if (baseFiles === undefined || headFiles === undefined) return null;
       const files = [...new Set([...input.files, ...baseFiles])];
+      const providerPaths = yield* git
+        .snapshotFilePaths(input.directory, input.ref)
+        .pipe(Effect.orElseSucceed(() => null));
       const tree = yield* materializeSourceTree({
         directory: input.directory,
         files,
         tempDirectory: input.tempDirectory,
+        snapshotConfigPaths: providerPaths ?? undefined,
         readContent: (relativePath) =>
           git
             .showRefContent({

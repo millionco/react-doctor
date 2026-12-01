@@ -7,8 +7,10 @@ export const getProjectRelativeFilename = (filename: string, rootDirectory?: str
   const normalizedFilename = normalizeFilename(filename);
   if (!rootDirectory) return normalizedFilename;
 
-  const normalizedRootDirectory = normalizeFilename(rootDirectory).replace(/\/+$/, "");
-  const rootDirectoryPrefix = `${normalizedRootDirectory}/`;
+  const normalizedRootDirectory = normalizeFilename(rootDirectory);
+  let rootDirectoryEnd = normalizedRootDirectory.length;
+  while (normalizedRootDirectory[rootDirectoryEnd - 1] === "/") rootDirectoryEnd--;
+  const rootDirectoryPrefix = `${normalizedRootDirectory.slice(0, rootDirectoryEnd)}/`;
   if (!normalizedFilename.startsWith(rootDirectoryPrefix)) return normalizedFilename;
 
   return normalizedFilename.slice(rootDirectoryPrefix.length);

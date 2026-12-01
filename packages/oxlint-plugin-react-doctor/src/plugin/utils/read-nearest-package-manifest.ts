@@ -27,6 +27,7 @@ export interface PackageManifest {
   overrides?: unknown;
   resolutions?: unknown;
   pnpm?: unknown;
+  engines?: Record<string, unknown>;
   private?: unknown;
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;

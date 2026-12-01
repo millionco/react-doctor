@@ -31,6 +31,7 @@ interface CompleteScanResultCacheInput {
   readonly scanMode: RenderAndRecordScanInput["scanMode"];
   readonly baselineDegraded: boolean;
   readonly hasUnfingerprintableBaseLintInput: boolean;
+  readonly hasProviderSensitiveBaseLint?: boolean;
   readonly cacheStats: Partial<InspectExecutionCacheStats>;
 }
 
@@ -86,7 +87,9 @@ export const createScanResultCacheLifecycle = async (
         scanResultCache !== null &&
         shouldStoreScanPayload(completion.payload) &&
         !completion.baselineDegraded &&
-        !completion.hasUnfingerprintableBaseLintInput
+        !completion.hasUnfingerprintableBaseLintInput &&
+        // The live head closure does not attest the provider used by a selected base.
+        !completion.hasProviderSensitiveBaseLint
       ) {
         scanResultCache.store(cacheKey, completion.payload);
       }

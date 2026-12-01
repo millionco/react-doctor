@@ -1,4 +1,9 @@
+import {
+  createCrossFileClosureSnapshot,
+  isCurrentCrossFileClosureSnapshot,
+} from "./cross-file-closure-snapshot.js";
 import crypto from "node:crypto";
+import { isCurrentReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -36,6 +41,8 @@ import type { ResolvedInspectOptions } from "../../inspect-options.js";
 
 export { shouldStoreScanPayload } from "./scan-result-cache-payload.js";
 export type { CachedScanPayload } from "./scan-result-cache-payload.js";
+
+const BASELINE_PROVIDER_CLOSURE_VERSION = 1;
 
 interface PersistedScanResultCacheEntry {
   readonly key: string;
@@ -461,7 +468,12 @@ export const resolveScanResultToolchainFingerprint = (
 export const buildScanResultCacheKey = async (
   input: ScanResultCacheKeyInput,
 ): Promise<string | null> => {
-  if (isCacheGloballyDisabled() || input.options.baselineReport) return null;
+  if (
+    isCacheGloballyDisabled() ||
+    input.options.baselineReport ||
+    input.options.reactStateProviderScope
+  )
+    return null;
   if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(
@@ -515,6 +527,9 @@ export const buildScanResultCacheKey = async (
       // lookup at the same commit.
       lintBatchOrdering: resolveLintBatchOrdering(),
       baselineRef: input.options.baseline?.ref,
+      baselineProviderClosureVersion: input.options.baseline
+        ? BASELINE_PROVIDER_CLOSURE_VERSION
+        : undefined,
       // `null` (not a `lines` scope) and an omitted field hash identically, so a
       // non-lines lookup matches a non-lines store; only real ranges shift the key.
       changedLineRanges: input.options.changedLineRanges ?? undefined,
@@ -611,10 +626,21 @@ export const createScanResultCache = (
       ) {
         return null;
       }
-      return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
+      if (
+        computeObserverProviderFingerprint(entry.observerProviderDirectories) !==
         entry.observerProviderFingerprint
-        ? payload
-        : null;
+      ) {
+        return null;
+      }
+      if (
+        !payload.reactStateProviderSnapshot ||
+        !isCurrentReactStateProviderSnapshot(payload.reactStateProviderSnapshot) ||
+        !payload.crossFileClosureSnapshot ||
+        !isCurrentCrossFileClosureSnapshot(payload.crossFileClosureSnapshot)
+      ) {
+        return null;
+      }
+      return payload;
     },
     store: (key, payload) => {
       if (
@@ -631,6 +657,11 @@ export const createScanResultCache = (
       if (mirroredLoadingProviderStamp === null) return;
       const observerProviderDirectories = collectObserverProviderDirectories(payload);
       if (observerProviderDirectories === null) return;
+      const crossFileClosureSnapshot = createCrossFileClosureSnapshot(
+        projectDirectory,
+        payload.analyzedFiles ?? payload.scannedFilePaths,
+      );
+      if (crossFileClosureSnapshot === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
@@ -639,7 +670,12 @@ export const createScanResultCache = (
         observerProviderFingerprint: computeObserverProviderFingerprint(
           observerProviderDirectories,
         ),
-        payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
+        payload: {
+          ...payload,
+          manifestContentHash: resolveManifestContentHash(projectDirectory),
+          crossFileClosureSnapshot,
+          reactStateProviderSnapshot: payload.reactStateProviderSnapshot ?? [],
+        },
       });
       persist();
     },

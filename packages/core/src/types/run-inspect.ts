@@ -1,3 +1,7 @@
+import type {
+  ReactStateProviderScope,
+  ReactStateProviderSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import type * as Effect from "effect/Effect";
 import type { OxlintUnavailable, ReactDoctorErrorReason } from "../errors.js";
 import type { DiagnosticSurface, ReactDoctorConfig } from "./config.js";
@@ -10,6 +14,7 @@ export interface InspectInput {
   readonly directory: string;
   readonly precomputedSourceFileCount?: number;
   readonly precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  readonly reactStateProviderScope?: ReactStateProviderScope;
   readonly includePaths: ReadonlyArray<string>;
   readonly maintainabilityFocusPaths?: ReadonlyArray<string>;
   readonly changedLineRanges?: ReadonlyArray<ChangedFileLineRanges>;
@@ -196,6 +201,7 @@ export interface InspectOutput {
 
 /** Hooks the caller participates in without owning the orchestration. */
 export interface InspectHooks<HooksR = never> {
+  readonly onReactStateProviderSnapshot?: (snapshot: ReactStateProviderSnapshot) => void;
   readonly beforeLint?: (project: ProjectInfo) => Effect.Effect<void, never, HooksR>;
   readonly afterLint?: (didFail: boolean) => Effect.Effect<void, never, HooksR>;
 }

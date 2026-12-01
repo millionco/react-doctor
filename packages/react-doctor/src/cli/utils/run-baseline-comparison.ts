@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Console from "effect/Console";
@@ -42,6 +42,7 @@ export interface BaselineComparison {
   readonly hasUnfingerprintableLintInput: boolean;
   readonly displayDiagnostics: ReadonlyArray<Diagnostic>;
   readonly baselineDelta: NonNullable<InspectResult["baselineDelta"]>;
+  readonly hasProviderSensitiveBaseLint: boolean;
 }
 
 export interface RunBaselineComparisonInput {
@@ -113,7 +114,9 @@ export const runBaselineComparison = async (
       throw error;
     }
   }
-  const temporaryDirectory = mkdtempSync(path.join(tmpdir(), BASELINE_FILES_TEMP_DIR_PREFIX));
+  const temporaryDirectory = mkdtempSync(
+    path.join(realpathSync(tmpdir()), BASELINE_FILES_TEMP_DIR_PREFIX),
+  );
   const snapshot = await materializeBaselineFiles({
     directory: input.directory,
     ref: input.baselineRef,
@@ -210,6 +213,7 @@ export const runBaselineComparison = async (
     const baseProgram = runInspectEffect(
       {
         directory: snapshot.tempDirectory,
+        reactStateProviderScope: snapshot.reactStateProviderScope,
         includePaths: baseIncludePaths,
         maintainabilityFocusPaths,
         customRulesOnly: input.options.customRulesOnly,
@@ -278,6 +282,13 @@ export const runBaselineComparison = async (
       hasUnfingerprintableLintInput:
         input.options.lint &&
         hasUnfingerprintableStencilLintInput(snapshot.tempDirectory, materializedLintPaths),
+      hasProviderSensitiveBaseLint:
+        input.options.lint &&
+        Boolean(
+          snapshot.reactProviderCandidateFiles?.some((filename) =>
+            baselineLintPaths.has(toForwardSlashes(filename)),
+          ),
+        ),
       displayDiagnostics: diagnosticDelta.newDiagnostics,
       baselineDelta: {
         baseRef: input.baselineRef,

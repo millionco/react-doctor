@@ -87,4 +87,43 @@ describe("materializeSourceTree", () => {
       fs.rmSync(snapshotParent, { recursive: true, force: true });
     }
   });
+
+  it("preserves the nearest installed React providers for materialized source", async () => {
+    const project = path.join(directory, "packages", "app");
+    const hoistedReact = path.join(directory, "node_modules", "react");
+    const nestedDom = path.join(project, "src", "node_modules", "react-dom");
+    fs.mkdirSync(hoistedReact, { recursive: true });
+    fs.mkdirSync(nestedDom, { recursive: true });
+    fs.writeFileSync(path.join(hoistedReact, "index.js"), "react provider");
+    fs.writeFileSync(path.join(nestedDom, "client.js"), "renderer provider");
+    const nextConfig = path.join("src", "next.config.mjs");
+    const nextConfigSource = "export default {};\n";
+    fs.writeFileSync(path.join(project, nextConfig), nextConfigSource);
+
+    const snapshot = await Effect.runPromise(
+      materializeSourceTree({
+        directory: project,
+        files: ["src/app.tsx"],
+        tempDirectory,
+        readContent: () => Effect.succeed("export const App = () => null;\n"),
+      }),
+    );
+
+    expect(fs.readFileSync(path.join(tempDirectory, "src", "app.tsx"), "utf8")).toBe(
+      "export const App = () => null;\n",
+    );
+    expect(
+      fs.readFileSync(path.join(tempDirectory, "node_modules", "react", "index.js"), "utf8"),
+    ).toBe("react provider");
+    expect(
+      fs.readFileSync(
+        path.join(tempDirectory, "src", "node_modules", "react-dom", "client.js"),
+        "utf8",
+      ),
+    ).toBe("renderer provider");
+    expect(fs.readFileSync(path.join(tempDirectory, nextConfig), "utf8")).toBe(nextConfigSource);
+    snapshot.cleanup();
+    expect(fs.existsSync(path.join(hoistedReact, "index.js"))).toBe(true);
+    expect(fs.existsSync(path.join(nestedDom, "client.js"))).toBe(true);
+  });
 });

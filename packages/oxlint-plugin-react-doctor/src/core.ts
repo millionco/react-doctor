@@ -32,6 +32,7 @@ export {
   UNBOUNDED_CROSS_FILE_RULE_IDS,
   collectCrossFileDependencyProbes,
 } from "./plugin/cross-file-dependencies.js";
+export { hasAlternateReactHookProvider } from "./plugin/utils/has-alternate-installed-react-provider.js";
 export type { CrossFileProbeTrace } from "./plugin/utils/cross-file-probe-recorder.js";
 export { reactDoctorScanRules as REACT_DOCTOR_SCAN_RULES } from "./plugin/security-scan-rule-registry.js";
 export { resetFilesystemCaches as resetManifestCaches } from "./plugin/utils/reset-filesystem-caches.js";

@@ -32,6 +32,7 @@ import { hasOrdinaryReactResolution } from "./utils/has-ordinary-react-resolutio
 import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/has-ordinary-vite-react-provider.js";
 import { getContextTimeoutCallback } from "./utils/get-context-timeout-callback.js";
 import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
+import { collectNativeEventWriterHostDependencies } from "./rules/state-and-effects/utils/is-native-event-writer-host.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
   getServiceHookFieldName,
@@ -368,8 +369,13 @@ const collectEffectInputProviderDependencies: CrossFileDependencyCollector = (in
   collectImportedInputProviderDependencies(input);
 };
 
-const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) => {
+const collectDerivedStateEffectDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectInputProviderDependencies(input);
+  collectNativeEventWriterHostDependencies(input.getProgram(), input.absoluteFilePath);
+};
+
+const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) => {
+  collectDerivedStateEffectDependencies(input);
   if (flattenImportEntries(input.staticImports).some((entry) => entry.source === "twilio-video")) {
     hasSupportedTwilioVideoSnapshotApi(input.absoluteFilePath);
   }
@@ -1169,7 +1175,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],
     ["no-derived-state", collectDerivedStateDependencies],
     ["no-derived-useState", (input) => collectFunctionExportDependencies(input, 0)],
-    ["no-derived-state-effect", collectEffectInputProviderDependencies],
+    ["no-derived-state-effect", collectDerivedStateEffectDependencies],
     ["no-event-handler", collectEffectInputProviderDependencies],
     ["no-initialize-state", collectEffectInputProviderDependencies],
     ["no-reset-all-state-on-prop-change", collectNativeIframeReadinessDependencies],

@@ -426,11 +426,12 @@ export const hasClosedReturnedSetDisposer = (method: EsTreeNode, context: RuleCo
     method.params.length !== 1 ||
     !isNodeOfType(method.params[0], "Identifier") ||
     !isNodeOfType(method.body, "BlockStatement") ||
-    method.body.body.length !== 2
+    (method.body.body.length !== 2 && method.body.body.length !== 3)
   ) {
     return false;
   }
-  const [added, returned] = method.body.body;
+  const [added, afterAdd, terminalReturn] = method.body.body;
+  const returned = terminalReturn ?? afterAdd;
   if (
     !isNodeOfType(added, "ExpressionStatement") ||
     !isNodeOfType(returned, "ReturnStatement") ||
@@ -449,7 +450,35 @@ export const hasClosedReturnedSetDisposer = (method: EsTreeNode, context: RuleCo
   ) {
     return false;
   }
-  const disposer = stripParenExpression(property.value);
+  let disposer = stripParenExpression(property.value);
+  if (terminalReturn) {
+    if (
+      !isNodeOfType(afterAdd, "VariableDeclaration") ||
+      afterAdd.kind !== "const" ||
+      afterAdd.declarations.length !== 1 ||
+      !isNodeOfType(disposer, "Identifier")
+    ) {
+      return false;
+    }
+    const { scopes } = context;
+    const binding = scopes.symbolFor(disposer);
+    const initializer = binding && getDirectConstInitializer(binding);
+    const shorthandKey = property.shorthand ? property.key : null;
+    if (
+      !binding ||
+      binding.declarationNode !== afterAdd.declarations[0] ||
+      !initializer ||
+      scopes.referenceFor(disposer)?.flag !== "read" ||
+      binding.references.some(
+        ({ identifier, flag }) =>
+          flag !== "read" || (identifier !== disposer && identifier !== shorthandKey),
+      ) ||
+      !hasCompleteSymbolReferences(binding, scopes.rootScope.node, scopes)
+    ) {
+      return false;
+    }
+    disposer = stripParenExpression(initializer);
+  }
   if (
     !isNodeOfType(disposer, "ArrowFunctionExpression") ||
     disposer.async ||

@@ -8398,14 +8398,46 @@ const hasClosedObserverReactImports = (context: RuleContext): boolean => {
   return closed;
 };
 
-const isPrivateIntrinsicChildrenObservation = (
+const isObserverAttributeLiteral = (expression: EsTreeNode): boolean => {
+  const value = stripParenExpression(expression);
+  return (
+    isNodeOfType(value, "Literal") &&
+    (value.value === null ||
+      typeof value.value === "string" ||
+      typeof value.value === "number" ||
+      typeof value.value === "boolean")
+  );
+};
+
+const hasInlineDataAttributeProperties = (argument: EsTreeNode): boolean => {
+  const expression = stripParenExpression(argument);
+  return (
+    isNodeOfType(expression, "ObjectExpression") &&
+    expression.properties.every((property) => {
+      if (
+        !isNodeOfType(property, "Property") ||
+        property.kind !== "init" ||
+        property.method ||
+        !getStaticPropertyKeyName(property)?.startsWith("data-")
+      )
+        return false;
+      return isObserverAttributeLiteral(property.value);
+    })
+  );
+};
+
+interface PrivateIntrinsicChildrenObservation {
+  hasSpread: boolean;
+  refInitializer: EsTreeNodeOfType<"CallExpression">;
+}
+
+const getPrivateIntrinsicChildrenObservation = (
   helper: EsTreeNode,
   observe: EsTreeNode,
   trigger: EsTreeNode,
   effect: EsTreeNode,
   context: RuleContext,
-  requireNamedReactRef: boolean,
-): boolean => {
+): PrivateIntrinsicChildrenObservation | null => {
   if (
     !isFunctionLike(helper) ||
     helper.async ||
@@ -8413,10 +8445,10 @@ const isPrivateIntrinsicChildrenObservation = (
     helper.params.length !== 0 ||
     !isNodeOfType(helper.body, "BlockStatement")
   )
-    return false;
+    return null;
   const [loop] = helper.body.body;
   if (helper.body.body.length !== 1 || !isNodeOfType(loop, "ForOfStatement") || loop.await)
-    return false;
+    return null;
   const loopBody =
     isNodeOfType(loop.body, "BlockStatement") && loop.body.body.length === 1
       ? loop.body.body[0]
@@ -8435,7 +8467,7 @@ const isPrivateIntrinsicChildrenObservation = (
     loop.right.property.name !== "children" ||
     !isNodeOfType(loop.right.object, "Identifier")
   )
-    return false;
+    return null;
   const [iterationBinding] = loop.left.declarations;
   const child = observe.arguments[0];
   if (
@@ -8443,9 +8475,9 @@ const isPrivateIntrinsicChildrenObservation = (
     !isNodeOfType(iterationBinding.id, "Identifier") ||
     !isNodeOfType(child, "Identifier")
   )
-    return false;
+    return null;
   const iterationSymbol = context.scopes.symbolFor(iterationBinding.id);
-  if (!iterationSymbol || context.scopes.symbolFor(child)?.id !== iterationSymbol.id) return false;
+  if (!iterationSymbol || context.scopes.symbolFor(child)?.id !== iterationSymbol.id) return null;
   const element = context.scopes.symbolFor(loop.right.object);
   if (
     element?.kind !== "const" ||
@@ -8458,7 +8490,7 @@ const isPrivateIntrinsicChildrenObservation = (
     !isNodeOfType(trigger.arguments[0], "Identifier") ||
     context.scopes.symbolFor(trigger.arguments[0])?.id !== element.id
   )
-    return false;
+    return null;
   // Keep the DOM value local so an opaque caller cannot replace its children getter.
   if (
     !element.references.every(({ identifier, flag }) => {
@@ -8471,7 +8503,7 @@ const isPrivateIntrinsicChildrenObservation = (
       );
     })
   )
-    return false;
+    return null;
   const origin = stripParenExpression(element.initializer);
   const ref = resolveReactRefSymbol(origin, context.scopes);
   if (
@@ -8481,34 +8513,48 @@ const isPrivateIntrinsicChildrenObservation = (
     ref.initializer?.type !== "CallExpression" ||
     ref.initializer.arguments.length !== 1 ||
     !isNodeOfType(ref.initializer.arguments[0], "Literal") ||
-    ref.initializer.arguments[0].value !== null ||
-    (requireNamedReactRef && !isDirectNamedReactApiCall(ref.initializer, "useRef", context))
+    ref.initializer.arguments[0].value !== null
   )
-    return false;
-  return ref.references.every(({ identifier, flag }) => {
-    if (flag !== "read") return false;
-    if (identifier.parent === origin) return true;
-    const expression = identifier.parent;
-    const attribute = expression?.parent;
-    const opening = attribute?.parent;
-    return (
-      isNodeOfType(expression, "JSXExpressionContainer") &&
-      expression.expression === identifier &&
-      isNodeOfType(attribute, "JSXAttribute") &&
-      isNodeOfType(attribute.name, "JSXIdentifier") &&
-      attribute.name.name === "ref" &&
-      isNodeOfType(opening, "JSXOpeningElement") &&
-      isNodeOfType(opening.name, "JSXIdentifier") &&
-      opening.name.name === "div" &&
-      opening.attributes.every(
-        (other) =>
-          isNodeOfType(other, "JSXAttribute") &&
+    return null;
+  const renderedReference = ref.references.find(({ identifier }) => identifier.parent !== origin);
+  if (
+    renderedReference?.flag !== "read" ||
+    !ref.references.some(({ identifier, flag }) => flag === "read" && identifier.parent === origin)
+  )
+    return null;
+  const expression = renderedReference.identifier.parent;
+  const attribute = expression?.parent;
+  const opening = attribute?.parent;
+  if (
+    !isNodeOfType(expression, "JSXExpressionContainer") ||
+    expression.expression !== renderedReference.identifier ||
+    !isNodeOfType(attribute, "JSXAttribute") ||
+    !isNodeOfType(attribute.name, "JSXIdentifier") ||
+    attribute.name.name !== "ref" ||
+    !isNodeOfType(opening, "JSXOpeningElement") ||
+    !isNodeOfType(opening.name, "JSXIdentifier") ||
+    opening.name.name !== "div" ||
+    opening.attributes.at(-1) !== attribute
+  )
+    return null;
+  const hasSpread = opening.attributes.some((other) => isNodeOfType(other, "JSXSpreadAttribute"));
+  if (
+    !opening.attributes.every((other) =>
+      isNodeOfType(other, "JSXSpreadAttribute")
+        ? hasInlineDataAttributeProperties(other.argument)
+        : isNodeOfType(other, "JSXAttribute") &&
           isNodeOfType(other.name, "JSXIdentifier") &&
-          other.name.name !== "is",
-      ) &&
-      opening.attributes.at(-1) === attribute
-    );
-  });
+          other.name.name !== "is" &&
+          (other === attribute ||
+            !hasSpread ||
+            other.value === null ||
+            isObserverAttributeLiteral(other.value) ||
+            (isNodeOfType(other.value, "JSXExpressionContainer") &&
+              isObserverAttributeLiteral(other.value.expression))),
+    )
+  )
+    return null;
+  return { hasSpread, refInitializer: ref.initializer };
 };
 
 const hasOwnedMutationObserverInvocation = (
@@ -8579,20 +8625,15 @@ const hasOwnedMutationObserverInvocation = (
     if (findEnclosingFunction(registration) !== effect) return false;
     trigger = allUsages.find((candidate) => candidate.node === registration);
   }
-  if (
-    !setupStatement ||
-    !trigger ||
-    !triggerCalls ||
-    !isPrivateIntrinsicChildrenObservation(
-      helper,
-      usage.node,
-      trigger.node,
-      effect,
-      context,
-      hasConciseMutationCallback,
-    )
-  )
-    return false;
+  if (!setupStatement || !trigger || !triggerCalls) return false;
+  const observation = getPrivateIntrinsicChildrenObservation(
+    helper,
+    usage.node,
+    trigger.node,
+    effect,
+    context,
+  );
+  if (!observation) return false;
   const resizeCalls = getPrivateNativeObserverCalls(
     resizeObserver,
     "ResizeObserver",
@@ -8610,13 +8651,14 @@ const hasOwnedMutationObserverInvocation = (
     )
   )
     return false;
-  if (hasConciseMutationCallback) {
+  if (hasConciseMutationCallback || observation.hasSpread) {
     const effectArgument = findTransparentExpressionRoot(effect);
     const effectCall = effectArgument.parent;
     if (
       !isNodeOfType(effectCall, "CallExpression") ||
       effectCall.arguments[0] !== effectArgument ||
       !isDirectNamedReactApiCall(effectCall, CLEANUP_EFFECT_HOOK_NAMES, context) ||
+      !isDirectNamedReactApiCall(observation.refInitializer, "useRef", context) ||
       !hasClosedObserverReactImports(context) ||
       hasConfiguredReactJsxOverride(context.filename)
     )

@@ -67,6 +67,7 @@ import {
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
+import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
 import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
@@ -2709,7 +2710,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
             !rootSymbol ||
             !hasDirectIdentifierDeclarator(rootSymbol) ||
             symbolHasStableValue(rootSymbol, context.scopes) ||
-            !isUnstableInitializer(rootSymbol.initializer, context.scopes)
+            !isUnstableInitializer(rootSymbol.initializer, context.scopes) ||
+            (hookName === "useEffect" &&
+              isDiscardedRenderArrayDependency(node, rootSymbol, context.scopes))
           ) {
             continue;
           }

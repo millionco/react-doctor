@@ -80,6 +80,7 @@ import {
 } from "./exhaustive-deps-messages.js";
 import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callback-ref.js";
 import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned-ref.js";
+import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
@@ -850,6 +851,7 @@ const collectCaptureDepKeys = (
   projectedBooleanMemoTest?: EsTreeNode,
   coveredWindowListenerCaptures?: ReadonlyMap<SymbolDescriptor, ReadonlySet<string>>,
   coveredLookupEffect?: CoveredLookupEffect,
+  coveredBooleanGuard?: EsTreeNode,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const stableCapturedNames = new Set<string>();
@@ -861,6 +863,7 @@ const collectCaptureDepKeys = (
     : null;
   for (const reference of closureCaptures(callback, scopes)) {
     if (reference.identifier === projectedBooleanMemoTest) continue;
+    if (reference.identifier === coveredBooleanGuard) continue;
     const symbol = reference.resolvedSymbol;
     if (!symbol) continue;
     if (isRecursiveInitializerCapture(symbol, callback)) continue;
@@ -3359,6 +3362,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
                 depsArgument,
                 context.scopes,
               )
+            : undefined,
+          hookName === "useMemo"
+            ? findDeferredBooleanMemoGuard(node, context.filename, context.scopes)
             : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);

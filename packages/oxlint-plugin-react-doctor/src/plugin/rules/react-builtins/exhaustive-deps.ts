@@ -13,6 +13,7 @@ import { STOCK_VITE8_CALLBACK_PROFILE } from "../../utils/stock-vite8-callback-p
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-path.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
@@ -89,6 +90,7 @@ import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned
 import { resolveDebouncedDependencyCallback } from "./exhaustive-deps-debounced-callback.js";
 import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
 import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
+import { resolveImportedForwarderSourceKeys } from "./exhaustive-deps-imported-forwarder.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
@@ -868,6 +870,7 @@ const collectCaptureDepKeys = (
   privateLiteralReads?: PrivateLiteralReadContext,
   coveredBooleanGuard?: EsTreeNode,
   declaredAliasSymbols?: ReadonlySet<SymbolDescriptor>,
+  declaredImportedForwarderDeps?: ReadonlyMap<string, EsTreeNode>,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const projectedLiterals = privateLiteralReads
@@ -1030,6 +1033,14 @@ const collectCaptureDepKeys = (
       const identitySourceKeys =
         resolveCalledArgumentPropertyKeys(reference, scopes) ??
         resolvePureCalledFunctionSourceKeys(reference, symbol, scopes) ??
+        (declaredImportedForwarderDeps
+          ? resolveImportedForwarderSourceKeys(
+              reference,
+              symbol,
+              scopes,
+              declaredImportedForwarderDeps,
+            )
+          : null) ??
         resolveRenderDerivedMutableSourceKeys(reference, symbol, scopes) ??
         resolveReactiveIdentitySourceKeys(symbol, scopes) ??
         (coveredLookupEffect
@@ -3509,6 +3520,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
             ? findDeferredBooleanMemoGuard(node, context.filename, context.scopes)
             : undefined,
           declaredAliasSymbols ?? undefined,
+          shouldUseCuratedBehavior && isDirectNamedReactHookCall(node, "useEffect", context.scopes)
+            ? declaredKeyToReportNode
+            : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

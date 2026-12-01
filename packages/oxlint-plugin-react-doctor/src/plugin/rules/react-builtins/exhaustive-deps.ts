@@ -87,7 +87,7 @@ import {
 import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callback-ref.js";
 import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned-ref.js";
 import { resolveDebouncedDependencyCallback } from "./exhaustive-deps-debounced-callback.js";
-import { resolvePrivateArrayReadSourceKeys } from "./exhaustive-deps-private-array-read.js";
+import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
 import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
@@ -848,7 +848,7 @@ const findProjectedBooleanMemoTest = (
   return usesDynamicAccess ? undefined : { guard: test, verifiedResult };
 };
 
-interface PrivateArrayReadContext {
+interface PrivateLiteralReadContext {
   readonly hookCall: EsTreeNode;
   readonly declaredSymbols: ReadonlySet<SymbolDescriptor>;
 }
@@ -865,12 +865,12 @@ const collectCaptureDepKeys = (
   projectedBooleanMemoTest?: EsTreeNode,
   coveredWindowListenerCaptures?: ReadonlyMap<SymbolDescriptor, ReadonlySet<string>>,
   coveredLookupEffect?: CoveredLookupEffect,
-  privateArrayReads?: PrivateArrayReadContext,
+  privateLiteralReads?: PrivateLiteralReadContext,
   coveredBooleanGuard?: EsTreeNode,
   declaredAliasSymbols?: ReadonlySet<SymbolDescriptor>,
 ): CaptureCollection => {
   const keys = new Set<string>();
-  const projectedArrays = privateArrayReads
+  const projectedLiterals = privateLiteralReads
     ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
     : null;
   const projectedAliases = declaredAliasSymbols
@@ -968,26 +968,26 @@ const collectCaptureDepKeys = (
       continue;
     }
     if (
-      privateArrayReads &&
-      projectedArrays &&
+      privateLiteralReads &&
+      projectedLiterals &&
       symbol.kind === "const" &&
       !declaredExactBindingKeys?.has(symbol.name)
     ) {
-      if (!projectedArrays.has(symbol)) {
-        projectedArrays.set(
+      if (!projectedLiterals.has(symbol)) {
+        projectedLiterals.set(
           symbol,
           [...(declaredKeys ?? [])].some((key) => key.startsWith(`${symbol.name}.`))
             ? null
-            : resolvePrivateArrayReadSourceKeys(
+            : resolvePrivateLiteralReadSourceKeys(
                 symbol,
                 callback,
-                privateArrayReads.hookCall,
-                privateArrayReads.declaredSymbols,
+                privateLiteralReads.hookCall,
+                privateLiteralReads.declaredSymbols,
                 scopes,
               ),
         );
       }
-      const sourceKeys = projectedArrays.get(symbol);
+      const sourceKeys = projectedLiterals.get(symbol);
       if (sourceKeys) {
         for (const sourceKey of sourceKeys) keys.add(sourceKey);
         continue;

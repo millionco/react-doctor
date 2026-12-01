@@ -41,7 +41,8 @@ import { hasLocalInputSetterRelay } from "./has-local-input-setter-relay.js";
 import { isEventHandlerName } from "./event-handler-reference.js";
 import { getCallExpr } from "./effect/ast.js";
 import type { ProgramAnalysis } from "./effect/get-program-analysis.js";
-import { isGenuineReactHookDeclarator } from "./effect/react.js";
+import { getUseStateDecl, isGenuineReactHookDeclarator } from "./effect/react.js";
+import { hasLocalButtonSetterRelay } from "./has-local-button-setter-relay.js";
 import { isRegisteredIntersectionObserverWriter } from "./is-registered-intersection-observer-writer.js";
 import { isSetterWiredToJsxHandler } from "./is-controlled-prop-mirror.js";
 
@@ -1238,6 +1239,17 @@ export const hasUserInputSetterWriter = (
     }
     if (!nativeEventWitnessOnly && hasLocalInputSetterRelay(identifier, componentFunction, context))
       return true;
+    if (
+      !nativeEventWitnessOnly &&
+      hasLocalButtonSetterRelay(
+        identifier,
+        componentFunction,
+        getUseStateDecl(analysis, reference),
+        context,
+      )
+    ) {
+      return true;
+    }
     const writerFunction = findEnclosingFunction(identifier);
     if (!writerFunction || writerFunction === componentFunction) continue;
     const writerVariable = getImmutableFunctionVariable(

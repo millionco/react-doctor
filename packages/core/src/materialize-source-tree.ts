@@ -11,6 +11,7 @@ import type { ReactDoctorError } from "./errors.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
+import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
 
 export interface MaterializedTree {
   readonly tempDirectory: string;
@@ -111,6 +112,11 @@ export const materializeSourceTree = (input: {
           LINT_LINGUIST_FILENAME,
         ]);
       }
+      materializeReactProviderLinks(
+        sourceDirectory,
+        resolvedTempDirectory,
+        new Set([...projectDirectories, ...resolutionDirectories]),
+      );
     });
     return {
       tempDirectory: input.tempDirectory,

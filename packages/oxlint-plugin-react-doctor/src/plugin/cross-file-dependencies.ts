@@ -14,6 +14,7 @@ import { isTypedReduxStoreFactoryInitialization } from "./rules/state-and-effect
 import { resolveReactRefSymbol } from "./utils/react-ref-origin.js";
 import { hasOrdinaryReactResolution } from "./utils/has-ordinary-react-resolution.js";
 import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/has-ordinary-vite-react-provider.js";
+import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
   readNearestPackageManifest,
@@ -1117,6 +1118,31 @@ export const collectCrossFileDependencyProbes = (input: {
     staticImports.some((entry) => entry.moduleRequest.value === "@lottiefiles/dotlottie-react")
   ) {
     return null;
+  }
+
+  if (
+    input.ruleIds.includes("exhaustive-deps") &&
+    staticImports.some((entry) => entry.moduleRequest.value === "react")
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    let scopes: ReturnType<typeof analyzeScopes> | undefined;
+    let hasCompilerDependentCoverage = false;
+    walkAst(program, (node) => {
+      if (hasCompilerDependentCoverage) return false;
+      if (!isNodeOfType(node, "CallExpression")) return;
+      const [callback, dependencies] = node.arguments;
+      if (
+        !isNodeOfType(callback, "ArrowFunctionExpression") ||
+        !isNodeOfType(dependencies, "ArrayExpression")
+      )
+        return;
+      scopes ??= analyzeScopes(program);
+      hasCompilerDependentCoverage =
+        getFreshCallbackCoveredBindings(node, scopes, () => true).size > 0;
+    });
+    // The compiler proof depends on live toolchain files and environment options.
+    if (hasCompilerDependentCoverage) return null;
   }
 
   let canCache = true;

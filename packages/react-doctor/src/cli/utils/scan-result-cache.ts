@@ -11,6 +11,11 @@ import {
 } from "@react-doctor/core";
 import type { ReactDoctorConfig } from "@react-doctor/core";
 import {
+  hasConfiguredReactJsxOverride,
+  mayUseConciseObserverCleanup,
+  resetManifestCaches,
+} from "oxlint-plugin-react-doctor/core";
+import {
   HEAD_SHA_GIT_ARGUMENTS,
   REPOSITORY_ROOT_GIT_ARGUMENTS,
   SCAN_RESULT_CACHE_FILENAME,
@@ -36,6 +41,8 @@ interface PersistedScanResultCacheEntry {
   readonly key: string;
   readonly createdAtMs: number;
   readonly mirroredLoadingProviderStamp?: string;
+  readonly observerProviderFingerprint: string;
+  readonly observerProviderDirectories: ReadonlyArray<string>;
   readonly payload: CachedScanPayload;
 }
 
@@ -370,6 +377,11 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         !isRecord(entry) ||
         typeof entry.key !== "string" ||
         typeof entry.createdAtMs !== "number" ||
+        typeof entry.observerProviderFingerprint !== "string" ||
+        !Array.isArray(entry.observerProviderDirectories) ||
+        !entry.observerProviderDirectories.every(
+          (directory: unknown) => typeof directory === "string" && path.isAbsolute(directory),
+        ) ||
         (entry.mirroredLoadingProviderStamp !== undefined &&
           typeof entry.mirroredLoadingProviderStamp !== "string")
       ) {
@@ -381,6 +393,8 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
         key: entry.key,
         createdAtMs: entry.createdAtMs,
         mirroredLoadingProviderStamp: entry.mirroredLoadingProviderStamp,
+        observerProviderFingerprint: entry.observerProviderFingerprint,
+        observerProviderDirectories: entry.observerProviderDirectories,
         payload,
       });
     }
@@ -522,6 +536,36 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
+const collectObserverProviderDirectories = (
+  payload: CachedScanPayload,
+): ReadonlyArray<string> | null => {
+  const directories = new Set<string>();
+  try {
+    for (const source of payload.analyzedFiles ?? payload.scannedFilePaths) {
+      if (!/\.[cm]?[jt]sx?$/iu.test(source)) continue;
+      const filename = path.resolve(payload.directory, source);
+      if (fs.statSync(filename).size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
+      if (mayUseConciseObserverCleanup(fs.readFileSync(filename, "utf8"))) {
+        directories.add(path.dirname(filename));
+      }
+    }
+    return [...directories].sort();
+  } catch {
+    return null;
+  }
+};
+
+const computeObserverProviderFingerprint = (directories: ReadonlyArray<string>): string => {
+  if (directories.length) resetManifestCaches();
+  return hashString(
+    JSON.stringify(
+      directories.filter((directory) =>
+        hasConfiguredReactJsxOverride(path.join(directory, "observer.tsx")),
+      ),
+    ),
+  );
+};
+
 export const createScanResultCache = (
   projectDirectory: string,
   validateLoadingProviders = false,
@@ -567,7 +611,10 @@ export const createScanResultCache = (
       ) {
         return null;
       }
-      return payload;
+      return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
+        entry.observerProviderFingerprint
+        ? payload
+        : null;
     },
     store: (key, payload) => {
       if (
@@ -582,10 +629,16 @@ export const createScanResultCache = (
         ? resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles)
         : undefined;
       if (mirroredLoadingProviderStamp === null) return;
+      const observerProviderDirectories = collectObserverProviderDirectories(payload);
+      if (observerProviderDirectories === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
         mirroredLoadingProviderStamp,
+        observerProviderDirectories,
+        observerProviderFingerprint: computeObserverProviderFingerprint(
+          observerProviderDirectories,
+        ),
         payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
       });
       persist();

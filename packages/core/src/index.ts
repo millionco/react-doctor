@@ -52,6 +52,7 @@ export * from "./classify-file-context.js";
 export * from "./collect-ignore-patterns.js";
 export * from "./compute-diagnostic-delta.js";
 export * from "./constants.js";
+export * from "./runners/oxlint/constants.js";
 export * from "./detect-user-lint-config.js";
 export * from "./diagnostic-surface.js";
 export * from "./evaluate-suppression.js";

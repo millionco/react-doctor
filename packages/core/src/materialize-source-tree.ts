@@ -1,12 +1,11 @@
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
+import { LINT_IGNORE_STYLE_FILENAMES, LINT_LINGUIST_FILENAME } from "./constants.js";
 import {
-  LINT_IGNORE_STYLE_FILENAMES,
-  LINT_LINGUIST_FILENAME,
   LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   STAGED_FILES_PROJECT_CONFIG_FILENAMES,
-} from "./constants.js";
+} from "./runners/oxlint/constants.js";
 import type { ReactDoctorError } from "./errors.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
@@ -41,6 +40,7 @@ export const materializeSourceTree = (input: {
    * resolves its own React version, tsconfig, and lint config.
    */
   readonly configSubdirectories?: ReadonlyArray<string>;
+  readonly snapshotConfigPaths?: ReadonlyArray<string>;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
@@ -63,61 +63,76 @@ export const materializeSourceTree = (input: {
       });
       materializedFiles.push(relativePath);
     }
-    yield* Effect.sync(() => {
-      const sourceDirectory = path.resolve(input.directory);
-      const projectDirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
-      const intermediateDirectories = new Set<string>();
-      for (const subdirectory of projectDirectories) {
-        const projectDirectory = path.resolve(sourceDirectory, subdirectory);
-        if (!isPathInsideDirectory(projectDirectory, sourceDirectory)) continue;
-        for (const ancestor of ancestorDirectories(projectDirectory, { includeStart: false })) {
-          if (!isPathInsideDirectory(ancestor, sourceDirectory)) break;
-          const relativeDirectory = path.relative(sourceDirectory, ancestor);
-          if (!projectDirectories.has(relativeDirectory))
-            intermediateDirectories.add(relativeDirectory);
-        }
+    const sourceDirectory = path.resolve(input.directory);
+    const projectDirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
+    const intermediateDirectories = new Set<string>();
+    for (const subdirectory of projectDirectories) {
+      const projectDirectory = path.resolve(sourceDirectory, subdirectory);
+      if (!isPathInsideDirectory(projectDirectory, sourceDirectory)) continue;
+      for (const ancestor of ancestorDirectories(projectDirectory, { includeStart: false })) {
+        if (!isPathInsideDirectory(ancestor, sourceDirectory)) break;
+        const relativeDirectory = path.relative(sourceDirectory, ancestor);
+        if (!projectDirectories.has(relativeDirectory))
+          intermediateDirectories.add(relativeDirectory);
       }
-      const copyConfigs = (subdirectory: string, filenames: ReadonlyArray<string>): void => {
-        for (const configFilename of filenames) {
-          const sourcePath = path.join(input.directory, subdirectory, configFilename);
-          const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
-          if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
-          if (isFile(sourcePath) && !fs.existsSync(targetPath)) {
+    }
+    const resolutionDirectories = new Set<string>();
+    for (const relativeFilePath of materializedFiles) {
+      const fileDirectory = path.dirname(path.resolve(sourceDirectory, relativeFilePath));
+      for (const directory of ancestorDirectories(fileDirectory, { includeStart: true })) {
+        if (!isPathInsideDirectory(directory, sourceDirectory)) break;
+        const subdirectory = path.relative(sourceDirectory, directory);
+        if (!projectDirectories.has(subdirectory)) resolutionDirectories.add(subdirectory);
+      }
+    }
+    const configFilesByDirectory = new Map<string, ReadonlyArray<string>>();
+    for (const directory of projectDirectories) {
+      configFilesByDirectory.set(directory, STAGED_FILES_PROJECT_CONFIG_FILENAMES);
+    }
+    for (const directory of resolutionDirectories) {
+      configFilesByDirectory.set(directory, LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
+    }
+    for (const directory of intermediateDirectories) {
+      configFilesByDirectory.set(directory, [
+        ...(configFilesByDirectory.get(directory) ?? ["package.json", "pnpm-workspace.yaml"]),
+        "nx.json",
+        ...LINT_IGNORE_STYLE_FILENAMES,
+        LINT_LINGUIST_FILENAME,
+      ]);
+    }
+    const snapshotConfigPaths = new Set(input.snapshotConfigPaths);
+    const moduleResolutionNames = new Set<string>(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
+    for (const [subdirectory, filenames] of configFilesByDirectory) {
+      for (const filename of filenames) {
+        const sourcePath = path.join(sourceDirectory, subdirectory, filename);
+        const targetPath = path.resolve(resolvedTempDirectory, subdirectory, filename);
+        if (!isPathInsideDirectory(targetPath, resolvedTempDirectory) || fs.existsSync(targetPath))
+          continue;
+        const relativePath = path.posix.join(subdirectory.replaceAll("\\", "/"), filename);
+        const useSnapshotConfig =
+          input.snapshotConfigPaths !== undefined && moduleResolutionNames.has(filename);
+        const snapshotContent =
+          useSnapshotConfig && snapshotConfigPaths.has(relativePath)
+            ? yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null))
+            : null;
+        yield* Effect.sync(() => {
+          if (snapshotContent !== null) {
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+            fs.writeFileSync(targetPath, snapshotContent);
+          } else if (!useSnapshotConfig && isFile(sourcePath)) {
             fs.mkdirSync(path.dirname(targetPath), { recursive: true });
             fs.cpSync(sourcePath, targetPath);
           }
-        }
-      };
-      for (const subdirectory of projectDirectories) {
-        copyConfigs(subdirectory, STAGED_FILES_PROJECT_CONFIG_FILENAMES);
+        });
       }
-      const resolutionDirectories = new Set<string>();
-      for (const relativeFilePath of materializedFiles) {
-        const fileDirectory = path.dirname(path.resolve(sourceDirectory, relativeFilePath));
-        for (const directory of ancestorDirectories(fileDirectory, { includeStart: true })) {
-          if (!isPathInsideDirectory(directory, sourceDirectory)) break;
-          const subdirectory = path.relative(sourceDirectory, directory);
-          if (!projectDirectories.has(subdirectory)) resolutionDirectories.add(subdirectory);
-        }
-      }
-      for (const subdirectory of resolutionDirectories) {
-        copyConfigs(subdirectory, LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
-      }
-      for (const subdirectory of intermediateDirectories) {
-        copyConfigs(subdirectory, [
-          "package.json",
-          "pnpm-workspace.yaml",
-          "nx.json",
-          ...LINT_IGNORE_STYLE_FILENAMES,
-          LINT_LINGUIST_FILENAME,
-        ]);
-      }
+    }
+    yield* Effect.sync(() =>
       materializeReactProviderLinks(
         sourceDirectory,
         resolvedTempDirectory,
         new Set([...projectDirectories, ...resolutionDirectories]),
-      );
-    });
+      ),
+    );
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,

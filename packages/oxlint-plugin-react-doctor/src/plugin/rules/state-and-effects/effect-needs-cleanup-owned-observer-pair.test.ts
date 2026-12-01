@@ -29,11 +29,57 @@ export function Tray({ revision }: { revision: number }) {
   return <div ref={trayRef}><section>{revision}</section></div>;
 }`;
 
+const blockMutationCallback = "() => {\n      watchTiles();\n    }";
+
 describe("effect-needs-cleanup with observers that share a local registration helper", () => {
   it("recognizes both disconnects after setup and native mutation delivery", () => {
     const result = runRule(effectNeedsCleanup, ownedObservers);
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each(["() => watchTiles()", "() => (watchTiles())"])(
+    "recognizes a concise native mutation callback %s",
+    (callback) => {
+      const source = ownedObservers.replace(blockMutationCallback, callback);
+      expect(source).not.toBe(ownedObservers);
+      const result = runRule(effectNeedsCleanup, source);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each(["null", "undefined", "void 0"])(
+    "recognizes a concise callback with inert scoped resource %s",
+    (resource) => {
+      const source = ownedObservers
+        .replace("    const panel =", `    using release = ${resource};\n    const panel =`)
+        .replace(blockMutationCallback, "() => watchTiles()");
+      const result = runRule(effectNeedsCleanup, source);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it("keeps the concise warning when an imported wrapper owns the effect", () => {
+    const source = ownedObservers
+      .replace(
+        'import { useEffect, useRef } from "react";',
+        'import { useRef } from "react";\nimport { useIsomorphicLayoutEffect } from "./wrapper";',
+      )
+      .replace("  useEffect(", "  useIsomorphicLayoutEffect(")
+      .replace(blockMutationCallback, "() => watchTiles()");
+    const result = runRule(effectNeedsCleanup, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("keeps the warning when a CommonJS React default can replace the named effect", () => {
+    const source = ownedObservers
+      .replace("import { useEffect", "import React, { useEffect")
+      .replace("export function Tray", "React.useEffect = anotherEffect;\nexport function Tray")
+      .replace(blockMutationCallback, "() => watchTiles()");
+    expect(runRule(effectNeedsCleanup, source).diagnostics).toHaveLength(1);
   });
 
   it("recognizes either order of paired disconnects", () => {
@@ -81,6 +127,26 @@ describe("effect-needs-cleanup with observers that share a local registration he
       "an escaping registration helper",
       "    watchTiles();",
       "    retain(watchTiles);\n    watchTiles();",
+    ],
+    [
+      "a concise callback with work before the refresh",
+      blockMutationCallback,
+      "() => (beforeDelivery(), watchTiles())",
+    ],
+    [
+      "a concise callback without a guaranteed refresh",
+      blockMutationCallback,
+      "() => revision && watchTiles()",
+    ],
+    [
+      "a disposable resource that can throw before React receives cleanup",
+      "    const panel =",
+      "    using release = acquire();\n    const panel =",
+    ],
+    [
+      "a throwing default parameter on the returned cleanup",
+      "    return () => {",
+      "    return (_unused = resolveCleanup()) => {",
     ],
     ["missing mutation observer cleanup", "      childObserver.disconnect();\n", ""],
     ["missing resize observer cleanup", "      sizeObserver.disconnect();\n", ""],

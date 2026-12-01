@@ -1,3 +1,11 @@
+import {
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  JSX_COMPILER_MANIFEST_FILENAME,
+  hasConfiguredJsxRuntimeAbove,
+  hasConfiguredJsxRuntimeInManifest,
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
+  mayNeedJsxRuntimeConfiguration,
+} from "oxlint-plugin-react-doctor/core";
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,10 +31,9 @@ export interface MaterializedTree {
 /**
  * Writes a set of source files (supplied by `readContent` — e.g.
  * `git show <ref>:<path>` for a baseline tree, or `git show :<path>` for the
- * index) into a temp tree that mirrors the project layout, copying the
- * well-known project-config files from `directory` so oxlint resolves
- * tsconfig / lint config identically to the working tree. Shared by the staged
- * and baseline scan paths so the zip-slip guard lives in one audited place.
+ * index) into a temp tree that mirrors the project layout. For renderer-sensitive
+ * sources, select JSX compiler configuration from the same Git snapshot. Copy
+ * other project configuration using the existing workspace policy.
  * Per-file read failures skip that file (the scan proceeds with whatever read
  * cleanly) rather than sinking the whole snapshot.
  */
@@ -34,6 +41,10 @@ export const materializeSourceTree = (input: {
   readonly directory: string;
   readonly files: ReadonlyArray<string>;
   readonly tempDirectory: string;
+  readonly hasExternalJsxRuntimeConfig?: boolean;
+  readonly readSnapshotConfig?: (
+    paths: ReadonlySet<string>,
+  ) => Effect.Effect<ReadonlyMap<string, string | null> | null, ReactDoctorError>;
   readonly readContent: (relativePath: string) => Effect.Effect<string | null, ReactDoctorError>;
   /**
    * Tree-relative subdirectories that are themselves project roots (a
@@ -46,6 +57,7 @@ export const materializeSourceTree = (input: {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
+    const jsxConfigDirectories = new Set<string>();
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
       if (content === null) {
@@ -62,7 +74,24 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      if (!input.readSnapshotConfig || !mayNeedJsxRuntimeConfiguration(content)) continue;
+      for (const ancestor of ancestorDirectories(path.dirname(candidateTargetPath), {
+        includeStart: true,
+      })) {
+        jsxConfigDirectories.add(path.relative(resolvedTempDirectory, ancestor));
+        if (ancestor === resolvedTempDirectory) break;
+      }
     }
+    const jsxConfigPaths = new Set<string>();
+    for (const subdirectory of jsxConfigDirectories) {
+      for (const filename of JSX_RUNTIME_CONFIG_FILENAMES) {
+        jsxConfigPaths.add(path.posix.join(subdirectory.split(path.sep).join("/"), filename));
+      }
+    }
+    const selectedJsxConfigs =
+      jsxConfigPaths.size > 0 && input.readSnapshotConfig
+        ? yield* input.readSnapshotConfig(jsxConfigPaths).pipe(Effect.orElseSucceed(() => null))
+        : undefined;
     yield* Effect.sync(() => {
       const sourceDirectory = path.resolve(input.directory);
       const projectDirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
@@ -79,6 +108,19 @@ export const materializeSourceTree = (input: {
       }
       const copyConfigs = (subdirectory: string, filenames: ReadonlyArray<string>): void => {
         for (const configFilename of filenames) {
+          const relativePath = path.posix.join(
+            subdirectory.split(path.sep).join("/"),
+            configFilename,
+          );
+          // Keep the legacy input for other rules if Git cannot attest this
+          // path. The snapshot marker below still vetoes the new JSX proof.
+          if (
+            configFilename !== JSX_COMPILER_MANIFEST_FILENAME &&
+            jsxConfigPaths.has(relativePath) &&
+            selectedJsxConfigs != null &&
+            selectedJsxConfigs.get(relativePath) !== null
+          )
+            continue;
           const sourcePath = path.join(input.directory, subdirectory, configFilename);
           const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
           if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
@@ -118,6 +160,41 @@ export const materializeSourceTree = (input: {
         new Set([...projectDirectories, ...resolutionDirectories]),
       );
     });
+    if (selectedJsxConfigs !== undefined) {
+      yield* Effect.sync(() => {
+        // The selected Git tree cannot carry compiler configs outside its
+        // checkout, but ordinary lint sees those ancestors.
+        let unverified =
+          selectedJsxConfigs === null ||
+          (input.hasExternalJsxRuntimeConfig ?? hasConfiguredJsxRuntimeAbove(input.directory));
+        for (const [relativePath, content] of selectedJsxConfigs ?? []) {
+          const targetPath = path.resolve(resolvedTempDirectory, relativePath);
+          if (
+            !jsxConfigPaths.has(relativePath) ||
+            !isPathInsideDirectory(targetPath, resolvedTempDirectory)
+          ) {
+            unverified = true;
+            continue;
+          }
+          if (content === null) {
+            unverified = true;
+            continue;
+          }
+          if (path.posix.basename(relativePath) === JSX_COMPILER_MANIFEST_FILENAME) {
+            if (hasConfiguredJsxRuntimeInManifest(content)) unverified = true;
+            continue;
+          }
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, content);
+        }
+        if (unverified) {
+          fs.writeFileSync(
+            path.join(resolvedTempDirectory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME),
+            "",
+          );
+        }
+      });
+    }
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,

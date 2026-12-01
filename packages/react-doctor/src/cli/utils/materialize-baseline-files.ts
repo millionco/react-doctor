@@ -22,6 +22,7 @@ export const materializeBaselineFiles = (input: {
   baseFiles?: ReadonlyArray<string>;
   headFiles?: ReadonlyArray<string>;
   tempDirectory: string;
+  hasExternalJsxRuntimeConfig?: boolean;
 }): Promise<BaselineMaterializedTree | null> =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -40,6 +41,9 @@ export const materializeBaselineFiles = (input: {
         directory: input.directory,
         files,
         tempDirectory: input.tempDirectory,
+        hasExternalJsxRuntimeConfig: input.hasExternalJsxRuntimeConfig,
+        readSnapshotConfig: (paths) =>
+          git.snapshotConfigContents({ directory: input.directory, ref: input.ref, paths }),
         readContent: (relativePath) =>
           git
             .showRefContent({

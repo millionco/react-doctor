@@ -28,6 +28,21 @@ export const FRAMEWORK_SPECIFIC_RULE_KEYS: ReadonlySet<string> = new Set(
 export { MOTION_LIBRARY_PACKAGES } from "./plugin/constants/style.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  JSX_COMPILER_MANIFEST_FILENAME,
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
+} from "./plugin/constants/jsx-runtime-config.js";
+export {
+  canContainJsx,
+  captureJsxRuntimeConfigSnapshot,
+  hasConfiguredJsxRuntimeAbove,
+  hasConfiguredJsxRuntimeInManifest,
+  isCurrentJsxRuntimeConfigSnapshot,
+  JSX_RUNTIME_STOCK_DIRECTORIES_SETTING,
+  mayNeedJsxRuntimeConfiguration,
+} from "./plugin/utils/has-configured-jsx-runtime.js";
+export type { JsxRuntimeConfigSnapshot } from "./plugin/utils/has-configured-jsx-runtime.js";
+export {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   UNBOUNDED_CROSS_FILE_RULE_IDS,
   collectCrossFileDependencyProbes,

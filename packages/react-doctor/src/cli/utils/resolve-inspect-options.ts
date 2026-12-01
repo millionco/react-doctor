@@ -61,5 +61,6 @@ export const resolveInspectOptions = (
       inputOptions.retainExcludedProjectDeadCodeDiagnostics ?? false,
     precomputedSourceFileCount: inputOptions.precomputedSourceFileCount,
     precomputedSourceFiles: inputOptions.precomputedSourceFiles,
+    jsxRuntimeConfigRoot: inputOptions.jsxRuntimeConfigRoot,
   };
 };

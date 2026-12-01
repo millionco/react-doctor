@@ -1,3 +1,4 @@
+import type { JsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -47,6 +48,7 @@ export interface LintInput {
   readonly project: ProjectInfo;
   readonly includePaths?: ReadonlyArray<string>;
   readonly precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  readonly jsxRuntimeConfigRoot?: string;
   readonly customRulesOnly?: boolean;
   readonly respectInlineDisables?: boolean;
   readonly adoptExistingLintConfig?: boolean;
@@ -57,6 +59,7 @@ export interface LintInput {
   readonly configSourceDirectory?: string;
   readonly nodeBinaryPath?: string;
   readonly onFileCoverage?: (coverage: LintFileCoverage) => void;
+  readonly onJsxRuntimeConfigSnapshot?: (snapshot: JsxRuntimeConfigSnapshot) => void;
   readonly onFileProgress?: (scannedFileCount: number, totalFileCount: number) => void;
   readonly onCacheStats?: (cacheHitFileCount: number, totalConsideredFileCount: number) => void;
   /** See `RunOxlintOptions.onSidecarStats`. */
@@ -148,6 +151,7 @@ export class Linter extends Context.Service<
                   project: input.project,
                   includePaths: input.includePaths ? [...input.includePaths] : undefined,
                   precomputedSourceFiles: input.precomputedSourceFiles,
+                  jsxRuntimeConfigRoot: input.jsxRuntimeConfigRoot,
                   nodeBinaryPath: input.nodeBinaryPath,
                   customRulesOnly: input.customRulesOnly,
                   respectInlineDisables: input.respectInlineDisables,
@@ -161,6 +165,7 @@ export class Linter extends Context.Service<
                     collectedFailures.push(reason);
                   },
                   onFileCoverage: input.onFileCoverage,
+                  onJsxRuntimeConfigSnapshot: input.onJsxRuntimeConfigSnapshot,
                   onFileProgress: input.onFileProgress,
                   perFileLintCacheEnabled,
                   sidecarLintCacheEnabled,

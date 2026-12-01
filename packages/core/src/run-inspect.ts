@@ -88,7 +88,7 @@ interface SupplyChainForkResult {
   readonly timedOut: boolean;
 }
 
-const NO_HOOKS: Required<InspectHooks<never>> = {
+const NO_HOOKS: Required<Pick<InspectHooks<never>, "beforeLint" | "afterLint">> = {
   beforeLint: () => Effect.void,
   afterLint: () => Effect.void,
 };
@@ -663,6 +663,7 @@ export const runInspect = <HooksR = never>(
         project,
         includePaths: lintIncludePaths ?? undefined,
         precomputedSourceFiles: precomputedLintSourceFiles,
+        jsxRuntimeConfigRoot: input.jsxRuntimeConfigRoot,
         nodeBinaryPath: input.nodeBinaryPath,
         customRulesOnly: input.customRulesOnly,
         respectInlineDisables: input.respectInlineDisables,
@@ -683,6 +684,7 @@ export const runInspect = <HooksR = never>(
         onFileCoverage: (coverage) => {
           lintFileCoverageState.value = coverage;
         },
+        onJsxRuntimeConfigSnapshot: hooks.onJsxRuntimeConfigSnapshot,
         onCacheStats: (cacheHitFileCount, totalConsideredFileCount) => {
           lintCacheHitFileCount = cacheHitFileCount;
           lintCacheTotalFileCount = totalConsideredFileCount;

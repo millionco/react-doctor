@@ -3,7 +3,13 @@ import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { clearConfigCache, resolveReactDoctorCacheDir, type Diagnostic } from "@react-doctor/core";
+import {
+  clearConfigCache,
+  resolveReactDoctorCacheDir,
+  runOxlint,
+  type Diagnostic,
+} from "@react-doctor/core";
+import { captureJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import { inspect, type ResolvedInspectOptions } from "../src/inspect.js";
 import {
   buildScanResultCacheKey,
@@ -23,7 +29,12 @@ import {
 import { runGit } from "../src/cli/utils/git-hook-shared.js";
 import { canUseWorkspaceIndependentScanCache } from "../src/cli/utils/can-use-workspace-independent-scan-cache.js";
 import { VERSION } from "../src/cli/utils/version.js";
-import { commitAll, initGitRepo, setupReactProject } from "./regressions/_helpers.js";
+import {
+  buildTestProject,
+  commitAll,
+  initGitRepo,
+  setupReactProject,
+} from "./regressions/_helpers.js";
 
 let tempDirectory: string;
 
@@ -248,12 +259,196 @@ export class StencilPanel {
       },
     });
     const cache = createScanResultCache(directory);
-    cache.store("stencil", basePayload(directory, { analyzedFiles: ["src/StencilPanel.tsx"] }));
-    cache.store("react", basePayload(directory, { analyzedFiles: ["src/ReactPanel.tsx"] }));
+    const stencilFiles = ["src/StencilPanel.tsx"];
+    const reactFiles = ["src/ReactPanel.tsx"];
+    cache.store(
+      "stencil",
+      basePayload(directory, {
+        analyzedFiles: stencilFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(directory, stencilFiles),
+      }),
+    );
+    cache.store(
+      "react",
+      basePayload(directory, {
+        analyzedFiles: reactFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(directory, reactFiles),
+      }),
+    );
 
     const reloaded = createScanResultCache(directory);
     expect(reloaded.lookup("stencil")).toBeNull();
     expect(reloaded.lookup("react")?.diagnostics).toEqual([diagnostic(directory)]);
+  });
+
+  it("invalidates the same cache key when an ignored nested JSX configuration changes", async () => {
+    const sourcePath = "src/nested/Items.tsx";
+    const configPath = "src/nested/tsconfig.json";
+    const projectDirectory = setupReactProject(tempDirectory, "nested-jsx-config", {
+      files: {
+        ".gitignore": configPath + "\n",
+        [sourcePath]:
+          "export const Items = () => <ul>{['a', 'b'].map((value, index) => <li key={index}>{value}</li>)}</ul>;\n",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions();
+    const key = await cacheKey(projectDirectory, options);
+    expect(key).not.toBeNull();
+    if (key === null) return;
+    const config = path.join(projectDirectory, configPath);
+    const payload = basePayload(projectDirectory, { analyzedFiles: [sourcePath] });
+    const observeCompiler = () => captureJsxRuntimeConfigSnapshot(projectDirectory, [sourcePath]);
+    const store = (jsxRuntimeConfigSnapshot = observeCompiler()) => {
+      createScanResultCache(projectDirectory).store(key, { ...payload, jsxRuntimeConfigSnapshot });
+    };
+    const storeAndReopen = () => {
+      store();
+      expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([
+        diagnostic(projectDirectory),
+      ]);
+    };
+
+    storeAndReopen();
+    const stockAtScanStart = observeCompiler();
+    fs.writeFileSync(config, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+    // The stock result completed after the ignored config changed. Its old
+    // decision must survive serialization, and the current tree must miss.
+    store(stockAtScanStart);
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    storeAndReopen();
+
+    fs.writeFileSync(config, '{ "compilerOptions": { "jsxImportSource": "react" } }');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    storeAndReopen();
+
+    fs.writeFileSync(config, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+    const configuredAtScanStart = observeCompiler();
+    fs.unlinkSync(config);
+    store(configuredAtScanStart);
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+  });
+
+  it("uses the same compiler decision in native lint and per-file cache replay", async () => {
+    const file = "src/nested/Items.tsx";
+    const projectDirectory = setupReactProject(tempDirectory, "frozen-jsx-config", {
+      files: {
+        [file]: `
+          const rows = [{ title: "Menu", items: ["Home", "Settings"] }];
+          const Items = () => (
+            <section>
+              {rows.map(({ title, items }) => (
+                <article key={title}>
+                  {items.map((item, index) => <p key={index}>{item}</p>)}
+                </article>
+              ))}
+            </section>
+          );
+          export function App() { return <Items />; }
+        `,
+      },
+    });
+    const configPath = path.join(projectDirectory, "src/nested/tsconfig.app.json");
+    const project = buildTestProject({ rootDirectory: projectDirectory });
+    const scan = async (afterObservation?: () => void) => {
+      const diagnostics = await runOxlint({
+        rootDirectory: projectDirectory,
+        project,
+        perFileLintCacheEnabled: true,
+        sidecarLintCacheEnabled: true,
+        onJsxRuntimeConfigSnapshot: afterObservation,
+        userConfig: { rules: { "react-doctor/no-array-index-as-key": "warn" } },
+      });
+      return diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
+    };
+
+    expect(
+      await scan(() => {
+        fs.writeFileSync(configPath, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+      }),
+    ).toHaveLength(0);
+    const configured = await scan();
+    expect(configured).toHaveLength(1);
+    expect(await scan(() => fs.unlinkSync(configPath))).toEqual(configured);
+    expect(await scan()).toHaveLength(0);
+  });
+
+  it("bounds JSX compiler discovery to the materialized Git tree", () => {
+    const materializedRoot = path.join(tempDirectory, "snapshot");
+    const project = path.join(materializedRoot, "packages", "app");
+    const source = "src/Items.tsx";
+    fs.mkdirSync(path.join(project, "src"), { recursive: true });
+    fs.writeFileSync(path.join(tempDirectory, ".babelrc.mts"), "export default {};\n");
+
+    expect(captureJsxRuntimeConfigSnapshot(project, [source])).toEqual([
+      { directory: path.join(project, "src"), stock: false },
+    ]);
+    expect(captureJsxRuntimeConfigSnapshot(project, [source], materializedRoot)).toEqual([
+      { directory: path.join(project, "src"), stock: true },
+    ]);
+    fs.writeFileSync(path.join(materializedRoot, ".babelrc.mts"), "export default {};\n");
+    expect(captureJsxRuntimeConfigSnapshot(project, [source], materializedRoot)).toEqual([
+      { directory: path.join(project, "src"), stock: false },
+    ]);
+  });
+
+  it("invalidates a baseline comparison when only its inherited JSX configuration changes", async () => {
+    const file = "src/Items.tsx";
+    const source = [
+      'const rows = [{ title: "Menu", items: ["Home", "Settings"] }];',
+      "const Items = () => (",
+      "  <section>",
+      "    {rows.map(({ title, items }) => (",
+      "      <article key={title}>",
+      "        {items.map((item, index) => <p key={index}>{item}</p>)}",
+      "      </article>",
+      "    ))}",
+      "  </section>",
+      ");",
+      "export function App() { return <Items />; }",
+      "",
+    ].join("\n");
+    const projectDirectory = setupReactProject(tempDirectory, "baseline-inherited-jsx", {
+      files: {
+        [file]: source,
+        "doctor.config.json": '{"rules":{"react-doctor/no-array-index-as-key":"warn"}}',
+      },
+    });
+    initGitRepo(projectDirectory);
+    const ref = commitAll(projectDirectory, "Save the stock baseline");
+    fs.writeFileSync(path.join(projectDirectory, file), source + "export const changed = true;\n");
+    fs.writeFileSync(
+      path.join(projectDirectory, "tsconfig.app.json"),
+      '{"compilerOptions":{"jsxImportSource":"preact"}}',
+    );
+    commitAll(projectDirectory, "Select an alternate JSX runtime for the head");
+
+    const scan = async () => {
+      const result = await inspect(projectDirectory, {
+        includePaths: [file],
+        baseline: { ref, baseFiles: [file], headFiles: [file] },
+        deadCode: false,
+        supplyChain: false,
+        noScore: true,
+        silent: true,
+      });
+      expect(result.baselineDelta?.baseRef).toBe(ref);
+      return result.diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
+    };
+
+    const inheritedConfig = path.join(tempDirectory, ".babelrc.mts");
+    const stockBaseline = await scan();
+    expect(stockBaseline).toHaveLength(1);
+    expect(await scan()).toEqual(stockBaseline);
+    fs.writeFileSync(inheritedConfig, "export default {};\n");
+    const configuredBaseline = await scan();
+    expect(configuredBaseline).toEqual([]);
+    expect(await scan()).toEqual(configuredBaseline);
+    fs.unlinkSync(inheritedConfig);
+    expect(await scan()).toEqual(stockBaseline);
   });
 
   it("merges entries stored by independently loaded cache instances", async () => {
@@ -554,8 +749,16 @@ export class StencilPanel {
         const key = await cacheKey(projectDirectory, options);
         expect(key).not.toBeNull();
         if (key === null) return;
-        const payload = basePayload(projectDirectory, { analyzedFiles: ["src/App.tsx"] });
-        createScanResultCache(projectDirectory, true).store(key, payload);
+        const analyzedFiles = ["src/App.tsx"];
+        const capturePayload = () =>
+          basePayload(projectDirectory, {
+            analyzedFiles,
+            jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(
+              projectDirectory,
+              analyzedFiles,
+            ),
+          });
+        createScanResultCache(projectDirectory, true).store(key, capturePayload());
         expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
 
         const changedPath = path.join(projectDirectory, alternate);
@@ -568,7 +771,7 @@ export class StencilPanel {
         );
         expect(await cacheKey(projectDirectory, options)).toBe(key);
         expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
-        createScanResultCache(projectDirectory, true).store(key, payload);
+        createScanResultCache(projectDirectory, true).store(key, capturePayload());
         expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
 
         if (alternate.endsWith(".json")) {

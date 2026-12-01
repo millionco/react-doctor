@@ -5,6 +5,7 @@ import {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   CROSS_FILE_RULE_IDS,
   captureJsxRuntimeConfigSnapshot,
+  captureReactStateProviderSnapshot,
   collectCrossFileDependencyProbes,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -558,6 +559,36 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     );
     const preparedLintSources = prepareLintSources(rootDirectory, configDirectory, candidateFiles);
     const lintFiles = preparedLintSources.lintFiles;
+    const reactStateProviderSnapshot = captureReactStateProviderSnapshot(
+      rootDirectory,
+      candidateFiles,
+      options.reactStateProviderScope,
+    );
+    const stockReactStateProviders = new Set(
+      reactStateProviderSnapshot.filter(({ stock }) => stock).map(({ filename }) => filename),
+    );
+    const stockJsxRuntimeFiles = (dialect: "automatic" | "classic") =>
+      new Set(
+        reactStateProviderSnapshot
+          .filter(({ jsxDialect }) => jsxDialect === dialect)
+          .map(({ filename }) => filename),
+      );
+    const stockProviderLintFiles = (originalFiles: ReadonlySet<string>) =>
+      lintFiles
+        .map((filename) => path.resolve(rootDirectory, filename))
+        .filter((filename) => {
+          const original = preparedLintSources.sourcePathByLintPath.get(filename) ?? filename;
+          return originalFiles.has(path.resolve(rootDirectory, original));
+        })
+        .sort();
+    const stockReactStateProviderFiles = stockProviderLintFiles(stockReactStateProviders);
+    const stockReactStateJsxRuntimeFiles = stockProviderLintFiles(
+      stockJsxRuntimeFiles("automatic"),
+    );
+    const stockReactStateJsxRuntimeClassicFiles = stockProviderLintFiles(
+      stockJsxRuntimeFiles("classic"),
+    );
+    options.onReactStateProviderSnapshot?.(reactStateProviderSnapshot);
     const hasPreparedFiles = preparedLintSources.sourcePathByLintPath.size > 0;
     const lintProject =
       !project.hasThree && preparedLintSources.hasThreeModuleImport
@@ -597,6 +628,9 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
         jsxRuntimeStockDirectories,
+        stockReactStateProviderFiles,
+        stockReactStateJsxRuntimeFiles,
+        stockReactStateJsxRuntimeClassicFiles,
         severityControls,
         adoptedSettings,
         userPlugins,

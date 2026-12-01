@@ -805,6 +805,8 @@ describe("intrinsic callback-ref listener cleanup on detach", () => {
     afterAttach = "",
     beforeDetach = "",
     afterDetach = "",
+    beforeReset = "",
+    reset = "attached.current = null;",
     declaration = "const onScroll = () => {};",
     imports = "",
     callbackParameters = "el",
@@ -830,7 +832,8 @@ describe("intrinsic callback-ref listener cleanup on detach", () => {
         } else if (attached.current) {
           ${beforeDetach}
           attached.current.removeEventListener("scroll", onScroll${removalOptions});
-          attached.current = null;
+          ${beforeReset}
+          ${reset}
           ${afterDetach}
         }
       }, [onScroll]);
@@ -844,6 +847,344 @@ describe("intrinsic callback-ref listener cleanup on detach", () => {
     const result = runRule(effectNeedsCleanup, makeComponent(), { filename: "src/scroller.tsx" });
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(0);
+  });
+
+  const secondListener = {
+    declaration: "const onScroll = () => {}; const onWheel = () => {};",
+    afterAttach: 'el.addEventListener("wheel", onWheel, true);',
+    beforeReset: 'attached.current.removeEventListener("wheel", onWheel, true);',
+  };
+
+  const namedFactoryImport = 'import { createElement } from "react";';
+  const moduleFactory = `function makeHost(type, props, ...children) {
+    return createElement(type, {...props}, ...children);
+  }`;
+
+  it.each([
+    ["clears both adjacent pairs", secondListener, 0],
+    [
+      "clears adjacent pairs alongside an unreferenced private element factory",
+      { ...secondListener, imports: namedFactoryImport, afterComponent: moduleFactory },
+      0,
+    ],
+    [
+      "keeps the warning when an opaque factory is exported",
+      {
+        ...secondListener,
+        imports: namedFactoryImport,
+        afterComponent: moduleFactory + " export { makeHost as render };",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when an opaque factory is the default export",
+      {
+        ...secondListener,
+        imports: namedFactoryImport,
+        afterComponent: "export default " + moduleFactory,
+      },
+      1,
+    ],
+    [
+      "keeps the warning when an opaque factory is called by an exported renderer",
+      {
+        ...secondListener,
+        imports: namedFactoryImport,
+        afterComponent:
+          moduleFactory +
+          ' export function Parent({ forward }) { return makeHost("section", { onClick: forward }, <Scroller />); }',
+      },
+      1,
+    ],
+    [
+      "keeps the warning when an opaque local factory escapes through an alias",
+      {
+        ...secondListener,
+        imports: namedFactoryImport,
+        afterComponent: moduleFactory + " const alias = makeHost; register(alias);",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when an opaque local factory is read as a JSX component",
+      {
+        ...secondListener,
+        imports: namedFactoryImport,
+        afterComponent:
+          moduleFactory.replace("makeHost", "MakeHost") +
+          " export function Parent() { return <MakeHost><Scroller /></MakeHost>; }",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when a custom JSX pragma selects the otherwise private factory",
+      {
+        ...secondListener,
+        imports: "/** @jsx makeHost */\n" + namedFactoryImport,
+        afterComponent: moduleFactory,
+      },
+      1,
+    ],
+    [
+      "clears adjacent pairs with literal sibling props and a passive event handler",
+      {
+        ...secondListener,
+        render:
+          '<div ref={bind} className="panel" aria-busy={false} onClick={(event) => event.currentTarget.nodeName} />',
+      },
+      0,
+    ],
+    [
+      "clears adjacent pairs when a named sibling handler only reads an event scalar",
+      {
+        ...secondListener,
+        beforeBinding:
+          "const onClick = (event: { currentTarget: HTMLDivElement }) => event.currentTarget.id;",
+        render: '<div ref={bind} data-state="ready" onClick={onClick} />',
+      },
+      0,
+    ],
+    [
+      "keeps the warning when a JSX sibling replaces the mounted host's remover",
+      {
+        ...secondListener,
+        render:
+          "<div ref={bind} onClick={(event) => { event.currentTarget.removeEventListener = () => {}; }} />",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when a JSX handler writes a cast target with a computed method",
+      {
+        ...secondListener,
+        render:
+          '<div ref={bind} onClick={(event) => { const method = "removeEventListener" as const; (event.currentTarget as EventTarget)![method] = () => {}; }} />',
+      },
+      1,
+    ],
+    [
+      "keeps the warning when an event can deliver the receiver to a caller",
+      {
+        ...secondListener,
+        render: "<div ref={bind} onClick={(event) => rows(event.currentTarget)} />",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when a same-module ancestor event can replace the remover",
+      {
+        ...secondListener,
+        afterComponent:
+          "function Parent() { return <main onClick={(event) => { event.target.removeEventListener = () => {}; }}><Scroller /></main>; }",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when a custom element's lowercase handler delivers the receiver",
+      {
+        ...secondListener,
+        afterComponent:
+          "export function Parent({ forward }) { return <x-surface onclick={(event) => forward(event.target)}><Scroller /></x-surface>; }",
+      },
+      1,
+    ],
+    [
+      "clears adjacent pairs with a passive custom-element lowercase handler",
+      {
+        ...secondListener,
+        afterComponent:
+          "function Parent() { return <x-surface onclick={(event) => event.type}><Scroller /></x-surface>; }",
+      },
+      0,
+    ],
+    [
+      "clears adjacent pairs when a standard host ignores a lowercase handler",
+      {
+        ...secondListener,
+        afterComponent:
+          "export function Parent({ forward }) { return <section onclick={(event) => forward(event.target)}><Scroller /></section>; }",
+      },
+      0,
+    ],
+    [
+      "keeps the warning when a same-module ancestor has opaque spread handlers",
+      {
+        ...secondListener,
+        afterComponent: "function Parent(props) { return <main {...props}><Scroller /></main>; }",
+      },
+      1,
+    ],
+    [
+      "keeps the warning when an ancestor delivers a native node to an opaque ref",
+      {
+        ...secondListener,
+        afterComponent:
+          "export function Parent({ forward }) { return <section ref={forward}><Scroller /></section>; }",
+      },
+      1,
+    ],
+    [
+      "clears adjacent pairs with a null ancestor ref",
+      {
+        ...secondListener,
+        afterComponent: "function Parent() { return <section ref={null}><Scroller /></section>; }",
+      },
+      0,
+    ],
+    [
+      "keeps the warning for an opaque event handler in named createElement",
+      {
+        ...secondListener,
+        imports: 'import { createElement as element } from "react";',
+        afterComponent:
+          'export function Parent({ forward }) { return element("section", { onClick: forward }, <Scroller />); }',
+      },
+      1,
+    ],
+    [
+      "keeps the warning for a lowercase custom event in named createElement",
+      {
+        ...secondListener,
+        imports: 'import { createElement as element } from "react";',
+        afterComponent:
+          'export function Parent({ forward }) { return element("x-surface", { onclick: (event) => forward(event.target) }, <Scroller />); }',
+      },
+      1,
+    ],
+    [
+      "clears adjacent pairs when a standard createElement host ignores a lowercase handler",
+      {
+        ...secondListener,
+        imports: 'import { createElement as element } from "react";',
+        afterComponent:
+          'export function Parent({ forward }) { return element("section", { onclick: (event) => forward(event.target) }, <Scroller />); }',
+      },
+      0,
+    ],
+    [
+      "clears adjacent pairs with a direct stock createElement consumer",
+      {
+        ...secondListener,
+        imports: 'import { createElement } from "react";',
+        afterComponent: "function Parent() { return createElement(Scroller, { rows: 0 }); }",
+      },
+      0,
+    ],
+    [
+      "keeps the warning when a legacy React factory can deliver an opaque native ref",
+      {
+        ...secondListener,
+        imports: 'import { createFactory as factory } from "react";',
+        afterComponent:
+          'export function Parent({ forward }) { const section = factory("section"); return section({ref: forward}, <Scroller />); }',
+      },
+      1,
+    ],
+    ["supports a detach branch without a reset", { ...secondListener, reset: "" }, 0],
+    [
+      "admits passive lexical reads with unused event parameters",
+      {
+        ...secondListener,
+        declaration:
+          "const onScroll = (event) => rows; const onWheel = function (event) { return rows; };",
+      },
+      0,
+    ],
+    [
+      "keeps warnings when a handler replaces the mounted host's remover",
+      {
+        ...secondListener,
+        declaration:
+          "const onScroll = (event) => { event.currentTarget.removeEventListener = () => {}; }; const onWheel = () => {};",
+      },
+      1,
+    ],
+    [
+      "keeps warnings when a handler accesses the listener receiver through this",
+      {
+        ...secondListener,
+        declaration:
+          "const onScroll = function () { this.removeEventListener = () => {}; }; const onWheel = () => {};",
+      },
+      1,
+    ],
+    [
+      "keeps warnings when another listener calls opaque code",
+      {
+        ...secondListener,
+        declaration: "const onScroll = () => {}; const onWheel = () => informConsumer();",
+      },
+      1,
+    ],
+    [
+      "keeps warnings when event binding executes a parameter expression",
+      {
+        ...secondListener,
+        declaration: "const onScroll = ({ [readKey()]: target }) => {}; const onWheel = () => {};",
+      },
+      1,
+    ],
+    ["keeps the unpaired listener", { ...secondListener, beforeReset: "" }, 1],
+    [
+      "keeps the listener with a different capture",
+      {
+        ...secondListener,
+        beforeReset: 'attached.current.removeEventListener("wheel", onWheel, false);',
+      },
+      1,
+    ],
+    [
+      "keeps the warning after an opaque cleanup argument",
+      {
+        ...secondListener,
+        beforeDetach: 'attached.current.removeEventListener("wheel", onWheel, capture());',
+      },
+      1,
+    ],
+    [
+      "keeps warnings when a sibling registration can interrupt attachment",
+      {
+        ...secondListener,
+        declaration: "const onScroll = () => {}; const onWheel = getListener();",
+      },
+      1,
+    ],
+    [
+      "keeps warnings for an arbitrary call between removals",
+      { ...secondListener, beforeReset: `checkReady(); ${secondListener.beforeReset}` },
+      1,
+    ],
+    [
+      "keeps warnings when a sibling uses another receiver",
+      {
+        ...secondListener,
+        beforeReset: 'another.removeEventListener("wheel", onWheel, true);',
+      },
+      1,
+    ],
+    [
+      "keeps warnings for an escaped receiver",
+      { ...secondListener, beforeAttach: "remember(el);" },
+      1,
+    ],
+    [
+      "keeps warnings for a custom host",
+      { ...secondListener, render: "<Wrapper ref={bind} />" },
+      1,
+    ],
+  ])("%s", (_name, options, diagnosticCount) => {
+    const filename = "/authored/native-ref-listener/scroller.tsx";
+    const result = runRule(effectNeedsCleanup, makeComponent(options), {
+      filename,
+      settings: {
+        "react-doctor": {
+          reactStateProviderStockFiles: [filename],
+          reactStateJsxRuntimeStockFiles: [filename],
+        },
+      },
+    });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(diagnosticCount);
   });
 
   it.each([

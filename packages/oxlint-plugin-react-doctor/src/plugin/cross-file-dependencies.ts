@@ -1,7 +1,19 @@
 import { lstatSync } from "node:fs";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
-import { hasAlternateReactHookProvider } from "./utils/has-alternate-installed-react-provider.js";
-import { mayUseClosedSetCleanup } from "./utils/has-configured-react-import-override.js";
+import {
+  hasConfiguredReactImportOverride,
+  mayUseClosedLocalWatchCleanup,
+  mayUseClosedSetCleanup,
+} from "./utils/has-configured-react-import-override.js";
+import { getSelectedReactJsxConfiguration } from "./utils/resolve-tsconfig-alias.js";
+import {
+  hasAlternateReactHookProvider,
+  hasStockInstalledReactJsxRuntime,
+} from "./utils/has-alternate-installed-react-provider.js";
+import {
+  hasNamedReactCallbackRefImports,
+  mayUseReactStateProvider,
+} from "./utils/react-state-provider-snapshot.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
 import { isImportedHttpMiddlewareAdapter } from "./rules/react-builtins/utils/is-imported-http-middleware-adapter.js";
 import { hasNativeIframeReadinessConsumption } from "./rules/state-and-effects/utils/has-native-iframe-readiness-consumption.js";
@@ -288,6 +300,15 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     flattenImportEntries(input.staticImports).some(({ source }) => source === "react")
   ) {
     hasAlternateReactHookProvider(input.absoluteFilePath);
+  }
+  if (
+    mayUseReactStateProvider(input.sourceText) &&
+    hasNamedReactCallbackRefImports(input.staticImports)
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    getSelectedReactJsxConfiguration(input.absoluteFilePath);
+    hasConfiguredJsxRuntime(input.absoluteFilePath);
+    hasStockInstalledReactJsxRuntime(input.absoluteFilePath);
   }
 };
 

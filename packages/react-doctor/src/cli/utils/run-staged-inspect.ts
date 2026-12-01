@@ -94,6 +94,9 @@ interface ScanStagedProjectInput {
   readonly input: RunStagedInspectInput;
   readonly projectRun: StagedProjectRun;
   readonly snapshotDirectory: string;
+  readonly reactStateProviderScope: Awaited<
+    ReturnType<typeof materializeStagedFiles>
+  >["reactStateProviderScope"];
   readonly stagedLineRanges: Awaited<ReturnType<typeof getChangedLineRanges>>;
   readonly isMultiProject: boolean;
 }
@@ -299,6 +302,7 @@ const scanStagedProject = async ({
   input,
   projectRun,
   snapshotDirectory,
+  reactStateProviderScope,
   stagedLineRanges,
   isMultiProject,
 }: ScanStagedProjectInput): Promise<
@@ -322,6 +326,7 @@ const scanStagedProject = async ({
     deadlineEpochMs: input.scanDeadlineEpochMs,
     includePaths: [...includePaths],
     jsxRuntimeConfigRoot: snapshotDirectory,
+    reactStateProviderScope: reactStateProviderScope ?? { rootDirectory: snapshotDirectory },
     configOverride: projectScan.projectConfig,
     configSourceDirectory: projectScan.projectConfigSourceDirectory ?? undefined,
     contextual: resolveScope(input.flags, input.scanTarget.userConfig).scope === "contextual",
@@ -467,6 +472,7 @@ const runMaterializedStagedInspect = async ({
         input,
         projectRun,
         snapshotDirectory: snapshot.tempDirectory,
+        reactStateProviderScope: snapshot.reactStateProviderScope,
         stagedLineRanges,
         isMultiProject,
       }),

@@ -131,6 +131,7 @@ import { doesPrivateEntriesSnapshotReleaseListener } from "./utils/does-private-
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { hasReturnedOwnedHistoryListener } from "./utils/has-returned-owned-history-listener.js";
+import { isEventOwnedFileReaderListener } from "./utils/is-event-owned-file-reader-listener.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
 import { resolveRenderWrittenTimerCleanupCallback } from "./utils/resolve-render-written-timer-cleanup-callback.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -15155,6 +15156,8 @@ const findRetainedFunctionLeak = (
       };
       if (
         !hasSelfReleasingListenerOptions(child, context) &&
+        (options?.isEffectInvoked ||
+          !isEventOwnedFileReaderListener(child, retainedFunction, context)) &&
         !hasReleaseForUsage(subscriptionUsage)
       ) {
         leak = subscriptionUsage;

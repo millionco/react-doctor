@@ -5,6 +5,7 @@ import { findJsxAttribute } from "../../utils/find-jsx-attribute.js";
 import { getAuthoritativeJsxAttribute } from "../../utils/get-authoritative-jsx-attribute.js";
 import { getUnvariantClassNameTokens } from "../../utils/get-unvariant-class-name-tokens.js";
 import { hasJsxSpreadAttribute } from "../../utils/has-jsx-spread-attribute.js";
+import { hasOwnedTextareaAutoGrow } from "../../utils/has-owned-textarea-auto-grow.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { parseTailwindClassNameToken } from "../../utils/parse-tailwind-class-name-token.js";
 import { resolveJsxElementType } from "../../utils/resolve-jsx-element-type.js";
@@ -116,6 +117,7 @@ export const noNonresizableTextarea = defineRule({
         return;
       }
 
+      if (hasOwnedTextareaAutoGrow(node, context.scopes)) return;
       const reportNode: EsTreeNode = resizeProperty ?? node;
       if (!isNodeOfType(reportNode, "Property") && !isNodeOfType(reportNode, "JSXOpeningElement"))
         return;

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   CROSS_FILE_RULE_IDS,
+  captureReactStateProviderSnapshot,
   collectCrossFileDependencyProbes,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -154,7 +155,7 @@ const collectSidecarProbesForFiles = async (input: {
   pooled: PooledProbeCollection | null;
 }): Promise<Map<string, ReadonlyArray<number> | null>> => {
   const internRelativeProbe = (
-    kind: "content" | "exists",
+    kind: "content" | "exists" | "directory" | "realpath",
     relativePath: string,
     knownAnswer: string | null,
   ): number =>
@@ -163,8 +164,10 @@ const collectSidecarProbesForFiles = async (input: {
       relativePath,
       knownAnswer ?? input.probeAnswers.answerFor(kind, relativePath),
     );
-  const internProbe = (kind: "content" | "exists", absolutePath: string): number =>
-    internRelativeProbe(kind, input.probeAnswers.toRelativePath(absolutePath), null);
+  const internProbe = (
+    kind: "content" | "exists" | "directory" | "realpath",
+    absolutePath: string,
+  ): number => internRelativeProbe(kind, input.probeAnswers.toRelativePath(absolutePath), null);
   const buildProbeIds = (file: string): number[] | null => {
     const trace = collectFileProbeTrace(
       collectCrossFileDependencyProbes,
@@ -182,6 +185,12 @@ const collectSidecarProbesForFiles = async (input: {
     // the resolvers can (`"dir"` vs `"none"`).
     for (const existencePath of trace.existencePaths) {
       probeIds.push(internProbe("exists", existencePath));
+    }
+    for (const directoryPath of trace.directoryPaths) {
+      probeIds.push(internProbe("directory", directoryPath));
+    }
+    for (const realpathPath of trace.realpathPaths) {
+      probeIds.push(internProbe("realpath", realpathPath));
     }
     return probeIds;
   };
@@ -548,6 +557,36 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     );
     const preparedLintSources = prepareLintSources(rootDirectory, configDirectory, candidateFiles);
     const lintFiles = preparedLintSources.lintFiles;
+    const reactStateProviderSnapshot = captureReactStateProviderSnapshot(
+      rootDirectory,
+      candidateFiles,
+      options.reactStateProviderScope,
+    );
+    const stockReactStateProviders = new Set(
+      reactStateProviderSnapshot.filter(({ stock }) => stock).map(({ filename }) => filename),
+    );
+    const stockJsxRuntimeFiles = (dialect: "automatic" | "classic") =>
+      new Set(
+        reactStateProviderSnapshot
+          .filter(({ jsxDialect }) => jsxDialect === dialect)
+          .map(({ filename }) => filename),
+      );
+    const stockProviderLintFiles = (originalFiles: ReadonlySet<string>) =>
+      lintFiles
+        .map((filename) => path.resolve(rootDirectory, filename))
+        .filter((filename) => {
+          const original = preparedLintSources.sourcePathByLintPath.get(filename) ?? filename;
+          return originalFiles.has(path.resolve(rootDirectory, original));
+        })
+        .sort();
+    const stockReactStateProviderFiles = stockProviderLintFiles(stockReactStateProviders);
+    const stockReactStateJsxRuntimeFiles = stockProviderLintFiles(
+      stockJsxRuntimeFiles("automatic"),
+    );
+    const stockReactStateJsxRuntimeClassicFiles = stockProviderLintFiles(
+      stockJsxRuntimeFiles("classic"),
+    );
+    options.onReactStateProviderSnapshot?.(reactStateProviderSnapshot);
     const hasPreparedFiles = preparedLintSources.sourcePathByLintPath.size > 0;
     const lintProject =
       !project.hasThree && preparedLintSources.hasThreeModuleImport
@@ -573,6 +612,9 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         serverAuthFunctionNames,
         onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
+        stockReactStateProviderFiles,
+        stockReactStateJsxRuntimeFiles,
+        stockReactStateJsxRuntimeClassicFiles,
         severityControls,
         adoptedSettings,
         userPlugins,

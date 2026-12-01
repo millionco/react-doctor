@@ -42,11 +42,18 @@ export class LintPartialFailures extends Context.Service<
   );
 }
 
+import type {
+  ReactStateProviderScope,
+  ReactStateProviderSnapshot,
+} from "oxlint-plugin-react-doctor/core";
+
 export interface LintInput {
   readonly rootDirectory: string;
   readonly project: ProjectInfo;
   readonly includePaths?: ReadonlyArray<string>;
   readonly precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  readonly reactStateProviderScope?: ReactStateProviderScope;
+  readonly onReactStateProviderSnapshot?: (snapshot: ReactStateProviderSnapshot) => void;
   readonly customRulesOnly?: boolean;
   readonly respectInlineDisables?: boolean;
   readonly adoptExistingLintConfig?: boolean;
@@ -148,6 +155,8 @@ export class Linter extends Context.Service<
                   project: input.project,
                   includePaths: input.includePaths ? [...input.includePaths] : undefined,
                   precomputedSourceFiles: input.precomputedSourceFiles,
+                  reactStateProviderScope: input.reactStateProviderScope,
+                  onReactStateProviderSnapshot: input.onReactStateProviderSnapshot,
                   nodeBinaryPath: input.nodeBinaryPath,
                   customRulesOnly: input.customRulesOnly,
                   respectInlineDisables: input.respectInlineDisables,

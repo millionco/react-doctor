@@ -15,6 +15,17 @@ export const FAST_REFRESH_CONFIG_FILENAMES = [
   "rspack.config.js",
 ] as const;
 
+export const RUNTIME_BUILD_CONFIG_FILENAMES = [
+  ...FAST_REFRESH_CONFIG_FILENAMES,
+  "next.config.js",
+  "next.config.mjs",
+  "next.config.ts",
+  "rollup.config.cjs",
+  "rollup.config.js",
+  "rollup.config.mjs",
+  "rollup.config.ts",
+] as const;
+
 export const MINIMUM_FAST_REFRESH_VERSIONS = {
   dumi: { major: 2, minor: 0 },
   expo: { major: 36, minor: 0 },

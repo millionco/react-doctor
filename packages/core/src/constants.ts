@@ -1,3 +1,8 @@
+import {
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "oxlint-plugin-react-doctor/core";
+
 // SOURCE_FILE_PATTERN, GIT_LS_FILES_MAX_BUFFER_BYTES, and
 // IGNORED_DIRECTORIES live in `./project-info/constants.js`
 // (the project-discovery subtree). Re-exported here so core
@@ -533,13 +538,12 @@ export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
   "jsconfig.json",
   "package.json",
   "pnpm-workspace.yaml",
-  "vite.config.ts",
-  "vite.config.mts",
-  "vite.config.cts",
-  "vite.config.js",
-  "vite.config.mjs",
-  "vite.config.cjs",
+  ...RUNTIME_BUILD_CONFIG_FILENAMES,
 ] as const;
+
+export const JSX_ONLY_RUNTIME_CONFIG_FILENAMES = [...JSX_RUNTIME_CONFIG_FILENAMES].filter(
+  (name) => !(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES as ReadonlyArray<string>).includes(name),
+);
 
 /**
  * Project-config files that `StagedFiles.materialize` copies into
@@ -960,7 +964,7 @@ export const FILE_LINT_CACHE_MAX_FILE_COUNT = 50_000;
 // unchanged file. Shares the file cache's bucket/file caps.
 // Bumped to 3 with the same parser-diagnostic compatibility change, and to 4
 // when probes became an interned per-bucket table referenced by id.
-export const SIDECAR_LINT_CACHE_SCHEMA_VERSION = 5;
+export const SIDECAR_LINT_CACHE_SCHEMA_VERSION = 6;
 
 export const SIDECAR_LINT_CACHE_FILENAME = "sidecar-lint-cache.json";
 

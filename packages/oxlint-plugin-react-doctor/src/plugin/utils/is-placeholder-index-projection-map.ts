@@ -233,6 +233,28 @@ export const isPlaceholderIndexProjectionMap = (
     scopes.symbolFor(renderItem)?.references.length !== 0
   )
     return false;
+  const renderIndexSymbol = scopes.symbolFor(renderIndex);
+  if (
+    !renderIndexSymbol ||
+    renderIndexSymbol.references.some(({ identifier }) => {
+      const value = findTransparentExpressionRoot(identifier);
+      const parent = value.parent;
+      if (
+        isNodeOfType(parent, "MemberExpression") &&
+        parent.computed &&
+        parent.property === value
+      ) {
+        return !isProviderCarrier(parent.object, scopes);
+      }
+      return (
+        isNodeOfType(parent, "CallExpression") &&
+        parent.arguments.some((argument) => argument === value) &&
+        isNodeOfType(parent.callee, "MemberExpression") &&
+        !isProviderCarrier(parent.callee.object, scopes)
+      );
+    })
+  )
+    return false;
   const resultSymbol = scopes.symbolFor(member.object);
   if (!resultSymbol || !isReadonlySymbol(resultSymbol)) return false;
   const initializer = getDirectConstInitializer(resultSymbol);

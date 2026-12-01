@@ -180,6 +180,22 @@ describe("scan result cache", () => {
     fs.mkdirSync(supplier, { recursive: true });
     fs.writeFileSync(path.join(supplier, "package.json"), "{}");
     expect(await cacheKey(projectDirectory, options)).toBeNull();
+  });
+
+  it("bypasses lint replay when an ignored TSup config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "tsup-runtime-cache", {
+      files: {
+        ".gitignore": "tsup.config.ts\n",
+        "src/App.tsx":
+          'import { useMemo } from "react"; export const App = () => useMemo(() => <main />, []);',
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const lint = baseOptions({ lint: true });
+    expect(await cacheKey(projectDirectory, lint)).not.toBeNull();
+
+    fs.writeFileSync(path.join(projectDirectory, "tsup.config.ts"), "export default {};");
+    expect(await cacheKey(projectDirectory, lint)).toBeNull();
     expect(await cacheKey(projectDirectory, baseOptions({ lint: false }))).not.toBeNull();
   });
 

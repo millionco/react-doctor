@@ -10,6 +10,8 @@ import { getReactDoctorStringSetting } from "../../utils/get-react-doctor-settin
 import { getFreshCallbackCoveredBindings } from "./exhaustive-deps-fresh-callback-coverage.js";
 import { readNamedVite8CallbackCompiler } from "../../utils/read-named-vite8-callback-compiler.js";
 import { STOCK_VITE8_CALLBACK_PROFILE } from "../../utils/stock-vite8-callback-profile.js";
+import { hasVerifiedStockTsupMemoFactory } from "../../utils/read-verified-stock-tsup-memo-factory.js";
+import { readDeferredMemoCaptureShape } from "./exhaustive-deps-deferred-memo-capture.js";
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
@@ -871,6 +873,7 @@ const collectCaptureDepKeys = (
   coveredBooleanGuard?: EsTreeNode,
   declaredAliasSymbols?: ReadonlySet<SymbolDescriptor>,
   declaredImportedForwarderDeps?: ReadonlyMap<string, EsTreeNode>,
+  omittedMemoGuard?: EsTreeNode,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const projectedLiterals = privateLiteralReads
@@ -889,6 +892,7 @@ const collectCaptureDepKeys = (
   for (const reference of closureCaptures(callback, scopes)) {
     if (reference.identifier === projectedBooleanMemoTest) continue;
     if (reference.identifier === coveredBooleanGuard) continue;
+    if (reference.identifier === omittedMemoGuard) continue;
     const symbol = reference.resolvedSymbol;
     if (!symbol) continue;
     if (isRecursiveInitializerCapture(symbol, callback)) continue;
@@ -3486,6 +3490,14 @@ If the missing value is recreated every render, move it inside the hook or stabi
           }
           declaredKeyToReportNode.set(key, elementNode);
         }
+        const memoShape =
+          shouldUseCuratedBehavior && hookName === "useMemo"
+            ? readDeferredMemoCaptureShape(node, callbackArgument, depsArgument, context.scopes)
+            : null;
+        const omittedMemoGuard =
+          memoShape && hasVerifiedStockTsupMemoFactory(memoShape.factory, hostContext)
+            ? memoShape.guard
+            : undefined;
         const {
           keys: captureKeys,
           stableCapturedNames,
@@ -3523,6 +3535,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           shouldUseCuratedBehavior && isDirectNamedReactHookCall(node, "useEffect", context.scopes)
             ? declaredKeyToReportNode
             : undefined,
+          omittedMemoGuard,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

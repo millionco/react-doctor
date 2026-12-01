@@ -270,8 +270,31 @@ const collectImportedMemoizedHandlerDependencies: CrossFileDependencyCollector =
   }
 };
 
-const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) => {
+const collectImportedInputProviderDependencies: CrossFileDependencyCollector = (input) => {
+  const staticImports = input.staticImports.filter(
+    ({ moduleRequest }) =>
+      moduleRequest.value.startsWith("./") || moduleRequest.value.startsWith("../"),
+  );
+  if (staticImports.length === 0) return;
+  collectImportedJsxComponentDependencies({
+    absoluteFilePath: input.absoluteFilePath,
+    staticImports,
+    program: input.getProgram(),
+    resolveComponent: (filename, source, exportedName) => {
+      if (exportedName === "default") return;
+      const resolved = resolveUniqueRelativeFileImportPath(filename, source, true);
+      if (resolved) parseSourceFile(resolved);
+    },
+  });
+};
+
+const collectEffectInputProviderDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
+  collectImportedInputProviderDependencies(input);
+};
+
+const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectInputProviderDependencies(input);
   if (flattenImportEntries(input.staticImports).some((entry) => entry.source === "twilio-video")) {
     hasSupportedTwilioVideoSnapshotApi(input.absoluteFilePath);
   }
@@ -486,7 +509,7 @@ const collectNoAdjustStateDependencies: CrossFileDependencyCollector = (input) =
   // Native attachment checks depend on path identity as well as file existence and content.
   // The sidecar fingerprint cannot express path identity. Re-lint potential users on every scan.
   if (mayReadNativeMeasurementGraph(input.getProgram())) return false;
-  collectEffectValueHelperDependencies(input);
+  collectEffectInputProviderDependencies(input);
 };
 
 const flattenProgramImportEntries = (program: EsTreeNode): ImportEntryName[] => {
@@ -949,9 +972,9 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],
     ["no-derived-state", collectDerivedStateDependencies],
     ["no-derived-useState", (input) => collectFunctionExportDependencies(input, 0)],
-    ["no-derived-state-effect", collectEffectValueHelperDependencies],
-    ["no-event-handler", collectEffectValueHelperDependencies],
-    ["no-initialize-state", collectEffectValueHelperDependencies],
+    ["no-derived-state-effect", collectEffectInputProviderDependencies],
+    ["no-event-handler", collectEffectInputProviderDependencies],
+    ["no-initialize-state", collectEffectInputProviderDependencies],
     ["no-reset-all-state-on-prop-change", collectNativeIframeReadinessDependencies],
     ["no-mutating-reducer-state", collectMutatingReducerDependencies],
     ["no-spread-accumulator-in-reduce", collectFrozenLiteralDependencies],

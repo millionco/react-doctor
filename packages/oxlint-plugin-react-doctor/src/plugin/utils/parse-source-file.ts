@@ -60,6 +60,8 @@ export const parseCrossFileSource = (
 
 interface CacheEntry {
   readonly mtimeMs: number;
+  readonly ctimeMs: number;
+  readonly inode: number;
   readonly size: number;
   readonly program: EsTreeNode | null;
 }
@@ -90,7 +92,7 @@ export const parseSourceText = ({
 };
 
 // Module-level cache of parsed Programs keyed by absolute file path and language.
-// Each entry stores the file's mtime + byte size at parse time so a
+// Each entry stores the file's timestamps, inode, and size at parse time so a
 // changed file invalidates the cache automatically. Storing `null`
 // for known-broken files prevents re-parsing the same .d.ts /
 // generated / unparseable file on every rule invocation.
@@ -116,7 +118,7 @@ const rememberParsedFile = (absoluteFilePath: string, entry: CacheEntry): void =
 // with parent references attached, or null when the file is missing
 // / too large / .d.ts-only / fails to parse.
 //
-// Cached by (absolute path, language, mtime, size). Re-parsing only happens
+// Cached by (absolute path, language, timestamps, inode, size). Re-parsing only happens
 // when one of those changes. Cache lives for the lifetime of the
 // Node process, which matches the way oxlint runs a single batch
 // of files per process.
@@ -147,7 +149,13 @@ export const parseSourceFile = (
   if (fileStat.size > CROSS_FILE_PARSE_MAX_BYTES) return null;
 
   const cached = shouldSkipCache ? undefined : parseCache.get(cacheKey);
-  if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
+  if (
+    cached &&
+    cached.mtimeMs === fileStat.mtimeMs &&
+    cached.ctimeMs === fileStat.ctimeMs &&
+    cached.inode === fileStat.ino &&
+    cached.size === fileStat.size
+  ) {
     rememberParsedFile(cacheKey, cached);
     return cached.program;
   }
@@ -165,6 +173,8 @@ export const parseSourceFile = (
     if (!shouldSkipCache)
       rememberParsedFile(cacheKey, {
         mtimeMs: fileStat.mtimeMs,
+        ctimeMs: fileStat.ctimeMs,
+        inode: fileStat.ino,
         size: fileStat.size,
         program: null,
       });
@@ -178,6 +188,8 @@ export const parseSourceFile = (
     if (!shouldSkipCache)
       rememberParsedFile(cacheKey, {
         mtimeMs: fileStat.mtimeMs,
+        ctimeMs: fileStat.ctimeMs,
+        inode: fileStat.ino,
         size: fileStat.size,
         program: null,
       });
@@ -193,6 +205,8 @@ export const parseSourceFile = (
   if (!shouldSkipCache)
     rememberParsedFile(cacheKey, {
       mtimeMs: fileStat.mtimeMs,
+      ctimeMs: fileStat.ctimeMs,
+      inode: fileStat.ino,
       size: fileStat.size,
       program: parsedProgram,
     });

@@ -3,7 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import { materializeSourceTree } from "@react-doctor/core";
-import { UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME } from "oxlint-plugin-react-doctor/core";
+import {
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
+  UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
+} from "oxlint-plugin-react-doctor/core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 describe("materializeSourceTree", () => {
@@ -128,6 +131,40 @@ describe("materializeSourceTree", () => {
         fs.existsSync(path.join(tempDirectory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME)),
       ).toBe(expectsUnverified);
       expect(fs.existsSync(path.join(tempDirectory, "vite.config.mjs"))).toBe(false);
+    },
+  );
+
+  it.each([false, true])(
+    "qualifies a compiler config without copying it to the snapshot (HEAD only: %s)",
+    async (headOnly) => {
+      const config = path.join(directory, ".babelrc");
+      const content = '{"presets":["authored-compiler"]}';
+      const source = 'import { useState } from "react"; for (const row of []) {}';
+      fs.mkdirSync(path.join(directory, ".git"));
+      fs.writeFileSync(config, content);
+
+      await Effect.runPromise(
+        materializeSourceTree({
+          directory,
+          files: ["src/app.tsx"],
+          tempDirectory,
+          readContent: () => Effect.succeed(source),
+          readSnapshotConfig: (paths) => {
+            expect(paths.has(".babelrc")).toBe(true);
+            return Effect.succeed({
+              configs: headOnly ? new Map() : new Map([[".babelrc", content]]),
+              headOnlyRuntimeConfigs: headOnly ? new Map([[config, content]]) : new Map(),
+            });
+          },
+        }),
+      );
+      expect(fs.existsSync(path.join(tempDirectory, ".babelrc"))).toBe(false);
+      expect(fs.existsSync(path.join(tempDirectory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME))).toBe(
+        !headOnly,
+      );
+      expect(
+        fs.existsSync(path.join(tempDirectory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME)),
+      ).toBe(false);
     },
   );
 

@@ -352,6 +352,34 @@ export const hasConfiguredTsconfigImportResolution = (directory: string, source:
     );
   });
 
+const JSX_RUNTIME_SPECIFIERS = ["react", "react/jsx-runtime", "react/jsx-dev-runtime"];
+
+export const hasConfiguredJsxRuntimeInTsconfig = (filename: string): boolean => {
+  const config = parseTsconfigFile(filename, []);
+  if (!config || Array.isArray(config) || "extends" in config || "references" in config)
+    return true;
+  if (config.compilerOptions === undefined) return false;
+  const options = config.compilerOptions;
+  if (!isObjectRecord(options) || Array.isArray(options)) return true;
+  const { baseUrl, jsxImportSource, jsxFactory, jsxFragmentFactory, jsx, paths } = options;
+  if (
+    baseUrl !== undefined ||
+    (jsxImportSource !== undefined && jsxImportSource !== "react") ||
+    (jsxFactory !== undefined && jsxFactory !== "React.createElement") ||
+    (jsxFragmentFactory !== undefined && jsxFragmentFactory !== "React.Fragment") ||
+    (jsx !== undefined &&
+      jsx !== "react" &&
+      jsx !== "react-jsx" &&
+      jsx !== "react-jsxdev" &&
+      jsx !== "preserve")
+  ) {
+    return true;
+  }
+  return [...parsePathsField(paths).keys()].some((pattern) =>
+    JSX_RUNTIME_SPECIFIERS.some((source) => matchPathPattern(source, pattern) !== null),
+  );
+};
+
 // Resolves a non-relative import `source` (e.g. `@/components/Search`)
 // through the nearest tsconfig/jsconfig `paths` + `baseUrl` to a
 // concrete file on disk, or null when no alias matches. Relative

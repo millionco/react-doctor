@@ -1,4 +1,7 @@
-import { RUNTIME_BUILD_CONFIG_FILENAMES } from "oxlint-plugin-react-doctor/core";
+import {
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "oxlint-plugin-react-doctor/core";
 
 // SOURCE_FILE_PATTERN, GIT_LS_FILES_MAX_BUFFER_BYTES, and
 // IGNORED_DIRECTORIES live in `./project-info/constants.js`
@@ -531,6 +534,10 @@ export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
   "pnpm-workspace.yaml",
   ...RUNTIME_BUILD_CONFIG_FILENAMES,
 ] as const;
+
+export const JSX_ONLY_RUNTIME_CONFIG_FILENAMES = [...JSX_RUNTIME_CONFIG_FILENAMES].filter(
+  (name) => !(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES as ReadonlyArray<string>).includes(name),
+);
 
 /**
  * Project-config files that `StagedFiles.materialize` copies into

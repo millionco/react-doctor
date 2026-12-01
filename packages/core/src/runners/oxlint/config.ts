@@ -21,7 +21,10 @@ import type { JsPluginEntry, ResolvedUserPlugin } from "./plugin-resolution.js";
 import { shouldEnableRuleByDefaultStatus } from "../../utils/should-enable-rule-by-default-status.js";
 import type { UnpluginAutoImportGlobalScope } from "./collect-unplugin-auto-import-global-scopes.js";
 
-import { REACT_STATE_PROVIDER_STOCK_FILES_SETTING } from "oxlint-plugin-react-doctor/core";
+import {
+  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
+  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+} from "oxlint-plugin-react-doctor/core";
 
 export interface OxlintConfigOptions {
   pluginPath: string;
@@ -38,6 +41,7 @@ export interface OxlintConfigOptions {
   onlyExportComponents?: OnlyExportComponentsConfig;
   projectIndexModuleSources?: ReadonlyArray<string>;
   stockReactStateProviderFiles?: ReadonlyArray<string>;
+  stockReactStateJsxRuntimeFiles?: ReadonlyArray<string>;
   severityControls?: RuleSeverityControls;
   adoptedSettings?: AdoptedLintConfigSettings;
   /**
@@ -153,6 +157,7 @@ export const createOxlintConfig = ({
   onlyExportComponents,
   projectIndexModuleSources,
   stockReactStateProviderFiles,
+  stockReactStateJsxRuntimeFiles,
   severityControls,
   adoptedSettings = {},
   userPlugins = [],
@@ -352,6 +357,9 @@ export const createOxlintConfig = ({
         ...(onlyExportComponents !== undefined ? { onlyExportComponents } : {}),
         ...(stockReactStateProviderFiles !== undefined && ruleSelection !== "cacheable"
           ? { [REACT_STATE_PROVIDER_STOCK_FILES_SETTING]: [...stockReactStateProviderFiles] }
+          : {}),
+        ...(stockReactStateJsxRuntimeFiles !== undefined && ruleSelection !== "cacheable"
+          ? { [REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING]: [...stockReactStateJsxRuntimeFiles] }
           : {}),
         ...(projectIndexModuleSources !== undefined
           ? { projectIndexModuleSources: [...projectIndexModuleSources] }

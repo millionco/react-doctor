@@ -138,7 +138,8 @@ const OPTIONAL_CACHED_SCAN_PAYLOAD_FIELDS: ReadonlyArray<CachedScanPayloadFieldV
           isRecord(entry) &&
           typeof entry.filename === "string" &&
           path.isAbsolute(entry.filename) &&
-          typeof entry.stock === "boolean",
+          typeof entry.stock === "boolean" &&
+          (entry.jsxRuntimeStock === undefined || typeof entry.jsxRuntimeStock === "boolean"),
       ),
   },
 ];

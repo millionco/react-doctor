@@ -1,6 +1,9 @@
 import {
   hasAlternateInstalledReactProvider,
   hasConfiguredReactImportOverrideAbove,
+  hasConfiguredJsxRuntimeAbove,
+  mayHaveDenseLiteralRowWriter,
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
@@ -10,6 +13,7 @@ import path from "node:path";
 import { parseSync } from "oxc-parser";
 import {
   LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+  JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
   STAGED_FILES_PROJECT_CONFIG_FILENAMES,
 } from "./constants.js";
 import type { ReactDoctorError } from "./errors.js";
@@ -73,6 +77,7 @@ export const materializeSourceTree = (input: {
   readonly readContent: (relativePath: string) => Effect.Effect<string | null, ReactDoctorError>;
   readonly readSnapshotConfig?: (
     paths: ReadonlySet<string>,
+    checkedAncestorConfigNames: ReadonlyArray<string>,
   ) => Effect.Effect<SnapshotConfigContents | null, ReactDoctorError>;
   /**
    * Tree-relative subdirectories that are themselves project roots (a
@@ -85,6 +90,7 @@ export const materializeSourceTree = (input: {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
     const reactProviderFiles: string[] = [];
+    const denseRowProviderFiles = new Set<string>();
     const omittedHeadRuntimeConfigs = new Set<string>();
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
     for (const relativePath of input.files) {
@@ -105,6 +111,7 @@ export const materializeSourceTree = (input: {
       materializedFiles.push(relativePath);
       if (input.readSnapshotConfig && mayUseNamedReactStateProvider(candidateTargetPath, content)) {
         reactProviderFiles.push(relativePath);
+        if (mayHaveDenseLiteralRowWriter(content)) denseRowProviderFiles.add(relativePath);
       }
     }
     yield* Effect.sync(() => {
@@ -139,6 +146,10 @@ export const materializeSourceTree = (input: {
     });
     if (reactProviderFiles.length > 0 && input.readSnapshotConfig) {
       const configPaths = new Set<string>();
+      const denseRowConfigNames = [
+        ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+        ...JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
+      ];
       for (const relativePath of reactProviderFiles) {
         const sourceDirectory = path.dirname(path.resolve(resolvedTempDirectory, relativePath));
         for (const ancestor of ancestorDirectories(sourceDirectory, { includeStart: true })) {
@@ -146,14 +157,22 @@ export const materializeSourceTree = (input: {
             .relative(resolvedTempDirectory, ancestor)
             .split(path.sep)
             .join("/");
-          for (const configName of LINT_MODULE_RESOLUTION_CONFIG_FILENAMES) {
+          const configNames = denseRowProviderFiles.has(relativePath)
+            ? denseRowConfigNames
+            : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES;
+          for (const configName of configNames) {
             configPaths.add(path.posix.join(subdirectory, configName));
           }
           if (ancestor === resolvedTempDirectory) break;
         }
       }
       const selectedConfigs = yield* input
-        .readSnapshotConfig(configPaths)
+        .readSnapshotConfig(
+          configPaths,
+          denseRowProviderFiles.size > 0
+            ? denseRowConfigNames
+            : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+        )
         .pipe(Effect.orElseSucceed(() => null));
       yield* Effect.sync(() => {
         const markUnverified = (directory: string) => {
@@ -168,9 +187,12 @@ export const materializeSourceTree = (input: {
         // discovery. Only this rule's provider check uses the attested absence.
         const originalRoot = path.resolve(input.directory);
         const omittedOriginalConfigs = new Set<string>();
+        const headOnlyOriginalConfigs = new Set<string>();
         for (const [original, content] of selectedConfigs.headOnlyRuntimeConfigs ?? []) {
           try {
             if (!isExactRegularFile(original, content)) continue;
+            headOnlyOriginalConfigs.add(original);
+            headOnlyOriginalConfigs.add(fs.realpathSync.native(original));
             if (!isPathInsideDirectory(original, originalRoot)) {
               omittedOriginalConfigs.add(fs.realpathSync.native(original));
               omittedOriginalConfigs.add(original);
@@ -187,9 +209,36 @@ export const materializeSourceTree = (input: {
           markUnverified(resolvedTempDirectory);
           return;
         }
+        const markJsxUnverified = (directory: string) => {
+          fs.writeFileSync(path.join(directory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME), "");
+        };
+        if (
+          denseRowProviderFiles.size > 0 &&
+          (selectedConfigs.hasUnverifiedJsxConfigAncestor ||
+            hasConfiguredJsxRuntimeAbove(input.directory, omittedOriginalConfigs))
+        ) {
+          markJsxUnverified(resolvedTempDirectory);
+        }
         for (const relativePath of configPaths) {
           const target = path.resolve(resolvedTempDirectory, relativePath);
           const selected = selectedConfigs.configs.get(relativePath);
+          if (JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(relativePath))) {
+            const original = path.resolve(originalRoot, relativePath);
+            try {
+              if (
+                selected === undefined &&
+                (headOnlyOriginalConfigs.has(original) ||
+                  fs.lstatSync(original, { throwIfNoEntry: false }) === undefined)
+              )
+                continue;
+            } catch {
+              // An unreadable compiler input will keep the original warning.
+            }
+            // Additional compiler configs only qualify this rule's JSX proof.
+            // Leave them out of the temporary project used by the other rules.
+            markJsxUnverified(path.dirname(target));
+            continue;
+          }
           try {
             const stat = fs.lstatSync(target, { throwIfNoEntry: false });
             const same =

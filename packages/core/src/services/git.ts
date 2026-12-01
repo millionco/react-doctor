@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RUNTIME_BUILD_CONFIG_FILENAMES } from "oxlint-plugin-react-doctor/core";
+import {
+  JSX_BUILD_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "oxlint-plugin-react-doctor/core";
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
@@ -18,6 +21,7 @@ import {
   GITHUB_VIEWER_PERMISSION_TIMEOUT_MS,
   GIT_LS_FILES_MAX_BUFFER_BYTES,
   GIT_SHOW_MAX_BUFFER_BYTES,
+  JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
   SPAWN_ARGS_MAX_LENGTH_CHARS,
   SPAWN_ARGS_MAX_LENGTH_CHARS_DARWIN,
   SPAWN_ARGS_MAX_LENGTH_CHARS_POSIX,
@@ -153,9 +157,13 @@ const splitNullSeparated = (value: string): ReadonlyArray<string> =>
 export interface SnapshotConfigContents {
   readonly configs: ReadonlyMap<string, string | null>;
   readonly headOnlyRuntimeConfigs?: ReadonlyMap<string, string>;
+  readonly hasUnverifiedJsxConfigAncestor?: boolean;
 }
 
-const PROJECT_RUNTIME_CONFIG_FILENAMES = new Set<string>(RUNTIME_BUILD_CONFIG_FILENAMES);
+const PROJECT_RUNTIME_CONFIG_FILENAMES = new Set<string>([
+  ...RUNTIME_BUILD_CONFIG_FILENAMES,
+  ...JSX_BUILD_CONFIG_FILENAMES,
+]);
 
 const parseSnapshotConfigBlobs = (
   stdout: string,
@@ -1049,6 +1057,7 @@ export class Git extends Context.Service<
             const blobs = yield* listSnapshotConfigBlobs(rootDirectory, repositoryPaths, ref);
             if (blobs === null) return null;
             const content = new Map<string, string | null>();
+            let hasUnverifiedJsxConfigAncestor = false;
             for (const [filename, objectId] of blobs) {
               const selected = yield* readSnapshotConfigBlob(rootDirectory, objectId);
               if (!ancestorPaths.has(filename)) {
@@ -1066,13 +1075,17 @@ export class Git extends Context.Service<
                   info.size !== Buffer.byteLength(selected) ||
                   fs.readFileSync(original, "utf8") !== selected
                 ) {
-                  return null;
+                  if (!JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(filename)))
+                    return null;
+                  hasUnverifiedJsxConfigAncestor = true;
                 }
               } catch {
-                return null;
+                if (!JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(filename)))
+                  return null;
+                hasUnverifiedJsxConfigAncestor = true;
               }
             }
-            if (ref === undefined) return { configs: content };
+            if (ref === undefined) return { configs: content, hasUnverifiedJsxConfigAncestor };
 
             // A matching regular tracked HEAD blob establishes that this live
             // resolver file was added after the selected base.
@@ -1084,7 +1097,8 @@ export class Git extends Context.Service<
                   isFile(path.resolve(rootDirectory, filename)),
               ),
             );
-            if (possibleHeadOnly.size === 0) return { configs: content };
+            if (possibleHeadOnly.size === 0)
+              return { configs: content, hasUnverifiedJsxConfigAncestor };
 
             const knownHead = yield* listSnapshotConfigBlobs(
               rootDirectory,
@@ -1111,7 +1125,7 @@ export class Git extends Context.Service<
                 // A changed, missing, or symlinked file proves no omission.
               }
             }
-            return { configs: content, headOnlyRuntimeConfigs };
+            return { configs: content, headOnlyRuntimeConfigs, hasUnverifiedJsxConfigAncestor };
           }).pipe(Effect.withSpan("Git.snapshotConfigContents")),
         showStagedContent: (directory, relativePath, options) =>
           runCommand({

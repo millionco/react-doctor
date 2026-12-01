@@ -35,6 +35,8 @@ export {
   captureReactStateProviderSnapshot,
   isCurrentReactStateProviderSnapshot,
   mayUseReactStateProvider,
+  mayHaveDenseLiteralRowWriter,
+  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
   REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
   type ReactStateProviderScope,
   type ReactStateProviderSnapshot,
@@ -73,3 +75,10 @@ export type { EsTreeNode } from "./plugin/utils/es-tree-node.js";
 export type { FileScan, ScanFinding, ScannedFile } from "./plugin/utils/file-scan.js";
 export type { Rule, RuleExecution, RuleFramework, RuleSeverity } from "./plugin/utils/rule.js";
 export type { OxlintRuleSeverity } from "./types.js";
+
+export { hasConfiguredJsxRuntimeAbove } from "./plugin/utils/has-configured-jsx-runtime.js";
+export {
+  JSX_BUILD_CONFIG_FILENAMES,
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
+} from "./plugin/constants/jsx-runtime-config.js";

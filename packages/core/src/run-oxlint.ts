@@ -578,13 +578,21 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     const stockReactStateProviders = new Set(
       reactStateProviderSnapshot.filter(({ stock }) => stock).map(({ filename }) => filename),
     );
-    const stockReactStateProviderFiles = lintFiles
-      .map((filename) => path.resolve(rootDirectory, filename))
-      .filter((filename) => {
-        const original = preparedLintSources.sourcePathByLintPath.get(filename) ?? filename;
-        return stockReactStateProviders.has(path.resolve(rootDirectory, original));
-      })
-      .sort();
+    const stockJsxRuntimes = new Set(
+      reactStateProviderSnapshot
+        .filter(({ jsxRuntimeStock }) => jsxRuntimeStock)
+        .map(({ filename }) => filename),
+    );
+    const stockProviderLintFiles = (originalFiles: ReadonlySet<string>) =>
+      lintFiles
+        .map((filename) => path.resolve(rootDirectory, filename))
+        .filter((filename) => {
+          const original = preparedLintSources.sourcePathByLintPath.get(filename) ?? filename;
+          return originalFiles.has(path.resolve(rootDirectory, original));
+        })
+        .sort();
+    const stockReactStateProviderFiles = stockProviderLintFiles(stockReactStateProviders);
+    const stockReactStateJsxRuntimeFiles = stockProviderLintFiles(stockJsxRuntimes);
     options.onReactStateProviderSnapshot?.(reactStateProviderSnapshot);
     const hasPreparedFiles = preparedLintSources.sourcePathByLintPath.size > 0;
     const lintProject =
@@ -612,6 +620,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
         stockReactStateProviderFiles,
+        stockReactStateJsxRuntimeFiles,
         severityControls,
         adoptedSettings,
         userPlugins,

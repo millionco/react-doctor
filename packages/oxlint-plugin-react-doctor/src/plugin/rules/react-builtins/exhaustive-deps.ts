@@ -57,6 +57,7 @@ import {
   buildUnnecessaryDepMessage,
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
+import { resolveDeclaredEffectAliasSource } from "./exhaustive-deps-declared-effect-alias.js";
 import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
@@ -434,9 +435,10 @@ const resolveCalledArgumentPropertyKeys = (
   return keys;
 };
 
-interface PrivateLiteralReadContext {
+interface DeclaredSymbolContext {
   readonly hookCall: EsTreeNode;
   readonly declaredSymbols: ReadonlySet<SymbolDescriptor>;
+  readonly projectPrivateLiterals: boolean;
 }
 
 const collectCaptureDepKeys = (
@@ -446,12 +448,16 @@ const collectCaptureDepKeys = (
   declaredKeys?: ReadonlySet<string>,
   allowSoleWriterEffectGuards = false,
   filename?: string,
-  privateLiteralReads?: PrivateLiteralReadContext,
+  declaredSymbolContext?: DeclaredSymbolContext,
 ): CaptureCollection => {
   const keys = new Set<string>();
-  const projectedLiterals = privateLiteralReads
+  const projectedLiterals = declaredSymbolContext?.projectPrivateLiterals
     ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
     : null;
+  const projectedAliases =
+    declaredSymbolContext && !declaredSymbolContext.projectPrivateLiterals
+      ? new Map<SymbolDescriptor, SymbolDescriptor | null>()
+      : null;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -502,7 +508,7 @@ const collectCaptureDepKeys = (
       continue;
     }
     if (
-      privateLiteralReads &&
+      declaredSymbolContext &&
       projectedLiterals &&
       symbol.kind === "const" &&
       !declaredExactBindingKeys?.has(symbol.name)
@@ -515,8 +521,8 @@ const collectCaptureDepKeys = (
             : resolvePrivateLiteralReadSourceKeys(
                 symbol,
                 callback,
-                privateLiteralReads.hookCall,
-                privateLiteralReads.declaredSymbols,
+                declaredSymbolContext.hookCall,
+                declaredSymbolContext.declaredSymbols,
                 scopes,
               ),
         );
@@ -524,6 +530,30 @@ const collectCaptureDepKeys = (
       const sourceKeys = projectedLiterals.get(symbol);
       if (sourceKeys) {
         for (const sourceKey of sourceKeys) keys.add(sourceKey);
+        continue;
+      }
+    }
+    if (declaredSymbolContext && projectedAliases && depKey.startsWith(`${symbol.name}.`)) {
+      if (!projectedAliases.has(symbol)) {
+        const aliasAlreadyDeclared = [...(declaredKeys ?? [])].some(
+          (key) => key === symbol.name || key.startsWith(`${symbol.name}.`),
+        );
+        projectedAliases.set(
+          symbol,
+          aliasAlreadyDeclared
+            ? null
+            : resolveDeclaredEffectAliasSource(
+                symbol,
+                callback,
+                declaredSymbolContext.hookCall,
+                declaredSymbolContext.declaredSymbols,
+                scopes,
+              ),
+        );
+      }
+      const source = projectedAliases.get(symbol);
+      if (source) {
+        keys.add(source.name);
         continue;
       }
     }
@@ -2391,12 +2421,13 @@ If the missing value is recreated every render, move it inside the hook or stabi
 
         const declaredKeys = new Set<string>();
         const declaredExactBindingKeys = new Set<string>();
+        const projectsPrivateLiterals = hookName === "useMemo";
         const declaredSymbols =
-          hookName === "useMemo" &&
+          (projectsPrivateLiterals || hookName === "useEffect") &&
           depsArgument.elements.every(
             (element) => element && !isNodeOfType(element, "SpreadElement"),
           ) &&
-          isReactApiCall(node, "useMemo", context.scopes, { resolveNamedAliases: true })
+          isReactApiCall(node, hookName, context.scopes, { resolveNamedAliases: true })
             ? new Set<SymbolDescriptor>()
             : null;
         const declaredKeyToReportNode = new Map<string, EsTreeNode>();
@@ -2494,7 +2525,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
           declaredKeys,
           SOLE_WRITER_GUARD_HOOKS.has(hookName),
           context.filename,
-          declaredSymbols ? { hookCall: node, declaredSymbols } : undefined,
+          declaredSymbols
+            ? { hookCall: node, declaredSymbols, projectPrivateLiterals: projectsPrivateLiterals }
+            : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

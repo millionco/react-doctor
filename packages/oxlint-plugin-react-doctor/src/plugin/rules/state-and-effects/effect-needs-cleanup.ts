@@ -123,6 +123,7 @@ import { isOwnedCesiumEventListenerPair } from "./utils/is-owned-cesium-event-li
 import { doesPrivateEntriesSnapshotReleaseListener } from "./utils/does-private-entries-snapshot-release-listener.js";
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
+import { hasReturnedOwnedHistoryListener } from "./utils/has-returned-owned-history-listener.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
 import { resolveRenderWrittenTimerCleanupCallback } from "./utils/resolve-render-written-timer-cleanup-callback.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -9463,6 +9464,13 @@ const effectHasCleanupForUsage = (
     return false;
   }
   if (callback.async) return false;
+  if (
+    usage.registrationVerbName === "listen" &&
+    isNodeOfType(usage.node, "CallExpression") &&
+    hasReturnedOwnedHistoryListener(callback, usage.node, context)
+  ) {
+    return true;
+  }
   if (usage.kind === "timer" && isNodeOfType(usage.node, "CallExpression")) {
     const callbackRoot = findTransparentExpressionRoot(callback);
     const callbackConsumer = callbackRoot.parent;

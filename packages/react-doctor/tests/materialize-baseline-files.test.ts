@@ -82,6 +82,41 @@ describe("materializeBaselineFiles", () => {
     snapshot?.cleanup();
   });
 
+  it("takes provider metadata from the baseline ref in a nested project", async () => {
+    const projectDirectory = path.join(directory, "apps/example");
+    fs.mkdirSync(path.join(projectDirectory, "src"), { recursive: true });
+    fs.writeFileSync(path.join(projectDirectory, "package.json"), '{"name":"example"}');
+    fs.writeFileSync(
+      path.join(projectDirectory, "src/App.tsx"),
+      "export const App = () => <div />;\n",
+    );
+    fs.writeFileSync(
+      path.join(projectDirectory, "src/tsconfig.json"),
+      '{"compilerOptions":{"jsxImportSource":"preact"}}',
+    );
+    const baseRef = commitAll(directory, "base");
+    fs.writeFileSync(
+      path.join(projectDirectory, "src/App.tsx"),
+      "export const App = () => <span />;\n",
+    );
+    fs.writeFileSync(path.join(projectDirectory, "src/tsconfig.json"), "{}");
+    fs.writeFileSync(path.join(projectDirectory, "src/.swcrc"), "{}");
+
+    const snapshot = await materializeBaselineFiles({
+      directory: projectDirectory,
+      ref: baseRef,
+      files: ["src/App.tsx"],
+      tempDirectory,
+    });
+    expect(snapshot?.isComplete).toBe(true);
+    expect(fs.readFileSync(path.join(tempDirectory, "src/tsconfig.json"), "utf8")).toContain(
+      '"jsxImportSource":"preact"',
+    );
+    expect(fs.existsSync(path.join(tempDirectory, "src/.swcrc"))).toBe(false);
+    expect(fs.existsSync(path.join(tempDirectory, "package.json"))).toBe(true);
+    snapshot?.cleanup();
+  });
+
   it("degrades when a required base source is an unsmudged Git LFS pointer", async () => {
     const filePath = "src/tracked.tsx";
     const absolutePath = path.join(directory, filePath);

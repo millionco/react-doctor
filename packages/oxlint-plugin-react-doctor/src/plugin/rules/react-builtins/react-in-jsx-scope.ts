@@ -11,6 +11,7 @@ import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analy
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import { getValueImportDeclaration } from "../../utils/get-value-import-declaration.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { usesConfiguredAutomaticJsxRuntime } from "../../utils/uses-configured-automatic-jsx-runtime.js";
 
 const fileEmitsWithAutomaticTypeScriptJsx = (context: RuleContext): boolean => {
   const filename = context.filename;
@@ -89,7 +90,9 @@ export const reactInJsxScope = defineRule({
     "Check your JSX transform and direct `React` references before adding an import. Leave this rule disabled when your build already handles them.",
   create: (context) => {
     let automaticJsx: boolean | undefined;
-    const usesAutomaticJsx = () => (automaticJsx ??= fileEmitsWithAutomaticTypeScriptJsx(context));
+    const usesAutomaticJsx = () =>
+      (automaticJsx ??=
+        usesConfiguredAutomaticJsxRuntime(context) || fileEmitsWithAutomaticTypeScriptJsx(context));
     return {
       JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
         if (hasReactBinding(node, context.scopes)) return;

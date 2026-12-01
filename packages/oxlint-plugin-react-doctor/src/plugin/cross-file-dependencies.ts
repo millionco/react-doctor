@@ -1,3 +1,4 @@
+import { mayUseDeferredDocumentListener } from "./utils/may-use-deferred-document-listener.js";
 import { lstatSync } from "node:fs";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
 import {
@@ -285,9 +286,21 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
 
 const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
-  const usesReactEffect = flattenImportEntries(input.staticImports).some(
-    ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
+  const reactImports = flattenImportEntries(input.staticImports).filter(
+    ({ source }) => source === "react",
   );
+  const usesReactEffect = reactImports.some(({ exportedName }) => exportedName === "useEffect");
+  if (
+    mayUseDeferredDocumentListener(input.sourceText) &&
+    reactImports.some(
+      ({ exportedName }) =>
+        exportedName === "useEffect" ||
+        exportedName === "useLayoutEffect" ||
+        exportedName === "useInsertionEffect",
+    )
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+  }
   if (usesReactEffect) hasOrdinaryViteReactProvider(input.absoluteFilePath);
   if (
     mayUseConciseObserverCleanup(input.sourceText) &&

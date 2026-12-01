@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
+  mayUseDeferredDocumentListener,
   mayUseReactStateProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -93,7 +94,8 @@ export const createCrossFileClosureSnapshot = (
       const bytes = readSource(filename);
       if (bytes === null) return null;
       const sourceText = bytes.toString("utf8");
-      if (!mayUseReactStateProvider(sourceText)) continue;
+      if (!mayUseReactStateProvider(sourceText) && !mayUseDeferredDocumentListener(sourceText))
+        continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,
         sourceText,

@@ -27,6 +27,8 @@ import { isPlaceholderIndexProjectionMap } from "../../utils/is-placeholder-inde
 import { isStableRepeatedTextTupleMap } from "../../utils/is-stable-repeated-text-tuple-map.js";
 import { isPositionOnlyTextReplacement } from "../../utils/is-position-only-text-replacement.js";
 import { isFixedIntrinsicJsxMap } from "../../utils/is-fixed-intrinsic-jsx-map.js";
+import { hasVerifiedViteGeometryProject } from "../../utils/read-verified-vite-geometry-project.js";
+import { isClosedGeneratedGeometrySlotMap } from "../../utils/is-closed-generated-geometry-slot-map.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { getNonNullishGuardedKeyValue } from "../../utils/get-non-nullish-guarded-key-value.js";
 import { getStaticKeyName } from "../../utils/get-static-key-name.js";
@@ -2683,7 +2685,9 @@ export const noArrayIndexAsKey = defineRule({
           return;
         if (
           indexUse.binding.iteratorCall &&
-          isClosedEditableStringPositionKey(node, indexUse.binding.iteratorCall, context)
+          (isClosedEditableStringPositionKey(node, indexUse.binding.iteratorCall, context) ||
+            (isClosedGeneratedGeometrySlotMap(node, indexUse.binding.iteratorCall, context) &&
+              hasVerifiedViteGeometryProject(context)))
         )
           return;
         if (

@@ -11,6 +11,9 @@ import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analy
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import { getValueImportDeclaration } from "../../utils/get-value-import-declaration.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isJsxFactoryBound } from "../../utils/is-jsx-factory-bound.js";
+import { readJsxFactoryPragmas } from "../../utils/read-jsx-factory-pragmas.js";
+import type { JsxFactoryPragmas } from "../../utils/read-jsx-factory-pragmas.js";
 
 const fileEmitsWithAutomaticTypeScriptJsx = (context: RuleContext): boolean => {
   const filename = context.filename;
@@ -90,14 +93,30 @@ export const reactInJsxScope = defineRule({
   create: (context) => {
     let automaticJsx: boolean | undefined;
     const usesAutomaticJsx = () => (automaticJsx ??= fileEmitsWithAutomaticTypeScriptJsx(context));
+    let factoryPragmas: JsxFactoryPragmas | null = null;
     return {
+      Program(node) {
+        factoryPragmas = readJsxFactoryPragmas(node, context.sourceComments ?? []);
+      },
       JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
         if (hasReactBinding(node, context.scopes)) return;
-        if (!jsxTagEvaluatesReact(node.name) && usesAutomaticJsx()) return;
+        if (
+          !jsxTagEvaluatesReact(node.name) &&
+          (usesAutomaticJsx() ||
+            (factoryPragmas && isJsxFactoryBound(node, factoryPragmas.elementFactory, context)))
+        )
+          return;
         context.report({ node: node.name, message: MESSAGE });
       },
       JSXFragment(node: EsTreeNodeOfType<"JSXFragment">) {
-        if (hasReactBinding(node, context.scopes) || usesAutomaticJsx()) return;
+        if (
+          hasReactBinding(node, context.scopes) ||
+          usesAutomaticJsx() ||
+          (factoryPragmas &&
+            isJsxFactoryBound(node, factoryPragmas.elementFactory, context) &&
+            isJsxFactoryBound(node, factoryPragmas.fragmentFactory, context))
+        )
+          return;
         context.report({ node: node.openingFragment, message: MESSAGE });
       },
     };

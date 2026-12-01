@@ -6,6 +6,7 @@ import { isPrimitiveStringTokenSplitChild } from "./utils/is-primitive-string-to
 import { isClosedPrimitiveTextLeafKey } from "./utils/is-closed-primitive-text-leaf-key.js";
 import { isClosedEditableStringPositionKey } from "./utils/is-closed-editable-string-position-key.js";
 import { isInheritedStringTokenReceiver } from "../../utils/is-inherited-string-token-receiver.js";
+import { isLiteralJsonTextKey } from "../../utils/is-literal-json-text-key.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
@@ -2198,6 +2199,11 @@ export const noArrayIndexAsKey = defineRule({
           indexUse.binding.iteratorCall &&
           (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||
+            isLiteralJsonTextKey({
+              keyAttribute: node,
+              iteratorCall: indexUse.binding.iteratorCall,
+              scopes: context.scopes,
+            }) ||
             isMemoizedCountSlotMap(indexUse.binding.iteratorCall, context) ||
             isArrayApplyPlaceholderMap(indexUse.binding.iteratorCall, context.scopes) ||
             isPlaceholderIndexProjectionMap(indexUse.binding.iteratorCall, context.scopes))

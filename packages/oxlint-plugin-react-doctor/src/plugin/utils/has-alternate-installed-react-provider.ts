@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import {
   REACT_18_DOM_CLIENT_FILES,
   REACT_19_DOM_CLIENT_FILES,
@@ -14,8 +15,11 @@ import {
   recordExistenceProbe,
   recordRealpathProbe,
 } from "./cross-file-probe-recorder.js";
-import { hasConfiguredReactImportOverride } from "./has-configured-react-import-override.js";
-import { readPackageManifest } from "./read-nearest-package-manifest.js";
+import {
+  hasConfiguredReactImportOverride,
+  hasConfiguredReactImportOverrideFromDirectory,
+} from "./has-configured-react-import-override.js";
+import { readPackageManifest, resetManifestCaches } from "./read-nearest-package-manifest.js";
 
 const usesStockConditionalEntry = (
   entry: unknown,
@@ -145,14 +149,16 @@ const findInstalledProvider = (
 ): { readonly path: string; readonly standalone: boolean } | null => {
   let directory = path.dirname(filename);
   while (true) {
-    const candidate = path.join(directory, "node_modules", packageName);
-    for (const suffix of [".js", ".json", ".node"]) {
-      const standaloneEntry = candidate + suffix;
-      recordExistenceProbe(standaloneEntry);
-      if (fs.existsSync(standaloneEntry)) return { path: standaloneEntry, standalone: true };
+    if (path.basename(directory) !== "node_modules") {
+      const candidate = path.join(directory, "node_modules", packageName);
+      for (const suffix of [".js", ".json", ".node"]) {
+        const standaloneEntry = candidate + suffix;
+        recordExistenceProbe(standaloneEntry);
+        if (fs.existsSync(standaloneEntry)) return { path: standaloneEntry, standalone: true };
+      }
+      recordExistenceProbe(candidate);
+      if (fs.existsSync(candidate)) return { path: candidate, standalone: false };
     }
-    recordExistenceProbe(candidate);
-    if (fs.existsSync(candidate)) return { path: candidate, standalone: false };
     const parent = path.dirname(directory);
     if (parent === directory) return null;
     directory = parent;
@@ -191,6 +197,75 @@ export const hasAlternateInstalledReactProvider = (
   }
 };
 
+const REACT_HOST_SOURCES = ["react-dom/client", "scheduler"] as const;
+
+export const hasOmittedReactHostOverride = (directory: string): boolean => {
+  const logicalRoot = path.resolve(directory);
+  try {
+    const physicalRoot = fs.realpathSync.native(logicalRoot);
+    const roots = new Set([logicalRoot, physicalRoot]);
+    resetManifestCaches();
+    return [...roots].some((root) => {
+      const parent = path.dirname(root);
+      return (
+        parent !== root &&
+        !fs.existsSync(path.join(root, ".git")) &&
+        REACT_HOST_SOURCES.some((source) =>
+          hasConfiguredReactImportOverrideFromDirectory(parent, source),
+        )
+      );
+    });
+  } catch {
+    return true;
+  }
+};
+
+interface ReactHostProviderDirectories {
+  readonly react: string;
+  readonly "react-dom": string;
+}
+
+const resolveInstalledDirectory = (
+  filename: string,
+  packageName: keyof ReactHostProviderDirectories,
+): string | null => {
+  const installed = findInstalledProvider(filename, packageName);
+  if (!installed || installed.standalone) return null;
+  const directory = fs.realpathSync.native(installed.path);
+  return fs.statSync(directory).isDirectory() ? directory : null;
+};
+
+export const resolveSnapshotReactHostOrigin = (
+  logicalFilename: string,
+  physicalRootFilename: string,
+): ReactHostProviderDirectories | null => {
+  try {
+    const current = fs.lstatSync(logicalFilename, { throwIfNoEntry: false });
+    const physicalFilename = current
+      ? fs.realpathSync.native(logicalFilename)
+      : path.join(
+          fs.realpathSync.native(path.dirname(logicalFilename)),
+          path.basename(logicalFilename),
+        );
+    // A relocated child importer can carry an original scope that the snapshot cannot mirror.
+    if (physicalFilename !== physicalRootFilename) return null;
+    const react = resolveInstalledDirectory(logicalFilename, "react");
+    const reactDom = resolveInstalledDirectory(logicalFilename, "react-dom");
+    if (
+      !react ||
+      !reactDom ||
+      (physicalFilename !== logicalFilename &&
+        (resolveInstalledDirectory(physicalFilename, "react") !== react ||
+          resolveInstalledDirectory(physicalFilename, "react-dom") !== reactDom))
+    ) {
+      return null;
+    }
+    return { react, "react-dom": reactDom };
+  } catch {
+    return null;
+  }
+};
+
 // The first batching-dependent proof is covered by the measured 18.3.1 client.
 const STOCK_BATCHED_CLIENT_VERSION = "18.3.1";
 const STOCK_SCHEDULER_VERSION = "0.23.2";
@@ -221,7 +296,15 @@ const resolveStockBatchedClientPackage = (
   ) {
     return null;
   }
-  return fs.realpathSync.native(installed.path);
+  const directory = fs.realpathSync.native(installed.path);
+  const resolve = createRequire(filename).resolve;
+  if (resolve(packageName) !== path.join(directory, "index.js")) return null;
+  if (
+    packageName === "react-dom" &&
+    resolve("react-dom/client") !== path.join(directory, "client.js")
+  )
+    return null;
+  return directory;
 };
 
 const hasStockScheduler = (filename: string): boolean => {
@@ -243,7 +326,12 @@ const hasStockScheduler = (filename: string): boolean => {
     return false;
   }
   const physicalDirectory = fs.realpathSync.native(directory);
-  if (!hasDefaultCjsPackageScope(physicalDirectory)) return false;
+  if (
+    createRequire(filename).resolve("scheduler") !== path.join(physicalDirectory, "index.js") ||
+    !hasDefaultCjsPackageScope(physicalDirectory)
+  ) {
+    return false;
+  }
   for (const [relative, expected] of STOCK_SCHEDULER_ENTRY_DIGESTS) {
     const file = path.join(physicalDirectory, relative);
     recordContentProbe(path.join(directory, relative));
@@ -290,3 +378,10 @@ export const hasStockBatchedReactDomClient = (filename: string | undefined): boo
     return false;
   }
 };
+
+export const mayUseGuardedNestedCopyReactHost = (sourceText: string): boolean =>
+  sourceText.includes("...") &&
+  ((sourceText.includes("react-dom/client") &&
+    sourceText.includes("createRoot") &&
+    sourceText.includes("useState")) ||
+    sourceText.includes("\\"));

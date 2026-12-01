@@ -57,6 +57,7 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
+import { getOwnedGuardedNestedCopyWrite } from "./utils/get-owned-guarded-nested-copy-write.js";
 import { isOwnedLocalFactoryPropertyWrite } from "./utils/is-owned-local-factory-property-write.js";
 
 const MESSAGE =
@@ -2256,6 +2257,7 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
         if (!updaterArgument || isNodeOfType(updaterArgument, "SpreadElement")) return;
         const updaterFunction = resolveLocalFunction(updaterArgument, context);
         if (!updaterFunction) return;
+        const ownedCopyWrite = getOwnedGuardedNestedCopyWrite(updaterFunction, node, context);
         const updaterParameterIsArray = stateValueIsArray(node, context);
         const executedFunctionAnalysis = collectExecutedFunctions(
           updaterFunction,
@@ -2276,6 +2278,7 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
               context,
             );
             if (propertyWrite) {
+              if (propertyWrite === ownedCopyWrite) return;
               if (!reportedSideEffectNodes.has(propertyWrite)) {
                 reportedSideEffectNodes.add(propertyWrite);
                 context.report({ node: propertyWrite, message: MESSAGE });

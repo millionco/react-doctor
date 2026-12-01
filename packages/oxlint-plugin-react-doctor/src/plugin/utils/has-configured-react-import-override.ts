@@ -81,16 +81,13 @@ const hasManifestOverride = (directory: string, additionalSource?: string): bool
   );
 };
 
-export const hasConfiguredReactImportOverride = (
-  filename: string | undefined,
+export const hasConfiguredReactImportOverrideFromDirectory = (
+  startDirectory: string,
   additionalSource?: string,
 ): boolean => {
-  if (!filename || !path.isAbsolute(filename)) return false;
-  const packageDirectory = findNearestPackageDirectory(filename);
-  if (!packageDirectory) return false;
-  // HACK: a Vite config may replace React through its resolver without changing the import.
+  // A Vite config may replace React through its resolver without changing the import.
   const configFilenames = additionalSource ? RUNTIME_BUILD_CONFIG_FILENAMES : VITE_CONFIG_FILENAMES;
-  let directory = additionalSource === undefined ? packageDirectory : path.dirname(filename);
+  let directory = startDirectory;
   while (true) {
     if (
       hasConfiguredTsconfigImportResolution(directory, "react") ||
@@ -113,4 +110,17 @@ export const hasConfiguredReactImportOverride = (
     if (fs.existsSync(repositoryBoundary)) return false;
     directory = parent;
   }
+};
+
+export const hasConfiguredReactImportOverride = (
+  filename: string | undefined,
+  additionalSource?: string,
+): boolean => {
+  if (!filename || !path.isAbsolute(filename)) return false;
+  const packageDirectory = findNearestPackageDirectory(filename);
+  if (!packageDirectory) return false;
+  return hasConfiguredReactImportOverrideFromDirectory(
+    additionalSource === undefined ? packageDirectory : path.dirname(filename),
+    additionalSource,
+  );
 };

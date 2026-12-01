@@ -40,6 +40,7 @@ export const materializeBaselineFiles = (input: {
         directory: input.directory,
         files,
         tempDirectory: input.tempDirectory,
+        readSnapshotConfigPaths: git.snapshotFilePaths(input.directory, input.ref),
         readContent: (relativePath) =>
           git
             .showRefContent({

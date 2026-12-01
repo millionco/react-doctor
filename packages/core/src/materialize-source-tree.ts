@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
+import { mayUseGuardedNestedCopyReactHost } from "oxlint-plugin-react-doctor/core";
 import {
   LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   STAGED_FILES_PROJECT_CONFIG_FILENAMES,
@@ -39,10 +40,13 @@ export const materializeSourceTree = (input: {
    * resolves its own React version, tsconfig, and lint config.
    */
   readonly configSubdirectories?: ReadonlyArray<string>;
+  /** Read the selected Git view's config paths when a provider-sensitive source needs them. */
+  readonly readSnapshotConfigPaths?: Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
+    const providerSensitiveSources: string[] = [];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
@@ -60,37 +64,66 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      if (mayUseGuardedNestedCopyReactHost(content)) {
+        providerSensitiveSources.push(relativePath);
+      }
     }
-    yield* Effect.sync(() => {
-      const projectSubdirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
-      const moduleResolutionSubdirectories = new Set<string>();
-      for (const sourceFile of materializedFiles) {
-        const sourceDirectory = path.resolve(input.directory, path.dirname(sourceFile));
-        for (const ancestor of ancestorDirectories(sourceDirectory, { includeStart: true })) {
-          if (!isPathInsideDirectory(ancestor, input.directory)) break;
-          moduleResolutionSubdirectories.add(path.relative(input.directory, ancestor));
+    const projectSubdirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
+    const moduleResolutionSubdirectories = new Set<string>();
+    for (const sourceFile of materializedFiles) {
+      const sourceDirectory = path.resolve(input.directory, path.dirname(sourceFile));
+      for (const ancestor of ancestorDirectories(sourceDirectory, { includeStart: true })) {
+        if (!isPathInsideDirectory(ancestor, input.directory)) break;
+        moduleResolutionSubdirectories.add(path.relative(input.directory, ancestor));
+      }
+    }
+    const configSubdirectories = new Set([
+      ...projectSubdirectories,
+      ...moduleResolutionSubdirectories,
+    ]);
+    const capturedConfigPaths =
+      providerSensitiveSources.length !== 0
+        ? input.readSnapshotConfigPaths
+          ? yield* input.readSnapshotConfigPaths.pipe(Effect.orElseSucceed(() => null))
+          : null
+        : undefined;
+    let snapshotProviderConfigUnknown = capturedConfigPaths === null;
+    const snapshotConfigPaths = new Set(capturedConfigPaths ?? []);
+    const moduleResolutionNames = new Set<string>(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
+    for (const subdirectory of configSubdirectories) {
+      const configFilenames = projectSubdirectories.has(subdirectory)
+        ? STAGED_FILES_PROJECT_CONFIG_FILENAMES
+        : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES;
+      for (const configFilename of configFilenames) {
+        const sourcePath = path.join(input.directory, subdirectory, configFilename);
+        const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
+        if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
+        if (fs.existsSync(targetPath)) continue;
+        const relativePath = path.posix.join(subdirectory, configFilename);
+        const useSnapshotConfig =
+          capturedConfigPaths != null && moduleResolutionNames.has(configFilename);
+        const shouldReadSnapshotConfig = useSnapshotConfig && snapshotConfigPaths.has(relativePath);
+        const snapshotContent = shouldReadSnapshotConfig
+          ? yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null))
+          : null;
+        if (snapshotContent !== null) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, snapshotContent);
+        } else if (shouldReadSnapshotConfig) {
+          snapshotProviderConfigUnknown = true;
+        } else if (!useSnapshotConfig && isFile(sourcePath)) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.cpSync(sourcePath, targetPath);
         }
       }
-      const configSubdirectories = new Set([
-        ...projectSubdirectories,
-        ...moduleResolutionSubdirectories,
-      ]);
-      materializeReactProviderLinks(input.directory, resolvedTempDirectory, configSubdirectories);
-      for (const subdirectory of configSubdirectories) {
-        const configFilenames = projectSubdirectories.has(subdirectory)
-          ? STAGED_FILES_PROJECT_CONFIG_FILENAMES
-          : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES;
-        for (const configFilename of configFilenames) {
-          const sourcePath = path.join(input.directory, subdirectory, configFilename);
-          const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
-          if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
-          if (isFile(sourcePath) && !fs.existsSync(targetPath)) {
-            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-            fs.cpSync(sourcePath, targetPath);
-          }
-        }
-      }
-    });
+    }
+    materializeReactProviderLinks(
+      input.directory,
+      resolvedTempDirectory,
+      configSubdirectories,
+      snapshotProviderConfigUnknown,
+      providerSensitiveSources,
+    );
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,

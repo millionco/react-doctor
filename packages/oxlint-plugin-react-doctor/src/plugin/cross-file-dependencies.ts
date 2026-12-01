@@ -353,6 +353,15 @@ const collectRuntimeStaticDependencyGraph = (
 // fresh full configuration chain from every wrapper it reaches.
 const collectStateUpdaterDependencies: CrossFileDependencyCollector = (input) => {
   collectImportedValueDependencies(input);
+  const entries = flattenImportEntries(input.staticImports);
+  if (
+    entries.some((entry) => entry.source === "react" && entry.exportedName === "useState") &&
+    entries.some(
+      (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
+    )
+  ) {
+    hasStockBatchedReactDomClient(input.absoluteFilePath);
+  }
   const program = input.getProgram();
   let mayUseDayjsImmutableMethod = false;
   walkAst(program, (node) => {

@@ -39,6 +39,10 @@ import {
   classifyPackagePlatform,
   findNearestPackageDirectory,
 } from "./utils/classify-package-platform.js";
+import {
+  hasAutomaticTypeScriptJsxPragma,
+  resolveDirectTypeScriptJsxRoot,
+} from "./utils/resolve-direct-typescript-jsx.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
 import { captureCrossFileProbes, recordExistenceProbe } from "./utils/cross-file-probe-recorder.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
@@ -748,6 +752,13 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
   if (hasReactMemoImport) resolveModulePath(absoluteFilePath, "react");
 };
 
+const collectDirectTypeScriptJsxDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  sourceText,
+}) => {
+  if (hasAutomaticTypeScriptJsxPragma(sourceText)) resolveDirectTypeScriptJsxRoot(absoluteFilePath);
+};
+
 const collectHydrationBrowserGuardDependencies: CrossFileDependencyCollector = (input) => {
   collectNearestManifestDependencies(input);
   collectBrowserGuardDependencies(input);
@@ -919,6 +930,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-unguarded-browser-global-at-module-scope", collectBrowserGuardDependencies],
     ["no-unguarded-browser-global-in-render-or-hook-init", collectBrowserRenderGuardDependencies],
     ["prefer-dynamic-import", collectNearestManifestDependencies],
+    ["react-in-jsx-scope", collectDirectTypeScriptJsxDependencies],
     ["rendering-hydration-mismatch-time", collectNearestManifestDependencies],
     ["rendering-hydration-no-flicker", collectEffectValueHelperDependencies],
     ["rerender-memo-with-default-value", collectForwardedHookDependencies],

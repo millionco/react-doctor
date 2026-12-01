@@ -46,6 +46,7 @@ import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
+import { getClosedJsonSnapshotLeaf } from "./utils/get-closed-json-snapshot-leaf.js";
 import { getRuntimeStaticDependencySource } from "./utils/get-runtime-static-dependency-source.js";
 import { getStaticPropertyName } from "./utils/get-static-property-name.js";
 import { isBarrelIndexModule } from "./utils/is-barrel-index-module.js";
@@ -291,10 +292,17 @@ const collectInheritedStringTokenDependencies: CrossFileDependencyCollector = ({
   const program = getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);
+  let dependsOnSnapshotGraph = false;
   walkAst(program, (node) => {
-    if (isNodeOfType(node, "CallExpression"))
-      isInheritedStringTokenReceiver(node, absoluteFilePath, scopes);
+    if (dependsOnSnapshotGraph) return false;
+    if (!isNodeOfType(node, "CallExpression")) return;
+    if (getClosedJsonSnapshotLeaf({ iteratorCall: node, scopes, hasAntdComponentRole: true })) {
+      dependsOnSnapshotGraph = true;
+      return false;
+    }
+    isInheritedStringTokenReceiver(node, absoluteFilePath, scopes);
   });
+  if (dependsOnSnapshotGraph) return false;
 };
 
 const collectNativeIframeReadinessDependencies: CrossFileDependencyCollector = (input) => {

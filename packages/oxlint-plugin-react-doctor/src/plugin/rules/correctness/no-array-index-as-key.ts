@@ -9,6 +9,7 @@ import { isClosedPrimitiveTextLeafKey } from "./utils/is-closed-primitive-text-l
 import { isClosedEditableStringPositionKey } from "./utils/is-closed-editable-string-position-key.js";
 import { isInheritedStringTokenReceiver } from "../../utils/is-inherited-string-token-receiver.js";
 import { isLiteralJsonTextKey } from "../../utils/is-literal-json-text-key.js";
+import { createClosedJsonSnapshotOrdinalMap } from "../../utils/is-closed-json-snapshot-ordinal-map.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { isClosedLocalTextWrapperKey } from "./utils/is-closed-local-text-wrapper-key.js";
@@ -2260,6 +2261,7 @@ export const noArrayIndexAsKey = defineRule({
   recommendation:
     "Use a stable id from the item, like `key={item.id}` or `key={item.slug}`. Index keys break when the list reorders or filters.",
   create: (context: RuleContext) => {
+    let isClosedJsonSnapshotOrdinalMap = createClosedJsonSnapshotOrdinalMap(context);
     const reportIndexKey = (node: EsTreeNode, indexName: string): void => {
       context.report({
         node,
@@ -2267,6 +2269,9 @@ export const noArrayIndexAsKey = defineRule({
       });
     };
     return {
+      Program() {
+        isClosedJsonSnapshotOrdinalMap = createClosedJsonSnapshotOrdinalMap(context);
+      },
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
         if (!isReactApiCall(node, "cloneElement", context.scopes, { resolveNamedAliases: true }))
           return;
@@ -2298,7 +2303,8 @@ export const noArrayIndexAsKey = defineRule({
         if (hasStablePrivateArraySlots(node, indexUse, context)) return;
         if (
           indexUse.binding.iteratorCall &&
-          (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
+          (isClosedJsonSnapshotOrdinalMap(indexUse.binding.iteratorCall) ||
+            isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
             isPositionOnlyTextReplacement(indexUse.binding.iteratorCall, node, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||
             isFixedArrayFromOrdinalKey(

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   CROSS_FILE_RULE_IDS,
+  captureJsxRuntimeConfigSnapshot,
   collectCrossFileDependencyProbes,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -553,6 +554,17 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       !project.hasThree && preparedLintSources.hasThreeModuleImport
         ? { ...project, hasThree: true }
         : project;
+    // Use one compiler decision for native workers and both cache layers. A
+    // later ignored-config edit cannot relabel an earlier lint result.
+    const jsxRuntimeConfigSnapshot = captureJsxRuntimeConfigSnapshot(
+      rootDirectory,
+      candidateFiles,
+      options.jsxRuntimeConfigRoot,
+    );
+    const jsxRuntimeStockDirectories = jsxRuntimeConfigSnapshot
+      .filter(({ stock }) => stock)
+      .map(({ directory }) => directory);
+    options.onJsxRuntimeConfigSnapshot?.(jsxRuntimeConfigSnapshot);
     const buildConfig = (overrides: {
       extendsPaths: string[];
       disableReactHooksJsPlugin?: boolean;
@@ -573,6 +585,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         serverAuthFunctionNames,
         onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
+        jsxRuntimeStockDirectories,
         severityControls,
         adoptedSettings,
         userPlugins,

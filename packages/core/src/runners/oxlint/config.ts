@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import {
   CROSS_FILE_RULE_IDS,
+  JSX_RUNTIME_STOCK_DIRECTORIES_SETTING,
   REACT_COMPILER_BRIDGE_RULES,
   REACT_COMPILER_RULES,
   REACT_DOCTOR_RULES,
@@ -35,6 +36,7 @@ export interface OxlintConfigOptions {
   serverAuthFunctionNames?: ReadonlyArray<string>;
   onlyExportComponents?: OnlyExportComponentsConfig;
   projectIndexModuleSources?: ReadonlyArray<string>;
+  jsxRuntimeStockDirectories?: ReadonlyArray<string>;
   severityControls?: RuleSeverityControls;
   adoptedSettings?: AdoptedLintConfigSettings;
   /**
@@ -149,6 +151,7 @@ export const createOxlintConfig = ({
   serverAuthFunctionNames,
   onlyExportComponents,
   projectIndexModuleSources,
+  jsxRuntimeStockDirectories,
   severityControls,
   adoptedSettings = {},
   userPlugins = [],
@@ -328,6 +331,10 @@ export const createOxlintConfig = ({
         hasReactCompiler: project.hasReactCompiler,
         hasReactNativeWorkspace: project.hasReactNativeWorkspace,
         rootDirectory: settingsRootDirectory,
+        ...(jsxRuntimeStockDirectories !== undefined &&
+        enabledReactDoctorRules["react-doctor/no-array-index-as-key"] !== undefined
+          ? { [JSX_RUNTIME_STOCK_DIRECTORIES_SETTING]: jsxRuntimeStockDirectories }
+          : {}),
         // The framework-capability vocabulary, available to any rule via
         // `hasCapability`. Sorted so equivalent projects hash identically
         // (this bag feeds the ruleset cache key).

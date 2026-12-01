@@ -16,6 +16,7 @@ import { recordSentryProjectContext, type RunRootSpan } from "./with-run-span.js
 
 interface CreateScanResultCacheLifecycleInput {
   readonly directory: string;
+  readonly baselineHasExternalJsxRuntimeConfig?: boolean;
   readonly options: ResolvedInspectOptions;
   readonly userConfig: ReactDoctorConfig | null;
   readonly hasConfigOverride: boolean;
@@ -44,6 +45,7 @@ export const createScanResultCacheLifecycle = async (
 ): Promise<ScanResultCacheLifecycle> => {
   const cacheKey = await buildScanResultCacheKey({
     projectDirectory: input.directory,
+    baselineHasExternalJsxRuntimeConfig: input.baselineHasExternalJsxRuntimeConfig,
     version: VERSION,
     nodeBinaryPath: input.resolvedNodeBinaryPath,
     options: input.options,

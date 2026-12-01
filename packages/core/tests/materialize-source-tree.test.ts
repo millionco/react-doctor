@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as Effect from "effect/Effect";
-import { materializeSourceTree } from "@react-doctor/core";
+import { Git, materializeSourceTree } from "@react-doctor/core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 describe("materializeSourceTree", () => {
@@ -86,5 +87,143 @@ describe("materializeSourceTree", () => {
       fs.rmSync(sourceParent, { recursive: true, force: true });
       fs.rmSync(snapshotParent, { recursive: true, force: true });
     }
+  });
+
+  it("projects compiler configuration from the selected Git revision and index", async () => {
+    const runGit = (...args: string[]): string =>
+      execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" });
+    const sourcePath = "packages/[app]/src/app.tsx";
+    const configPath = "packages/[app]/tsconfig.app.json";
+    const configFilename = path.join(directory, configPath);
+    const selectedConfig = '{"extends":"./missing-compiler-options.json"}\n';
+    runGit("init", "-q");
+    fs.mkdirSync(path.dirname(path.join(directory, sourcePath)), { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, sourcePath),
+      "export const App = () => <p>{rows.map(row => row)}</p>;\n",
+    );
+    fs.writeFileSync(configFilename, selectedConfig);
+    runGit("add", ".");
+    runGit(
+      "-c",
+      "user.name=Fixture Author",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "-qm",
+      "base",
+    );
+    const ref = runGit("rev-parse", "HEAD").trim();
+
+    const snapshot = (name: string, selectedRef?: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const git = yield* Git;
+          return yield* materializeSourceTree({
+            directory,
+            files: [sourcePath],
+            tempDirectory: path.join(tempDirectory, name),
+            readContent: (filename) =>
+              selectedRef
+                ? git.showRefContent({ directory, ref: selectedRef, relativePath: filename })
+                : git.showStagedContent(directory, filename),
+            readSnapshotConfig: (paths) =>
+              git.snapshotConfigContents({ directory, paths, ref: selectedRef }),
+          });
+        }).pipe(Effect.provide(Git.layerNode)),
+      );
+
+    fs.writeFileSync(configFilename, "{}\n");
+    const changedWorkingTree = await snapshot("unchanged-index");
+    expect(fs.readFileSync(path.join(changedWorkingTree.tempDirectory, configPath), "utf8")).toBe(
+      selectedConfig,
+    );
+
+    runGit("rm", "--cached", "--", configPath);
+    const stagedDeletion = await snapshot("deleted-in-index");
+    expect(fs.existsSync(path.join(stagedDeletion.tempDirectory, configPath))).toBe(false);
+
+    const baseline = await snapshot("baseline", ref);
+    expect(fs.readFileSync(path.join(baseline.tempDirectory, configPath), "utf8")).toBe(
+      selectedConfig,
+    );
+
+    fs.writeFileSync(configFilename, selectedConfig);
+    runGit("add", "--", configPath);
+    fs.rmSync(configFilename);
+    const restoredIndex = await snapshot("restored-in-index");
+    expect(fs.readFileSync(path.join(restoredIndex.tempDirectory, configPath), "utf8")).toBe(
+      selectedConfig,
+    );
+  });
+
+  it.each([
+    ["an unreadable entry", new Map([["tsconfig.json", null]])],
+    ["an unreadable inventory", null],
+  ])("preserves legacy config while vetoing new JSX proof for %s", async (_, selected) => {
+    const temporary = path.join(tempDirectory, "unknown");
+    fs.writeFileSync(path.join(directory, "tsconfig.json"), "{}\n");
+    await Effect.runPromise(
+      materializeSourceTree({
+        directory,
+        files: ["app.tsx"],
+        tempDirectory: temporary,
+        readContent: () =>
+          Effect.succeed("export const App = () => <p>{rows.map(row => row)}</p>;"),
+        readSnapshotConfig: () => Effect.succeed(selected),
+      }),
+    );
+    expect(fs.readFileSync(path.join(temporary, "tsconfig.json"), "utf8")).toBe("{}\n");
+    expect(fs.existsSync(path.join(temporary, ".react-doctor-unverified-jsx-config"))).toBe(true);
+  });
+
+  it("retains the compiler veto from an ancestor outside the selected checkout", async () => {
+    const checkout = path.join(directory, "checkout");
+    fs.mkdirSync(checkout);
+    fs.writeFileSync(
+      path.join(directory, "tsconfig.json"),
+      '{"compilerOptions":{"jsxImportSource":"preact"}}',
+    );
+    await Effect.runPromise(
+      materializeSourceTree({
+        directory: checkout,
+        files: ["src/App.tsx"],
+        tempDirectory,
+        readContent: () =>
+          Effect.succeed("export const App = () => <main>{items.map(render)}</main>;"),
+        readSnapshotConfig: () => Effect.succeed(new Map()),
+      }),
+    );
+    expect(fs.existsSync(path.join(tempDirectory, ".react-doctor-unverified-jsx-config"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(tempDirectory, "tsconfig.json"))).toBe(false);
+  });
+
+  it("uses selected JSX manifest config without replacing the project manifest", async () => {
+    const workingManifest = '{"name":"working-project","dependencies":{"react":"19"}}\n';
+    fs.writeFileSync(path.join(directory, "package.json"), workingManifest);
+    await Effect.runPromise(
+      materializeSourceTree({
+        directory,
+        files: ["nested/app.tsx"],
+        tempDirectory,
+        readContent: () =>
+          Effect.succeed("export const App = () => <p>{rows.map(row => row)}</p>;"),
+        readSnapshotConfig: () =>
+          Effect.succeed(
+            new Map([["nested/package.json", '{"babel":{"presets":["alternate-jsx"]}}']]),
+          ),
+      }),
+    );
+    expect(fs.readFileSync(path.join(tempDirectory, "package.json"), "utf8")).toBe(workingManifest);
+    expect(fs.existsSync(path.join(tempDirectory, "nested/package.json"))).toBe(false);
+    expect(fs.existsSync(path.join(tempDirectory, ".react-doctor-unverified-jsx-config"))).toBe(
+      true,
+    );
   });
 });

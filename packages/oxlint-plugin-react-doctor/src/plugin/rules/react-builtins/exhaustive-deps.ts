@@ -3623,8 +3623,8 @@ If the missing value is recreated every render, move it inside the hook or stabi
             !hasDirectIdentifierDeclarator(rootSymbol) ||
             symbolHasStableValue(rootSymbol, context.scopes) ||
             !isUnstableInitializer(rootSymbol.initializer, context.scopes) ||
-            (hookName === "useEffect" &&
-              isDiscardedRenderArrayDependency(node, rootSymbol, context.scopes))
+            ((hookName === "useEffect" || (shouldUseCuratedBehavior && hookName === "useMemo")) &&
+              isDiscardedRenderArrayDependency(node, rootSymbol, context.scopes, hookName))
           ) {
             continue;
           }

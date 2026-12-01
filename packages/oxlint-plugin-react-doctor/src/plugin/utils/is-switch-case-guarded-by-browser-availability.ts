@@ -8,7 +8,7 @@ import {
 import type { RuleContext } from "./rule-context.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 
-const getSwitchDiscriminantWhenGlobalIsMissing = (
+const getSwitchValueWhenGlobalIsMissing = (
   expression: EsTreeNode,
   browserGlobalName: string,
   context: RuleContext,
@@ -40,11 +40,13 @@ export const isSwitchCaseGuardedByBrowserAvailability = (
   ) {
     return false;
   }
-  const missingValue = getSwitchDiscriminantWhenGlobalIsMissing(
-    switchStatement.discriminant,
-    browserGlobalName,
-    context,
-  );
+  const discriminant = stripParenExpression(switchStatement.discriminant);
+  const literalBoolean =
+    isNodeOfType(discriminant, "Literal") && typeof discriminant.value === "boolean"
+      ? discriminant.value
+      : null;
+  const missingValue =
+    literalBoolean ?? getSwitchValueWhenGlobalIsMissing(discriminant, browserGlobalName, context);
   if (missingValue === null) return false;
 
   const cases = switchStatement.cases;
@@ -57,8 +59,14 @@ export const isSwitchCaseGuardedByBrowserAvailability = (
       continue;
     }
     const selector = stripParenExpression(candidate.test);
-    if (!isNodeOfType(selector, "Literal")) return false;
-    if (selector.value === missingValue) {
+    const isLiteral = isNodeOfType(selector, "Literal");
+    const selectorValue = isLiteral
+      ? selector.value
+      : literalBoolean === null
+        ? null
+        : getSwitchValueWhenGlobalIsMissing(selector, browserGlobalName, context);
+    if (!isLiteral && selectorValue === null) return false;
+    if (selectorValue === missingValue) {
       matchingIndex = index;
       break;
     }

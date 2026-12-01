@@ -81,6 +81,33 @@ describe("no-unguarded-browser-global-in-render-or-hook-init", () => {
       expect(result.diagnostics).toHaveLength(1);
     });
   });
+
+  describe("switch cases that test availability", () => {
+    it.each([
+      'switch (true) { case typeof window !== "undefined": return <div>{window.innerWidth}</div>; default: return null; }',
+      'switch (false) { case typeof document === "undefined": return <div>{document.title}</div>; default: return null; }',
+      'switch (true) { default: return <div>{window.innerWidth}</div>; case typeof window === "undefined": return null; }',
+      'switch (true) { case typeof globalThis.navigator === "undefined": break; case typeof globalThis.navigator !== "undefined": return <div>{globalThis.navigator.language}</div>; } return null;',
+      'switch (true) { case typeof matchMedia !== "undefined": return <div>{String(matchMedia("(width > 600px)").matches)}</div>; } return null;',
+    ])("accepts a branch unreachable when its browser global is missing (%#)", (body) => {
+      const result = run(`export const Page = () => { ${body} };`);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    });
+
+    it.each([
+      'switch (true) { case typeof window === "undefined": case typeof window !== "undefined": return <div>{window.innerWidth}</div>; } return null;',
+      'switch (true) { case getFlag(): case typeof window !== "undefined": return <div>{window.innerWidth}</div>; } return null;',
+      'switch (true) { case typeof window === "undefined": if (ready) break; case true: return <div>{window.innerWidth}</div>; } return null;',
+      'switch (true) { case typeof document !== "undefined": return <div>{window.innerWidth}</div>; } return null;',
+      'switch (true) { case window.name === "ready": return null; case typeof window === "undefined": return null; } return null;',
+    ])("reports a browser read that can still execute (%#)", (body) => {
+      const result = run(`export const Page = ({ ready }) => { ${body} };`);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+  });
+
   it.each([
     ["render body", `"use client"; export const Page = () => <div>{window.innerWidth}</div>;`],
     [

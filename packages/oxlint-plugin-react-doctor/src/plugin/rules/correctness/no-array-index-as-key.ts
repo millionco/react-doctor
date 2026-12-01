@@ -10,6 +10,7 @@ import { isInheritedStringTokenReceiver } from "../../utils/is-inherited-string-
 import { isLiteralJsonTextKey } from "../../utils/is-literal-json-text-key.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { isClosedLocalTextWrapperKey } from "./utils/is-closed-local-text-wrapper-key.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
 import { isIndexQuantityOption } from "../../utils/is-index-quantity-option.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
@@ -2230,6 +2231,7 @@ export const noArrayIndexAsKey = defineRule({
           )
         )
           return;
+        if (isClosedLocalTextWrapperKey({ attribute: node, context })) return;
         const indexName = indexUse.identifier.name;
         const iteratorCall = indexUse.binding.iteratorCall;
         const keyedElement = node.parent?.parent;

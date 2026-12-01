@@ -1,4 +1,5 @@
 import type { FunctionCfg } from "../../semantic/control-flow-graph.js";
+import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { analyzeScopes } from "../../semantic/scope-analysis.js";
 import {
   MUTATING_ARRAY_METHODS,
@@ -1207,6 +1208,230 @@ const identifierIsAssignedOnlyFreshContainers = (
   return hasPriorFreshAssignment;
 };
 
+const unsupportedRuntimeNames = new Set([
+  "eval",
+  "Function",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+const hasUnqualifiedComputedMapAccess = (node: EsTreeNode, context: RuleContext): boolean => {
+  let receiver: EsTreeNode | null | undefined;
+  let key: EsTreeNode;
+  if (isNodeOfType(node, "MemberExpression") && node.computed) {
+    receiver = node.object;
+    key = node.property;
+  } else if (
+    isNodeOfType(node, "Property") &&
+    node.computed &&
+    isNodeOfType(node.parent, "ObjectPattern")
+  ) {
+    key = node.key;
+    const binding = node.parent.parent;
+    if (isNodeOfType(binding, "VariableDeclarator")) receiver = binding.init;
+    if (isNodeOfType(binding, "AssignmentExpression") && binding.left === node.parent)
+      receiver = binding.right;
+  } else {
+    return false;
+  }
+
+  const keys = getFiniteStaticStringValues(key, context);
+  if ([...keys].some((name) => unsupportedRuntimeNames.has(name))) return true;
+  if (!receiver) return false;
+  const { scopes } = context;
+  const value = stripParenExpression(receiver);
+  const initializer = resolveConstIdentifierAlias(value, scopes)?.initializer;
+  const allocation = initializer ? stripParenExpression(initializer) : value;
+  return (
+    isNodeOfType(allocation, "NewExpression") &&
+    isProvenGlobalNamespaceReference(allocation.callee, "Map", scopes)
+  );
+};
+
+const readDirectMapMethodCall = (
+  identifier: EsTreeNode,
+  method: "get" | "set",
+): EsTreeNodeOfType<"CallExpression"> | null => {
+  const receiver = findTransparentExpressionRoot(identifier);
+  const member = receiver.parent;
+  const call = member?.parent;
+  return isNodeOfType(member, "MemberExpression") &&
+    member.object === receiver &&
+    !member.computed &&
+    !member.optional &&
+    getStaticPropertyName(member) === method &&
+    isNodeOfType(call, "CallExpression") &&
+    call.callee === member &&
+    !call.optional &&
+    call.arguments.length === (method === "get" ? 1 : 2) &&
+    call.arguments.every((argument) => !isNodeOfType(argument, "SpreadElement"))
+    ? call
+    : null;
+};
+
+const isStockMapAllocation = (
+  allocation: EsTreeNode | null | undefined,
+  context: RuleContext,
+  argument?: EsTreeNode,
+): boolean =>
+  isNodeOfType(allocation, "NewExpression") &&
+  allocation.arguments.length === (argument ? 1 : 0) &&
+  (!argument || allocation.arguments[0] === argument) &&
+  isProvenGlobalNamespaceReference(allocation.callee, "Map", context.scopes);
+
+const isPrivateMapCopyWriter = (writer: EsTreeNode, context: RuleContext): boolean => {
+  if (
+    !isNodeOfType(writer, "ArrowFunctionExpression") ||
+    writer.async ||
+    writer.params.length !== 1 ||
+    !isNodeOfType(writer.params[0], "Identifier") ||
+    !isNodeOfType(writer.body, "BlockStatement") ||
+    writer.body.body.length !== 3
+  )
+    return false;
+
+  const { scopes } = context;
+  const [declaration, mutation, result] = writer.body.body;
+  if (
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.kind !== "const" ||
+    declaration.declarations.length !== 1 ||
+    !isNodeOfType(mutation, "ExpressionStatement") ||
+    !isNodeOfType(result, "ReturnStatement") ||
+    !isNodeOfType(result.argument, "Identifier")
+  )
+    return false;
+
+  const copy = declaration.declarations[0];
+  if (!isNodeOfType(copy.id, "Identifier") || !isNodeOfType(copy.init, "NewExpression"))
+    return false;
+  const input = copy.init.arguments[0];
+  const previous = scopes.symbolFor(writer.params[0]);
+  const owned = scopes.symbolFor(copy.id);
+  if (
+    !isNodeOfType(input, "Identifier") ||
+    !isStockMapAllocation(copy.init, context, input) ||
+    !previous ||
+    !owned ||
+    scopes.symbolFor(input) !== previous ||
+    scopes.symbolFor(result.argument) !== owned ||
+    !hasCompleteSymbolReferences(previous, scopes.rootScope.node, scopes) ||
+    !hasCompleteSymbolReferences(owned, scopes.rootScope.node, scopes)
+  )
+    return false;
+
+  return (
+    previous.references.every(
+      ({ flag, identifier }) =>
+        flag === "read" && (identifier === input || readDirectMapMethodCall(identifier, "get")),
+    ) &&
+    owned.references.length === 2 &&
+    owned.references.every(
+      ({ flag, identifier }) =>
+        flag === "read" &&
+        (identifier === result.argument ||
+          readDirectMapMethodCall(identifier, "set") === mutation.expression),
+    )
+  );
+};
+
+const updaterReceivesPrivateMapState = (
+  previous: SymbolDescriptor,
+  next: SymbolDescriptor,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  const callback = findEnclosingFunction(previous.bindingIdentifier);
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length !== 1 ||
+    callback.params[0] !== previous.bindingIdentifier ||
+    !isNodeOfType(callback.body, "BlockStatement")
+  )
+    return false;
+  const call = callback.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments.length !== 1 ||
+    call.arguments[0] !== callback ||
+    !isNodeOfType(call.callee, "Identifier")
+  )
+    return false;
+  const pair = resolveReactUseStatePair(call.callee, scopes);
+  if (!pair?.stateSymbol || scopes.symbolFor(call.callee) !== pair.setterSymbol) return false;
+  const { declarator, setterSymbol, stateSymbol } = pair;
+  const hook = declarator.init;
+  if (
+    !isNodeOfType(hook, "CallExpression") ||
+    hook.optional ||
+    !isNodeOfType(hook.callee, "Identifier") ||
+    !isNodeOfType(scopes.symbolFor(hook.callee)?.declarationNode, "ImportSpecifier") ||
+    hook.arguments.length !== 1 ||
+    !isNodeOfType(declarator.parent, "VariableDeclaration") ||
+    declarator.parent.kind !== "const"
+  )
+    return false;
+  const imported = resolveImportedApiReference(hook.callee, scopes);
+  const initial = hook.arguments[0];
+  if (
+    imported?.source !== "react" ||
+    imported.importedName !== "useState" ||
+    !isNodeOfType(initial, "ArrowFunctionExpression") ||
+    initial.async ||
+    initial.params.length !== 0 ||
+    !isStockMapAllocation(initial.body, context)
+  )
+    return false;
+
+  const tail = callback.body.body.at(-1);
+  if (!isNodeOfType(tail, "ReturnStatement")) return false;
+  const result = tail.argument;
+  if (
+    !isNodeOfType(result, "LogicalExpression") ||
+    result.operator !== "||" ||
+    scopes.symbolFor(result.left) !== next ||
+    scopes.symbolFor(result.right) !== previous
+  )
+    return false;
+  let hasOtherReturn = false;
+  walkOwnFunctionScope(callback, (node) => {
+    if (isNodeOfType(node, "ReturnStatement") && node !== tail) hasOtherReturn = true;
+  });
+  if (
+    hasOtherReturn ||
+    ![previous, stateSymbol, setterSymbol].every((symbol) =>
+      hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes),
+    ) ||
+    !stateSymbol.references.every(
+      ({ flag, identifier }) => flag === "read" && readDirectMapMethodCall(identifier, "get"),
+    )
+  )
+    return false;
+
+  return setterSymbol.references.every(({ flag, identifier }) => {
+    const writer = identifier.parent;
+    if (
+      flag !== "read" ||
+      !isNodeOfType(writer, "CallExpression") ||
+      writer.callee !== identifier ||
+      writer.optional ||
+      writer.arguments.length !== 1
+    )
+      return false;
+    const value = writer.arguments[0];
+    return (
+      writer === call ||
+      isStockMapAllocation(value, context) ||
+      isPrivateMapCopyWriter(value, context)
+    );
+  });
+};
+
 const identifierIsPrivateLazyMap = (
   identifier: EsTreeNodeOfType<"Identifier">,
   context: RuleContext,
@@ -1310,12 +1535,17 @@ const identifierIsPrivateLazyMap = (
   )
     return false;
 
+  let readsPreviousMapValue = false;
   // A read from the original map is fine; another mutation, escape, or
   // result derived from a new owner must keep the updater's warning.
   if (
     !previousState.references.every((reference) => {
       const node = findTransparentExpressionRoot(reference.identifier);
       if (node === argument) return true;
+      if (readDirectMapMethodCall(reference.identifier, "get")) {
+        readsPreviousMapValue = true;
+        return true;
+      }
       const parent = node.parent;
       if (
         isNodeOfType(parent, "LogicalExpression") &&
@@ -1337,9 +1567,42 @@ const identifierIsPrivateLazyMap = (
   )
     return false;
 
+  if (readsPreviousMapValue && !updaterReceivesPrivateMapState(previousState, symbol, context))
+    return false;
+
   let unsupportedAccess = false;
   walkAst(scopes.rootScope.node, (node) => {
     if (unsupportedAccess) return false;
+    if (readsPreviousMapValue && hasUnqualifiedComputedMapAccess(node, context)) {
+      unsupportedAccess = true;
+      return false;
+    }
+    if (
+      readsPreviousMapValue &&
+      isNodeOfType(node, "Identifier") &&
+      ["Object", "Reflect"].includes(node.name) &&
+      isProvenGlobalNamespaceReference(node, node.name, scopes)
+    ) {
+      const member = node.parent;
+      const consumer = member?.parent;
+      const name = isNodeOfType(member, "MemberExpression") ? getStaticPropertyName(member) : null;
+      if (
+        node.name !== "Object" ||
+        !isNodeOfType(member, "MemberExpression") ||
+        member.object !== node ||
+        member.computed ||
+        member.optional ||
+        !name ||
+        !["entries", "keys", "values"].includes(name) ||
+        !isNodeOfType(consumer, "CallExpression") ||
+        consumer.callee !== member ||
+        consumer.optional ||
+        !isProvenUnmodifiedGlobalNamespaceReference(node, "Object", scopes, name, true)
+      ) {
+        unsupportedAccess = true;
+        return false;
+      }
+    }
     const name = isNodeOfType(node, "Identifier")
       ? node.name
       : isNodeOfType(node, "Literal") && typeof node.value === "string"
@@ -1349,14 +1612,8 @@ const identifierIsPrivateLazyMap = (
       isNodeOfType(node, "WithStatement") ||
       isNodeOfType(node, "ThisExpression") ||
       (name !== null &&
-        [
-          "eval",
-          "Function",
-          "getPrototypeOf",
-          "setPrototypeOf",
-          "__proto__",
-          "constructor",
-        ].includes(name))
+        unsupportedRuntimeNames.has(name) &&
+        (name !== "prototype" || readsPreviousMapValue))
     ) {
       unsupportedAccess = true;
       return false;

@@ -7,11 +7,10 @@ import { findTransparentExpressionRoot } from "./find-transparent-expression-roo
 import { getDirectFunctionBindingIdentifier } from "./get-direct-function-binding-identifier.js";
 import { getImportDeclarationForSymbol } from "./get-import-declaration-for-symbol.js";
 import { getImportedName } from "./get-imported-name.js";
+import { hasDynamicScope } from "./has-dynamic-scope.js";
 import { hasJsxSpreadAttribute } from "./has-jsx-spread-attribute.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { isSymbolReadOnly } from "./is-symbol-read-only.js";
-import { stripParenExpression } from "./strip-paren-expression.js";
-import { walkAst } from "./walk-ast.js";
 
 const climbTransparentJsxValue = (node: EsTreeNode): EsTreeNode => {
   let value = findTransparentExpressionRoot(node);
@@ -57,25 +56,6 @@ const isCanvasChild = (element: EsTreeNodeOfType<"JSXElement">, scopes: ScopeAna
     binding.declarationNode.importKind !== "type" &&
     getImportedName(binding.declarationNode) === "Canvas",
   );
-};
-
-const hasDynamicScopeByAnalysis = new WeakMap<ScopeAnalysis, boolean>();
-
-const hasDynamicScope = (scopes: ScopeAnalysis): boolean => {
-  const cached = hasDynamicScopeByAnalysis.get(scopes);
-  if (cached !== undefined) return cached;
-  let hasDynamicAccess = false;
-  walkAst(scopes.rootScope.node, (node) => {
-    if (hasDynamicAccess) return false;
-    if (isNodeOfType(node, "WithStatement")) {
-      hasDynamicAccess = true;
-    } else if (isNodeOfType(node, "CallExpression")) {
-      const callee = stripParenExpression(node.callee);
-      hasDynamicAccess = isNodeOfType(callee, "Identifier") && callee.name === "eval";
-    }
-  });
-  hasDynamicScopeByAnalysis.set(scopes, hasDynamicAccess);
-  return hasDynamicAccess;
 };
 
 export const isReactThreeFiberCanvasOwnedLine = (

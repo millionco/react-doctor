@@ -4,6 +4,7 @@ import { findProgramRoot } from "../../utils/find-program-root.js";
 import { hasStockDotLottiePeerProvider } from "../../utils/has-stock-dotlottie-peer-provider.js";
 import { isDotLottieRefCallbackReceiver } from "../../utils/is-dotlottie-ref-callback-receiver.js";
 import { hasMatchingCachedBroadcastChannelReceivers } from "./utils/has-matching-cached-broadcast-channel-receivers.js";
+import { isEffectOwnedInlineTimerArrayCovered } from "./utils/is-effect-owned-inline-timer-array-covered.js";
 import { flattenLogicalAndChain } from "../../utils/flatten-logical-and-chain.js";
 import { areNodesInMutuallyExclusiveBranches } from "../../utils/are-nodes-in-mutually-exclusive-branches.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
@@ -9676,6 +9677,13 @@ const effectHasCleanupForUsage = (
   ) {
     return true;
   }
+  if (
+    usage.kind === "timer" &&
+    usage.registrationVerbName === "setTimeout" &&
+    isEffectOwnedInlineTimerArrayCovered(callback, usage.node, context) &&
+    !hasTimerCallbackResourceUsage(usage.node, context)
+  )
+    return true;
   const usageCallee = isNodeOfType(usage.node, "CallExpression")
     ? stripParenExpression(usage.node.callee)
     : null;
@@ -9881,6 +9889,26 @@ const hasClosedDomListenerRuntime = (
     }
   });
   return closed;
+};
+
+const hasTimerCallbackResourceUsage = (node: EsTreeNode, context: RuleContext): boolean => {
+  if (!isNodeOfType(node, "CallExpression")) return true;
+  const [callback] = node.arguments;
+  if (!isFunctionLike(callback)) return true;
+  const checkedFunctions = new Set<EsTreeNode>();
+  let hasResourceUsage = false;
+  walkAst(callback, (child) => {
+    if (hasResourceUsage) return false;
+    if (!isFunctionLike(child)) return;
+    for (const invoked of collectSynchronouslyInvokedLocalFunctions(child, context.scopes)) {
+      if (checkedFunctions.has(invoked)) continue;
+      checkedFunctions.add(invoked);
+      if (findSubscribeLikeUsages(invoked, context).length === 0) continue;
+      hasResourceUsage = true;
+      return false;
+    }
+  });
+  return hasResourceUsage;
 };
 
 const isClosedLocalListenerHandler = (

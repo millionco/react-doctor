@@ -54,6 +54,7 @@ import { resolveInkVersion } from "./utils/resolve-ink-version.js";
 import { isNodeOfType } from "./utils/is-node-of-type.js";
 import { isReactApiCall } from "./utils/is-react-api-call.js";
 import { isReactHookName } from "./utils/is-react-hook-name.js";
+import { mayReadNativeMeasurementGraph } from "./utils/may-read-native-measurement-graph.js";
 import { normalizeFilename } from "./utils/normalize-filename.js";
 import { parseCrossFileSource, parseSourceFile } from "./utils/parse-source-file.js";
 import { resolveBarrelExportFilePath } from "./utils/resolve-barrel-export-file-path.js";
@@ -408,6 +409,13 @@ const collectBrowserGuardDependencies: CrossFileDependencyCollector = ({
   for (const entry of flattenImportEntries(staticImports)) {
     resolveCrossFileExport(absoluteFilePath, entry.source, entry.exportedName);
   }
+};
+
+const collectNoAdjustStateDependencies: CrossFileDependencyCollector = (input) => {
+  // Native attachment checks depend on path identity as well as file existence and content.
+  // The sidecar fingerprint cannot express path identity. Re-lint potential users on every scan.
+  if (mayReadNativeMeasurementGraph(input.getProgram())) return false;
+  collectEffectValueHelperDependencies(input);
 };
 
 const flattenProgramImportEntries = (program: EsTreeNode): ImportEntryName[] => {
@@ -820,7 +828,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-locale-format-in-render", collectNearestManifestDependencies],
     ["no-match-media-in-state-initializer", collectNearestManifestDependencies],
     ["no-create-ref-in-function-component", collectCreateRefDependencies],
-    ["no-adjust-state-on-prop-change", collectEffectValueHelperDependencies],
+    ["no-adjust-state-on-prop-change", collectNoAdjustStateDependencies],
     ["no-chain-state-updates", collectEffectValueHelperDependencies],
     ["no-set-state-after-await-in-effect", collectEffectValueHelperDependencies],
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],

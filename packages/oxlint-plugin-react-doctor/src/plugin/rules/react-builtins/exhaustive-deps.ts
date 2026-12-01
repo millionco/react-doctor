@@ -95,6 +95,7 @@ import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-gu
 import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import { getCoveredWindowListenerCaptures } from "./exhaustive-deps-window-listener-captures.js";
+import { resolveDeclaredEffectAliasSource } from "./exhaustive-deps-declared-effect-alias.js";
 import {
   type CoveredLookupEffect,
   getCoveredLookupEffect,
@@ -866,10 +867,14 @@ const collectCaptureDepKeys = (
   coveredLookupEffect?: CoveredLookupEffect,
   privateArrayReads?: PrivateArrayReadContext,
   coveredBooleanGuard?: EsTreeNode,
+  declaredAliasSymbols?: ReadonlySet<SymbolDescriptor>,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const projectedArrays = privateArrayReads
     ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
+    : null;
+  const projectedAliases = declaredAliasSymbols
+    ? new Map<SymbolDescriptor, SymbolDescriptor | null>()
     : null;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
@@ -985,6 +990,35 @@ const collectCaptureDepKeys = (
       const sourceKeys = projectedArrays.get(symbol);
       if (sourceKeys) {
         for (const sourceKey of sourceKeys) keys.add(sourceKey);
+        continue;
+      }
+    }
+    if (
+      hookCall &&
+      declaredAliasSymbols &&
+      projectedAliases &&
+      depKey.startsWith(`${symbol.name}.`)
+    ) {
+      if (!projectedAliases.has(symbol)) {
+        const aliasAlreadyDeclared = [...(declaredKeys ?? [])].some(
+          (key) => key === symbol.name || key.startsWith(`${symbol.name}.`),
+        );
+        projectedAliases.set(
+          symbol,
+          aliasAlreadyDeclared
+            ? null
+            : resolveDeclaredEffectAliasSource(
+                symbol,
+                callback,
+                hookCall,
+                declaredAliasSymbols,
+                scopes,
+              ),
+        );
+      }
+      const source = projectedAliases.get(symbol);
+      if (source) {
+        keys.add(source.name);
         continue;
       }
     }
@@ -3345,12 +3379,16 @@ If the missing value is recreated every render, move it inside the hook or stabi
             : undefined;
         const declaredKeys = new Set<string>();
         const declaredExactBindingKeys = new Set<string>();
-        const declaredSymbols =
-          hookName === "useMemo" &&
+        const hasExactDependencyBindings =
+          (hookName === "useMemo" || hookName === "useEffect") &&
           depsArgument.elements.every(
             (element) => element && !isNodeOfType(element, "SpreadElement"),
           ) &&
-          isReactApiCall(node, "useMemo", context.scopes, { resolveNamedAliases: true })
+          isReactApiCall(node, hookName, context.scopes, { resolveNamedAliases: true });
+        const declaredSymbols =
+          hasExactDependencyBindings && hookName === "useMemo" ? new Set<SymbolDescriptor>() : null;
+        const declaredAliasSymbols =
+          hasExactDependencyBindings && hookName === "useEffect"
             ? new Set<SymbolDescriptor>()
             : null;
         const declaredKeyToReportNode = new Map<string, EsTreeNode>();
@@ -3429,9 +3467,10 @@ If the missing value is recreated every render, move it inside the hook or stabi
           declaredKeys.add(key);
           if (isNodeOfType(stripped, "Identifier")) {
             declaredExactBindingKeys.add(key);
-            if (declaredSymbols) {
+            const symbolsForProjection = declaredSymbols ?? declaredAliasSymbols;
+            if (symbolsForProjection) {
               const declaredSymbol = context.scopes.symbolFor(stripped);
-              if (declaredSymbol) declaredSymbols.add(declaredSymbol);
+              if (declaredSymbol) symbolsForProjection.add(declaredSymbol);
             }
           }
           declaredKeyToReportNode.set(key, elementNode);
@@ -3469,6 +3508,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           hookName === "useMemo"
             ? findDeferredBooleanMemoGuard(node, context.filename, context.scopes)
             : undefined,
+          declaredAliasSymbols ?? undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(

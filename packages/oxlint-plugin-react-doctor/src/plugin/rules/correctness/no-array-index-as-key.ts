@@ -1,6 +1,7 @@
 import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
 import { isClosedLiteralTextPlaceholder } from "../../utils/is-closed-literal-text-placeholder.js";
 import { hasFixedAnimatedSlotKeys } from "./utils/has-fixed-animated-slot-keys.js";
+import { isEmblaPositionButton } from "../../utils/is-embla-position-button.js";
 import { isReactPropRegExpTextLeaf } from "../../utils/is-react-prop-regexp-text-leaf.js";
 import { isArrayApplyPlaceholderMap } from "../../utils/is-array-apply-placeholder-map.js";
 import { STRING_SPLIT_MAX_ARGUMENT_COUNT } from "../../constants/thresholds.js";
@@ -2377,6 +2378,11 @@ export const noArrayIndexAsKey = defineRule({
           isDynamicReactChildrenExpression(iteratorCallee.object, 0),
         );
 
+        if (
+          indexUse.binding.iteratorCall &&
+          isEmblaPositionButton(node, indexUse.binding.iteratorCall, context)
+        )
+          return;
         const openingElement = node.parent;
         if (openingElement && isNodeOfType(openingElement, "JSXOpeningElement")) {
           const elementName = openingElement.name as EsTreeNode;

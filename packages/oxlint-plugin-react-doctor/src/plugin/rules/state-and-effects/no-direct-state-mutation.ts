@@ -9,6 +9,7 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
 import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
+import { isClosedLocalInstanceFacadeState } from "./utils/is-closed-local-instance-facade-state.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 
@@ -232,6 +233,12 @@ export const noDirectStateMutation = defineRule({
         if (!isNodeOfType(binding.declarator.init, "CallExpression")) continue;
         const initializerArgument = binding.declarator.init.arguments?.[0];
         if (!initializerMarksPlainState(initializerArgument)) continue;
+        if (
+          isNodeOfType(binding.declarator.id, "ArrayPattern") &&
+          isClosedLocalInstanceFacadeState(binding.declarator.init, binding.declarator.id, scopes)
+        ) {
+          continue;
+        }
         const isNullishInitializer =
           !initializerArgument ||
           isNullOrUndefinedExpression(stripParenExpression(initializerArgument));

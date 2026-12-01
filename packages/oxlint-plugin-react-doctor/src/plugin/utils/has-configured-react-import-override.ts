@@ -147,3 +147,13 @@ export const mayUseConciseObserverCleanup = (sourceText: string): boolean =>
 
 export const mayUseClosedLocalWatchCleanup = (sourceText: string): boolean =>
   (sourceText.includes("watch") && sourceText.includes("class")) || sourceText.includes("\\");
+
+export const mayUseClosedExternalStoreCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("useSyncExternalStore") &&
+    sourceText.includes("subscribe") &&
+    sourceText.includes("Set")) ||
+  sourceText.includes("\\");
+
+export const mayUseClosedSetCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("watch") && sourceText.includes("class")) ||
+  mayUseClosedExternalStoreCleanup(sourceText);

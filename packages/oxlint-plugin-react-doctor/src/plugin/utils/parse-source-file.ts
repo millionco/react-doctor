@@ -123,6 +123,7 @@ const rememberParsedFile = (absoluteFilePath: string, entry: CacheEntry): void =
 export const parseSourceFile = (
   absoluteFilePath: string,
   language: ReturnType<typeof resolveLang> = resolveLang(absoluteFilePath),
+  shouldSkipCache = false,
 ): EsTreeNode | null => {
   const cacheKey = `${absoluteFilePath}\u0000${language}`;
   // Declaration files are constant-null regardless of the filesystem (absent,
@@ -145,7 +146,7 @@ export const parseSourceFile = (
   if (!fileStat?.isFile()) return null;
   if (fileStat.size > CROSS_FILE_PARSE_MAX_BYTES) return null;
 
-  const cached = parseCache.get(cacheKey);
+  const cached = shouldSkipCache ? undefined : parseCache.get(cacheKey);
   if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
     rememberParsedFile(cacheKey, cached);
     return cached.program;
@@ -161,11 +162,12 @@ export const parseSourceFile = (
     absoluteFilePath.endsWith(".d.mts") ||
     absoluteFilePath.endsWith(".d.cts")
   ) {
-    rememberParsedFile(cacheKey, {
-      mtimeMs: fileStat.mtimeMs,
-      size: fileStat.size,
-      program: null,
-    });
+    if (!shouldSkipCache)
+      rememberParsedFile(cacheKey, {
+        mtimeMs: fileStat.mtimeMs,
+        size: fileStat.size,
+        program: null,
+      });
     return null;
   }
 
@@ -173,11 +175,12 @@ export const parseSourceFile = (
   try {
     sourceText = fs.readFileSync(absoluteFilePath, "utf8");
   } catch {
-    rememberParsedFile(cacheKey, {
-      mtimeMs: fileStat.mtimeMs,
-      size: fileStat.size,
-      program: null,
-    });
+    if (!shouldSkipCache)
+      rememberParsedFile(cacheKey, {
+        mtimeMs: fileStat.mtimeMs,
+        size: fileStat.size,
+        program: null,
+      });
     return null;
   }
 
@@ -187,11 +190,12 @@ export const parseSourceFile = (
     language,
   });
 
-  rememberParsedFile(cacheKey, {
-    mtimeMs: fileStat.mtimeMs,
-    size: fileStat.size,
-    program: parsedProgram,
-  });
+  if (!shouldSkipCache)
+    rememberParsedFile(cacheKey, {
+      mtimeMs: fileStat.mtimeMs,
+      size: fileStat.size,
+      program: parsedProgram,
+    });
   return parsedProgram;
 };
 

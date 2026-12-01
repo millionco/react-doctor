@@ -18,6 +18,7 @@ import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
 import { isPrimitiveAccumulator } from "../../utils/is-primitive-accumulator.js";
 import { isLocalRecordStringMember } from "../../utils/is-local-record-string-member.js";
 import { isFixedNestedTextMap } from "../../utils/is-fixed-nested-text-map.js";
+import { isFixedArrayFromOrdinalKey } from "../../utils/is-fixed-array-from-ordinal-key.js";
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { isPlaceholderIndexProjectionMap } from "../../utils/is-placeholder-index-projection-map.js";
 import { isStableRepeatedTextTupleMap } from "../../utils/is-stable-repeated-text-tuple-map.js";
@@ -2205,6 +2206,12 @@ export const noArrayIndexAsKey = defineRule({
           indexUse.binding.iteratorCall &&
           (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||
+            isFixedArrayFromOrdinalKey(
+              indexUse.binding.iteratorCall,
+              node,
+              context.scopes,
+              context.filename,
+            ) ||
             isLiteralJsonTextKey({
               keyAttribute: node,
               iteratorCall: indexUse.binding.iteratorCall,

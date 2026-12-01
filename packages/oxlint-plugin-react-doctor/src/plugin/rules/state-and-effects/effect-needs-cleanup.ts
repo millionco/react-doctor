@@ -136,6 +136,7 @@ import {
 } from "./utils/is-subscribe-like-call-expression.js";
 import { isOwnedCesiumEventListenerPair } from "./utils/is-owned-cesium-event-listener-pair.js";
 import { doesPrivateEntriesSnapshotReleaseListener } from "./utils/does-private-entries-snapshot-release-listener.js";
+import { hasCleanedUpTimeoutListener } from "./utils/has-cleaned-up-timeout-listener.js";
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { hasReturnedOwnedHistoryListener } from "./utils/has-returned-owned-history-listener.js";
@@ -10530,6 +10531,13 @@ const effectHasCleanupForUsage = (
   }
   if (!isNodeOfType(callback.body, "BlockStatement")) {
     return callback.body === usage.node && isKnownCallableSubscriptionResult(usage, context);
+  }
+  if (
+    usage.registrationVerbName === "addEventListener" &&
+    isNodeOfType(usage.node, "CallExpression") &&
+    hasCleanedUpTimeoutListener(callback.body, usage.node, context)
+  ) {
+    return true;
   }
   const usageExpression = findTransparentExpressionRoot(usage.node);
   const usageAssignment = usageExpression.parent;

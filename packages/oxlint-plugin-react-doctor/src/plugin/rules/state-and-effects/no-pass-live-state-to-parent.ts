@@ -1,3 +1,6 @@
+import { hasVerifiedViteKeyboardRegistration } from "../../utils/has-verified-vite-keyboard-registration.js";
+import { readTerminalKeyboardRegistration } from "./read-terminal-keyboard-registration.js";
+import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
@@ -398,7 +401,7 @@ const getTransparentWrapperPropReference = (
   analysis: ProgramAnalysis,
   reference: Reference,
   context: RuleContext,
-  discardedHelperFunction: EsTreeNode | null,
+  isSetupNotification: (reference: Reference) => boolean,
   canTraverse: (reference: Reference) => boolean,
 ): Reference | null => {
   for (const definition of reference.resolved?.defs ?? []) {
@@ -418,14 +421,7 @@ const getTransparentWrapperPropReference = (
     );
     if (!callbackArgument) continue;
     const callbackReferences = getDownstreamRefs(analysis, callbackArgument).filter(canTraverse);
-    const callbackReference = callbackReferences.find((candidateReference) =>
-      isParentNotificationCallbackRef(
-        analysis,
-        candidateReference,
-        context,
-        discardedHelperFunction,
-      ),
-    );
+    const callbackReference = callbackReferences.find(isSetupNotification);
     if (callbackReference) return callbackReference;
     if (isFunctionLike(stripParenExpression(callbackArgument))) continue;
     const propReference = callbackReferences.find(
@@ -617,8 +613,33 @@ export const noPassLiveStateToParent = defineRule({
           directLocalEffectHelper && !isCallResultCapturedToLocal(callExpr)
             ? directLocalEffectHelper
             : null;
+        const registration = directLocalEffectHelper
+          ? readTerminalKeyboardRegistration(
+              effectFn,
+              callExpr,
+              directLocalEffectHelper,
+              context.scopes,
+            )
+          : null;
+        const deferredCallbacks =
+          registration && hasVerifiedViteKeyboardRegistration(registration, context)
+            ? registration.callbacks
+            : [];
+        const canTraverseSetup = (candidate: Reference): boolean =>
+          canTraverse(candidate) &&
+          !deferredCallbacks.some((callback) =>
+            isAstDescendant(candidate.identifier as unknown as EsTreeNode, callback),
+          );
+        const isSetupNotification = (candidate: Reference): boolean =>
+          canTraverseSetup(candidate) &&
+          isParentNotificationCallbackRef(
+            analysis,
+            candidate,
+            context,
+            discardedDirectLocalEffectHelper,
+          );
         const callGraphReferences = directLocalEffectHelper
-          ? [ref, ...getDownstreamRefs(analysis, directLocalEffectHelper).filter(canTraverse)]
+          ? [ref, ...getDownstreamRefs(analysis, directLocalEffectHelper).filter(canTraverseSetup)]
           : [ref];
         const resolvedCallbackPropNames = getParentCallbackPropNames({
           analysis,
@@ -661,14 +682,8 @@ export const noPassLiveStateToParent = defineRule({
           getEventualCallRefsTo(
             analysis,
             callGraphReference,
-            (innerRef) =>
-              isParentNotificationCallbackRef(
-                analysis,
-                innerRef,
-                context,
-                discardedDirectLocalEffectHelper,
-              ),
-            canTraverse,
+            isSetupNotification,
+            canTraverseSetup,
           ),
         );
         const transparentPropReference =
@@ -677,8 +692,8 @@ export const noPassLiveStateToParent = defineRule({
                 analysis,
                 ref,
                 context,
-                discardedDirectLocalEffectHelper,
-                canTraverse,
+                isSetupNotification,
+                canTraverseSetup,
               )
             : null;
         if (
@@ -739,13 +754,7 @@ export const noPassLiveStateToParent = defineRule({
                 collectPropCallbackBoundStateRefs(
                   analysis,
                   callGraphReference,
-                  (innerRef) =>
-                    isParentNotificationCallbackRef(
-                      analysis,
-                      innerRef,
-                      context,
-                      discardedDirectLocalEffectHelper,
-                    ),
+                  isSetupNotification,
                   context.scopes,
                   canTraverse,
                 ),

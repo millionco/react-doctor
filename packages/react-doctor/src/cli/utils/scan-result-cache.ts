@@ -475,6 +475,16 @@ export const buildScanResultCacheKey = async (
   )
     return null;
   if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;
+  const workspaceRoot = path.resolve(input.projectDirectory, "../..");
+  if (
+    input.options.lint &&
+    path.basename(path.dirname(input.projectDirectory)) === "packages" &&
+    /^[\w-]+$/u.test(path.basename(input.projectDirectory)) &&
+    fs.existsSync(path.join(input.projectDirectory, "vite.config.mts")) &&
+    fs.existsSync(path.join(workspaceRoot, "node_modules", "hotkeys-js", "package.json"))
+  ) {
+    return null;
+  }
   if (shouldBypassNamedViteScanResultCache(input.projectDirectory, input.options.lint)) return null;
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(

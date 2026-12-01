@@ -24,6 +24,7 @@ import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { isPlaceholderIndexProjectionMap } from "../../utils/is-placeholder-index-projection-map.js";
 import { isStableRepeatedTextTupleMap } from "../../utils/is-stable-repeated-text-tuple-map.js";
 import { isPositionOnlyTextReplacement } from "../../utils/is-position-only-text-replacement.js";
+import { isFixedIntrinsicJsxMap } from "../../utils/is-fixed-intrinsic-jsx-map.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { getNonNullishGuardedKeyValue } from "../../utils/get-non-nullish-guarded-key-value.js";
 import { getStaticKeyName } from "../../utils/get-static-key-name.js";
@@ -2304,6 +2305,7 @@ export const noArrayIndexAsKey = defineRule({
         if (
           indexUse.binding.iteratorCall &&
           (isClosedJsonSnapshotOrdinalMap(indexUse.binding.iteratorCall) ||
+            isFixedIntrinsicJsxMap(indexUse.binding.iteratorCall, context.scopes) ||
             isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
             isPositionOnlyTextReplacement(indexUse.binding.iteratorCall, node, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||

@@ -332,6 +332,7 @@ export const METRIC = {
   // vacuous-clean-scan signal: if it never fires, the warning surface can go.
   scanNoReactDetected: "scan.no_react_detected",
   baselineDegraded: "baseline.degraded",
+  baselineStencilAttributionSkipped: "baseline.stencil_attribution_skipped",
   ruleFired: "rule.fired",
   // Rule-rejection telemetry, both keyed by `rule` + `source` attributes:
   // `rule.disabled` counts one per scan per config-off rule (`rules: "off"` /

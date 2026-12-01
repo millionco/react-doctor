@@ -48,7 +48,7 @@ const getScriptKind = (filePath: string): ts.ScriptKind => {
   return ts.ScriptKind.TS;
 };
 
-const resolveSafeSourcePath = (rootDirectory: string, filePath: string): string | null => {
+export const resolveSafeSourcePath = (rootDirectory: string, filePath: string): string | null => {
   try {
     const resolvedRootDirectory = fs.realpathSync(rootDirectory);
     const absolutePath = path.resolve(resolvedRootDirectory, filePath);

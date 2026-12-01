@@ -48,6 +48,7 @@ export {
   REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
   REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
   REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING,
   type ReactStateProviderScope,
   type ReactStateProviderSnapshot,
 } from "./plugin/utils/react-state-provider-snapshot.js";
@@ -55,7 +56,10 @@ export {
   hasAlternateInstalledReactProvider,
   hasStockInstalledReactJsxRuntime,
 } from "./plugin/utils/has-alternate-installed-react-provider.js";
-export { getSelectedJsxConfigExtendsPaths } from "./plugin/utils/resolve-tsconfig-alias.js";
+export {
+  getSelectedJsxConfigExtendsPaths,
+  hasConfiguredClassicJsxFactory,
+} from "./plugin/utils/resolve-tsconfig-alias.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
   JSX_BUILD_CONFIG_FILENAMES,
@@ -107,3 +111,5 @@ export type { EsTreeNode } from "./plugin/utils/es-tree-node.js";
 export type { FileScan, ScanFinding, ScannedFile } from "./plugin/utils/file-scan.js";
 export type { Rule, RuleExecution, RuleFramework, RuleSeverity } from "./plugin/utils/rule.js";
 export type { OxlintRuleSeverity } from "./types.js";
+
+export { collectStencilClassAttributeByteOffsets } from "./plugin/utils/is-stencil-component-jsx.js";

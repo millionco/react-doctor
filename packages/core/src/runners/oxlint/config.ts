@@ -26,6 +26,7 @@ import {
   REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
   REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
   REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING,
 } from "oxlint-plugin-react-doctor/core";
 
 export interface OxlintConfigOptions {
@@ -47,6 +48,7 @@ export interface OxlintConfigOptions {
   stockReactStateProviderFiles?: ReadonlyArray<string>;
   stockReactStateJsxRuntimeFiles?: ReadonlyArray<string>;
   stockReactStateJsxRuntimeClassicFiles?: ReadonlyArray<string>;
+  stencilClassicJsxFiles?: ReadonlyArray<string>;
   severityControls?: RuleSeverityControls;
   adoptedSettings?: AdoptedLintConfigSettings;
   /**
@@ -166,6 +168,7 @@ export const createOxlintConfig = ({
   stockReactStateProviderFiles,
   stockReactStateJsxRuntimeFiles,
   stockReactStateJsxRuntimeClassicFiles,
+  stencilClassicJsxFiles,
   severityControls,
   adoptedSettings = {},
   userPlugins = [],
@@ -383,6 +386,9 @@ export const createOxlintConfig = ({
         ...(stockReactStateJsxRuntimeFiles !== undefined && ruleSelection !== "cacheable"
           ? { [REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING]: [...stockReactStateJsxRuntimeFiles] }
           : {}),
+        ...(stencilClassicJsxFiles !== undefined && ruleSelection !== "cacheable"
+          ? { [STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING]: [...stencilClassicJsxFiles] }
+          : {}),
         ...(stockReactStateJsxRuntimeClassicFiles !== undefined && ruleSelection !== "cacheable"
           ? {
               [REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING]: [
@@ -402,3 +408,27 @@ export const createOxlintConfig = ({
     },
   };
 };
+
+// Use the same filtered rule set as lint. This query does not load optional plugins.
+export const isReactDoctorCrossFileRuleEnabled = (
+  ruleId: string,
+  options: Pick<
+    OxlintConfigOptions,
+    | "project"
+    | "customRulesOnly"
+    | "ignoredTags"
+    | "includedTags"
+    | "includeTagDefaults"
+    | "severityControls"
+  >,
+): boolean =>
+  Object.hasOwn(
+    createOxlintConfig({
+      ...options,
+      pluginPath: "",
+      disableReactHooksJsPlugin: true,
+      ruleSelection: "sidecar",
+      sidecarRuleIdFilter: new Set([ruleId]),
+    }).rules,
+    `react-doctor/${ruleId}`,
+  );

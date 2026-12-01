@@ -2222,3 +2222,106 @@ describe("consecutive writes to own fields of a guarded updater copy", () => {
     expect(result.diagnostics.length).toBeGreaterThan(0);
   });
 });
+
+describe.each(["curated", "upstream"] as const)(
+  "private local factory writes in %s mode",
+  (mode) => {
+    const makeDraft = "const makeDraft = () => ({ item: { ready: false, title: 'draft' } });";
+    const update = (
+      header: string,
+      body = "const next = makeDraft(); next.item.ready = true; return next;",
+    ) => `setDraft(${header} => { ${body} });`;
+    const source = (statement: string, factory = makeDraft) =>
+      `import { useState } from "react";
+const shared = { ready: false, title: "shared" };
+${factory}
+export const useDraft = (title: string, announce: () => string) => {
+  const [, setDraft] = useState();
+  return () => { ${statement} };
+};`;
+    const diagnose = (code: string) =>
+      runRule(noSideEffectInStateUpdaterFunction, code, {
+        filename: "/authored-app/use-draft.tsx",
+        settings: { "react-doctor": { portedRuleMode: mode } },
+      });
+
+    it.each([
+      ["a fresh factory result", source(update("()"))],
+      ["an identifier updater parameter", source(update("(previous)"))],
+      ["a literal updater default", source(update("(previous = null)"))],
+      ["a typed literal updater default", source(update("(previous = (false as boolean))"))],
+      ["a simple rest updater parameter", source(update("(previous, ...extra)"))],
+      [
+        "a factory using a passive argument",
+        source(
+          update("()", 'const next = makeDraft(title); next["item"]["ready"] = true; return next;'),
+          "const makeDraft = (title: string) => ({ item: { ready: false, title } });",
+        ),
+      ],
+    ])("accepts an own data write with %s", (_name, code) => {
+      const parsed = diagnose(code);
+      expect(parsed.parseErrors).toEqual([]);
+      expect(parsed.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      ["a side-effecting updater default", source(update("(previous = (shared.ready = true))"))],
+      ["a calling updater default", source(update("(previous = announce())"))],
+      ["a computed destructuring key", source(update("({ [announce()]: previous } = {})"))],
+      [
+        "a destructuring getter",
+        source(update("({ item } = { get item() { return announce(); } })")),
+      ],
+      ["a borrowed child", source(update("()"), "const makeDraft = () => ({ item: shared });")],
+      [
+        "an accessor",
+        source(update("()"), "const makeDraft = () => ({ get item() { return shared; } });"),
+      ],
+      [
+        "an async factory",
+        source(update("()"), "const makeDraft = async () => ({ item: { ready: false } });"),
+      ],
+      [
+        "an optional factory call",
+        source(update("()", "const next = makeDraft?.(); next.item.ready = true; return next;")),
+      ],
+      [
+        "a replaced child",
+        source(
+          update(
+            "()",
+            "const next = makeDraft(); next.item = shared; next.item.ready = true; return next;",
+          ),
+        ),
+      ],
+      [
+        "an escaped child",
+        source(
+          update(
+            "()",
+            "const next = makeDraft(); publish(next.item); next.item.ready = true; return next;",
+          ),
+        ),
+      ],
+    ])("keeps a warning for %s", (_name, code) => {
+      const parsed = diagnose(code);
+      expect(parsed.parseErrors).toEqual([]);
+      expect(parsed.diagnostics.some(({ nodeType }) => nodeType === "AssignmentExpression")).toBe(
+        true,
+      );
+    });
+
+    it("keeps an independent callback warning", () => {
+      const parsed = diagnose(
+        source(
+          update(
+            "()",
+            "const next = makeDraft(); next.item.ready = true; queueMicrotask(() => {}); return next;",
+          ),
+        ),
+      );
+      expect(parsed.parseErrors).toEqual([]);
+      expect(parsed.diagnostics.some(({ nodeType }) => nodeType === "CallExpression")).toBe(true);
+    });
+  },
+);

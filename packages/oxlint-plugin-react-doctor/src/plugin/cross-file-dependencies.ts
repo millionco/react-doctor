@@ -1,5 +1,6 @@
 import { lstatSync } from "node:fs";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
+import { collectDisabledTerminalGuardDependencies } from "./rules/react-builtins/exhaustive-deps-disabled-terminal-state.js";
 import {
   hasConfiguredReactImportOverride,
   mayUseClosedLocalWatchCleanup,
@@ -791,6 +792,10 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
   ) {
     hasOrdinaryReactResolution(input.absoluteFilePath);
   }
+  if (!input.sourceText.includes("useEffect") && !input.sourceText.includes("\\u")) return;
+  const program = input.getProgram();
+  attachParentReferences(program);
+  collectDisabledTerminalGuardDependencies(program, analyzeScopes(program), input.absoluteFilePath);
 };
 
 const collectCreateRefDependencies: CrossFileDependencyCollector = ({

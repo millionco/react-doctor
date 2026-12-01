@@ -97,7 +97,9 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
     output += character;
   }
   if (strictJsonc && (inString || inBlockComment)) return "";
-  return output.replace(/,(\s*[}\]])/g, "$1");
+  return output.replace(/"(?:\\[\s\S]|[^"\\])*"|,(?=\s*[}\]])/gu, (match) =>
+    match.startsWith('"') ? match : "",
+  );
 };
 
 export const parseTsconfigJson = (
@@ -111,7 +113,7 @@ export const parseTsconfigJson = (
         ? normalizedSource
         : stripJsonComments(normalizedSource, parseMode === "jsonc"),
     );
-    return isObjectRecord(parsed) ? parsed : null;
+    return isObjectRecord(parsed) && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }

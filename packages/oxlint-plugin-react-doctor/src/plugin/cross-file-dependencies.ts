@@ -49,6 +49,7 @@ import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout
 import { getRuntimeStaticDependencySource } from "./utils/get-runtime-static-dependency-source.js";
 import { getStaticPropertyName } from "./utils/get-static-property-name.js";
 import { isBarrelIndexModule } from "./utils/is-barrel-index-module.js";
+import { isAwaitingImportedHostYield } from "./utils/is-awaiting-imported-host-yield.js";
 import { isLegacyArchReactNativeFile } from "./utils/is-legacy-arch-react-native-file.js";
 import { isFunctionLike } from "./utils/is-function-like.js";
 import { resolveInkVersion } from "./utils/resolve-ink-version.js";
@@ -233,6 +234,21 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
   );
   if (usesReactEffect) hasOrdinaryViteReactProvider(input.absoluteFilePath);
+};
+
+const collectImportedHostYieldDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  staticImports,
+  getProgram,
+}) => {
+  if (!staticImports.some(({ moduleRequest }) => moduleRequest.value.startsWith("."))) return;
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (awaitNode) => {
+    if (!isNodeOfType(awaitNode, "AwaitExpression")) return;
+    isAwaitingImportedHostYield({ awaitNode, filename: absoluteFilePath, scopes });
+  });
 };
 
 // All named Hook imports cover the selected listener subset; resolving React
@@ -806,6 +822,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ]),
     ["ink-no-raw-text", collectInkNoRawTextDependencies],
     ["advanced-event-handler-refs", collectImportedMemoizedHandlerDependencies],
+    ["async-await-in-loop", collectImportedHostYieldDependencies],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
     ["class-component-missing-component-will-unmount-teardown", collectImportedValueDependencies],
     ["effect-needs-cleanup", collectEffectCleanupDependencies],

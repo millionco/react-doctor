@@ -286,9 +286,9 @@ const nullDetachCases = [
     },
   },
   {
-    name: "callback-snapshot-deferred",
+    name: "owned-callback-map-snapshot",
     code: 'import * as React from "react";\nconst Tile = () => { const tileKey = "tile"; const slots = React.useRef(new Map());  return <li ref={(entry) => { const snapshot = slots.current; if (entry) snapshot.set(tileKey, entry); else snapshot.delete(tileKey); return () => { snapshot.delete(tileKey); }; }}>Tile</li>; };\n',
-    expected: 1,
+    expected: 0,
     settings: {
       "react-doctor": {
         capabilities: ["react", "react:18"],
@@ -297,7 +297,18 @@ const nullDetachCases = [
     },
   },
   {
-    name: "guarded-return-deferred",
+    name: "callback-local-map-snapshot-with-null-detach",
+    code: 'import * as React from "react";\nconst Tile = () => { const tileKey = "tile"; const slots = React.useRef(new Map());  return <li ref={(entry) => { const snapshot = slots.current; if (entry) snapshot.set(tileKey, entry); else snapshot.delete(tileKey); return () => { snapshot.delete(tileKey); }; }}>Tile</li>; };\n',
+    expected: 0,
+    settings: {
+      "react-doctor": {
+        capabilities: ["react", "react:18"],
+        portedRuleMode: "curated",
+      },
+    },
+  },
+  {
+    name: "guarded-return-with-null-detach",
     code: 'import * as React from "react";\nconst Tile = () => { const tileKey = "tile"; const slots = React.useRef(new Map());  return <li ref={(entry) => { if (entry) { slots.current.set(tileKey, entry); return () => { if (slots.current.get(tileKey) === entry) slots.current.delete(tileKey); }; } else slots.current.delete(tileKey); }}>Tile</li>; };\n',
     expected: 1,
     settings: {

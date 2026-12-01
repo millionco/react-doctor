@@ -1,4 +1,6 @@
 import { isPrivateStorageInitializationWrite } from "./utils/is-private-storage-initialization-write.js";
+import { isOwnedControllerRecordReset } from "./utils/is-owned-controller-record-reset.js";
+import { isPrivateInitializationLatchWrite } from "./utils/is-private-initialization-latch-write.js";
 import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
 import { hasRootKeyedEffectDependency } from "./utils/has-root-keyed-effect-dependency.js";
 import { isDirectLiteralStateReset } from "./utils/is-direct-literal-state-reset.js";
@@ -109,7 +111,9 @@ export const noAdjustStateOnPropChange = defineRule({
               isProp(analysis, reference) && !isOnlyCalledInEffect(reference, node, analysis),
           );
         if (!hasPropDependency) return;
-        const facts = collectEffectStateWriteFacts(analysis, context, node, context.filename, true);
+        const facts = collectEffectStateWriteFacts(analysis, context, node, context.filename, {
+          evaluatesForwardedWritesAtCallSite: true,
+        });
         if (hasCleanup(analysis, node)) return;
         if (
           facts.length > 0 &&
@@ -124,6 +128,9 @@ export const noAdjustStateOnPropChange = defineRule({
         for (const fact of facts) {
           if (
             fact.isDeferred ||
+            (!fact.isForwardedWrite &&
+              (isPrivateInitializationLatchWrite(fact.callExpression, context) ||
+                isOwnedControllerRecordReset(fact.callExpression, context))) ||
             isPrivateStorageInitializationWrite(fact.writeSite, context) ||
             isOwnedRequestMapReset(fact.writeSite, context) ||
             isClosedDomQueryAccumulatorWrite(node.arguments[0], fact.writeSite, context.scopes) ||

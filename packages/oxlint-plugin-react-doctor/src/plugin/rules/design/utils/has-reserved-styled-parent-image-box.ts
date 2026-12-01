@@ -346,8 +346,7 @@ export const hasReservedStyledParentImageBox = (
     fragments.push({ source, ...bounds });
   }
   if (!hasReservedStyledScreenBox(fragments)) return false;
-  const themeColors = resolveTheme(node);
-  if (!themeColors) return false;
+  let themeColors: ReadonlyMap<string, string> | null | undefined;
   let hasCompetingStyles = false;
   const ancestorTemplates = new Set<EsTreeNode>();
   for (let ancestor = parent.parent; ancestor; ancestor = ancestor.parent) {
@@ -445,7 +444,8 @@ export const hasReservedStyledParentImageBox = (
             quasi.value.cooked !== quasi.value.raw ||
             !hasOnlyNonSizingNestedBorders(quasi.value.raw),
         )) &&
-      !hasOnlyClosedStyledDeclarations(candidate.quasi, context.scopes, themeColors)
+      ((themeColors ??= resolveTheme(node)) === null ||
+        !hasOnlyClosedStyledDeclarations(candidate.quasi, context.scopes, themeColors))
     )
       hasCompetingStyles = true;
     if (

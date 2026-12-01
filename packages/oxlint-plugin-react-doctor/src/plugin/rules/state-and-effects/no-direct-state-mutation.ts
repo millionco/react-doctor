@@ -1,3 +1,5 @@
+import { isOwnedChartOptionsStateAssignment } from "./utils/is-owned-chart-options-state-assignment.js";
+import { isWorkspaceRefVisibilityAssignment } from "../../utils/is-workspace-ref-visibility-assignment.js";
 import { MUTATING_ARRAY_METHODS } from "../../constants/js.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
@@ -14,6 +16,7 @@ import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
 import { isClosedLocalInstanceFacadeState } from "./utils/is-closed-local-instance-facade-state.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { isNativeDomPointerEventsStateWrite } from "./utils/is-native-dom-pointer-events-state-write.js";
 
 // Global producers whose result is always plain React-owned data — never an
 // opaque third-party instance: `Array(5)`, `structuredClone(defaults)`.
@@ -275,6 +278,24 @@ export const noDirectStateMutation = defineRule({
             parent.left === expressionRoot &&
             isNodeOfType(expressionRoot, "MemberExpression")
           ) {
+            if (isNativeDomPointerEventsStateWrite({ assignment: parent, binding, context }))
+              continue;
+            if (
+              isOwnedChartOptionsStateAssignment(
+                parent,
+                stateSymbol,
+                binding.declarator,
+                componentBody,
+                context,
+              )
+            )
+              continue;
+            const setterIdentifier = binding.declarator.id.elements?.[1];
+            if (
+              setterIdentifier &&
+              isWorkspaceRefVisibilityAssignment(context, parent, stateIdentifier, setterIdentifier)
+            )
+              continue;
             context.report({
               node: parent,
               message: `React can't tell you changed "${binding.valueName}" in place, so this update can be skipped or lost.`,

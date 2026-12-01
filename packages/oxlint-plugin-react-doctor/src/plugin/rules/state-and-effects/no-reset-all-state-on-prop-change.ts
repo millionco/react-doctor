@@ -1,3 +1,4 @@
+import { hasNativeIframeReadinessConsumption } from "./utils/has-native-iframe-readiness-consumption.js";
 import type { Reference } from "eslint-scope";
 import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
 import { hasRootKeyedEffectDependency } from "./utils/has-root-keyed-effect-dependency.js";
@@ -48,9 +49,13 @@ import {
   type ResolvedStateWriteSite,
 } from "./utils/collect-effect-state-write-facts.js";
 import { isClosedInvariantBooleanReset } from "./utils/is-closed-invariant-boolean-reset.js";
+
+import { hasKeyedImmutableRecordReset } from "./utils/has-keyed-immutable-record-reset.js";
+import { isMatchedSlateCurrentFocusRead } from "./utils/is-matched-slate-current-focus-read.js";
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
 import { hasPostcommitFocusRequestConsumption } from "./utils/has-postcommit-focus-request-consumption.js";
 import { hasSynchronousResourceLifecycleTransition } from "./utils/has-synchronous-resource-lifecycle-transition.js";
+import { hasUnresetNativeComponentState } from "./utils/has-unreset-native-component-state.js";
 import { getStaticMemberPropertyName } from "./utils/static-member-property-name.js";
 
 // 1:1 port of upstream `src/rules/no-reset-all-state-on-prop-change.js`.
@@ -835,6 +840,7 @@ const isSetStateToInitialValue = (
       return false;
     }
   }
+  if (callExpr && isMatchedSlateCurrentFocusRead(context, useStateDecl, callExpr)) return false;
   return getNodeText(setStateToValue) === getNodeText(stateInitialValue);
 };
 
@@ -1389,6 +1395,18 @@ const findPropUsedToResetAllState = (
   }
   if (
     componentFunctionNode &&
+    hasUnresetNativeComponentState({
+      analysis,
+      context,
+      componentFunction: componentFunctionNode,
+      effectCall: useEffectNode,
+      resetSetterReferences: stateSetterRefs,
+    })
+  ) {
+    return null;
+  }
+  if (
+    componentFunctionNode &&
     areAllResetStateReadsHiddenUntilReset(
       analysis,
       context,
@@ -1440,6 +1458,13 @@ export const noResetAllStateOnPropChange = defineRule({
           mediaReceiverCache,
         );
         if (!propUsedToReset) return;
+        const componentFunctionNode = containing ? getComponentFunctionNode(containing) : null;
+        if (
+          componentFunctionNode &&
+          hasKeyedImmutableRecordReset(componentFunctionNode, node, context)
+        )
+          return;
+        if (hasNativeIframeReadinessConsumption(node, context)) return;
         context.report({
           node,
           message:

@@ -2,8 +2,9 @@ import type { ScopeAnalysis, SymbolDescriptor } from "../semantic/scope-analysis
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { getImportDeclarationForSymbol } from "./get-import-declaration-for-symbol.js";
-import { isNodeOfType } from "./is-node-of-type.js";
 import { isKeyedDraftTypeReference } from "./is-keyed-draft-type-reference.js";
+import { isNodeOfType } from "./is-node-of-type.js";
+import { isTypeScriptTypePosition } from "./is-typescript-type-position.js";
 import { isNonReferenceIdentifier } from "./is-non-reference-identifier.js";
 import { walkAst } from "./walk-ast.js";
 
@@ -68,6 +69,7 @@ const getSymbolReferenceIndex = (
   const erasedBindings = new Map<SymbolDescriptor, boolean>();
   walkAst(program, (node) => {
     if (isKeyedDraftTypeReference(node)) return false;
+    if (!hasRuntimeTypeScriptAncestor(node) && isTypeScriptTypePosition(node)) return false;
     if (
       (!isNodeOfType(node, "Identifier") && !isNodeOfType(node, "JSXIdentifier")) ||
       isNonReferenceIdentifier(node)

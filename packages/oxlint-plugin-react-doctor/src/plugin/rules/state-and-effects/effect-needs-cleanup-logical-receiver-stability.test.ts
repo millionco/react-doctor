@@ -14,7 +14,7 @@ interface Emitter {
 export const ReceiverPanel = ({ first, fallback, other }: { first: Emitter | null; fallback: Emitter; other: Emitter }) => {
  useEffect(() => {
   const handler = () => {};
-  
+
   (first || fallback).on("data", handler);
   return () => { (first || fallback).off("data", handler); };
  }, [first, fallback, other]);
@@ -33,7 +33,7 @@ interface Emitter {
 export const ReceiverPanel = ({ first, fallback, other }: { first: Emitter | null; fallback: Emitter; other: Emitter }) => {
  useEffect(() => {
   const handler = () => {};
-  
+
   (first ?? fallback).on("data", handler);
   return () => { (first ?? fallback).off("data", handler); };
  }, [first, fallback, other]);
@@ -52,7 +52,7 @@ interface Emitter {
 export const ReceiverPanel = ({ first, fallback, other }: { first: Emitter | null; fallback: Emitter; other: Emitter }) => {
  useEffect(() => {
   const handler = () => {};
-  
+
   (first || fallback).on("data", handler);
   return () => { (first || other).off("data", handler); };
  }, [first, fallback, other]);
@@ -357,7 +357,7 @@ export const HolderPanel = ({ holder, other }: { holder: { first: Emitter | null
  useEffect(() => {
   const handler = () => {};
   (holder.first || holder.fallback).on("data", handler);
-  
+
   return () => (holder.first || holder.fallback).off("data", handler);
  }, [holder, other]);
  return null;
@@ -410,7 +410,7 @@ const useBoundEmitterSubscription = function(this: Holder, other: Emitter) {
  useEffect(() => {
   const handler = () => {};
   (this.first || this.fallback).on("data", handler);
-  
+
   return () => (this.first || this.fallback).off("data", handler);
  }, [other]);
 };

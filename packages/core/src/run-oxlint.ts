@@ -19,6 +19,8 @@ import {
 import { buildRuleSeverityControls } from "./build-rule-severity-controls.js";
 import { canOxlintExtendConfig } from "./can-oxlint-extend-config.js";
 import { collectLintIgnorePolicy } from "./collect-lint-ignore-policy.js";
+import { collectGitLinguistIgnoredPathsCooperative } from "./utils/collect-git-linguist-ignored-paths.js";
+import { toRelativePath } from "./utils/to-relative-path.js";
 import { detectUserLintConfigPaths } from "./detect-user-lint-config.js";
 import { snapshotAdoptedLintConfigs } from "./utils/snapshot-adopted-lint-configs.js";
 import { readAdoptedLintConfigSettings } from "./read-adopted-lint-config-settings.js";
@@ -49,7 +51,6 @@ import { dedupeDiagnostics } from "./utils/dedupe-diagnostics.js";
 import { collectProjectIndexModuleSources } from "./utils/collect-project-index-module-sources.js";
 import { hashFileContents } from "./utils/hash-file-contents.js";
 import { listSourceFilesWithSize } from "./utils/list-source-files.js";
-import { mapWithConcurrency } from "./utils/map-with-concurrency.js";
 import { planLintBatches } from "./utils/plan-lint-batches.js";
 import { resolvePooledBatchCount } from "./utils/resolve-pooled-batch-count.js";
 import { createDeferred } from "./utils/create-deferred.js";
@@ -431,7 +432,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   const restoreDisableDirectives = await neutralizeDisableDirectives(
     rootDirectory,
     includePaths ?? options.precomputedSourceFiles?.map((sourceFile) => sourceFile.path),
-    { recoverOnly: respectInlineDisables, includesFile: lintIgnorePolicy?.includesFile },
+    { recoverOnly: respectInlineDisables, includesFile: lintIgnorePolicy.includesFile },
   );
 
   // Created last so any throw in the setup above (plugin resolution,
@@ -480,8 +481,8 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     // HACK: explicit oxlint file arguments can bypass directory ignores.
     // Match the original source paths before batching, and give oxlint an
     // empty ignore file so it does not apply .eslintignore a second time.
-    const combinedPatterns = lintIgnorePolicy?.patterns ?? [];
-    if (lintIgnorePolicy) {
+    const combinedPatterns = lintIgnorePolicy.patterns;
+    if (combinedPatterns.length > 0) {
       const combinedIgnorePath = path.join(configDirectory, "combined.ignore");
       fs.writeFileSync(combinedIgnorePath, "");
       sharedArgs.push("--ignore-path", combinedIgnorePath);
@@ -524,17 +525,27 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       (includePaths === undefined ? listSourceFilesWithSize(rootDirectory) : null);
     const discoveredFiles =
       sizedScanFiles === null ? (includePaths ?? []) : sizedScanFiles.map((entry) => entry.path);
-    const candidateFiles = lintIgnorePolicy
-      ? discoveredFiles.filter(lintIgnorePolicy.includesFile)
-      : discoveredFiles;
+    const filesInIgnorePolicy =
+      lintIgnorePolicy.patterns.length > 0
+        ? discoveredFiles.filter(lintIgnorePolicy.includesFile)
+        : discoveredFiles;
     const projectIndexModuleSources =
       includePaths === undefined && options.deadlineEpochMs === undefined
         ? await collectProjectIndexModuleSources(rootDirectory, discoveredFiles)
         : undefined;
     unpluginAutoImportGlobalScopes = collectUnpluginAutoImportGlobalScopes({
       rootDirectory,
-      candidateFiles,
+      candidateFiles: discoveredFiles,
     });
+    const linguistIgnoredPaths = await collectGitLinguistIgnoredPathsCooperative(
+      rootDirectory,
+      filesInIgnorePolicy.map((filePath) => toRelativePath(filePath, rootDirectory)),
+      options.signal,
+      lintIgnorePolicy.ancestorLinguistFiles,
+    );
+    const candidateFiles = filesInIgnorePolicy.filter(
+      (filePath) => !linguistIgnoredPaths.has(toRelativePath(filePath, rootDirectory)),
+    );
     const preparedLintSources = prepareLintSources(rootDirectory, configDirectory, candidateFiles);
     const lintFiles = preparedLintSources.lintFiles;
     const hasPreparedFiles = preparedLintSources.sourcePathByLintPath.size > 0;

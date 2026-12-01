@@ -195,8 +195,8 @@ export const parseSourceFile = (
   return parsedProgram;
 };
 
-// Exposed for tests. Production callers don't need to clear the
-// cache — the mtime/size key handles invalidation.
-export const __clearParseSourceFileCacheForTests = (): void => {
+export const resetParseSourceFileCache = (): void => {
   parseCache.clear();
 };
+
+export { resetParseSourceFileCache as __clearParseSourceFileCacheForTests };

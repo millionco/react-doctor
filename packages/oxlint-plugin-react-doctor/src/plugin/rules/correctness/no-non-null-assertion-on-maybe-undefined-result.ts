@@ -1,3 +1,4 @@
+import { isImmediatelyGuardedMapGet } from "./utils/is-immediately-guarded-map-get.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
@@ -10,6 +11,7 @@ import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { getReadonlyFinderStringPredicateMatch } from "../../utils/get-readonly-finder-string-predicate-match.js";
 import { findProgramRoot } from "../../utils/find-program-root.js";
 import { isAlwaysMatchingRegexPattern } from "../../utils/is-always-matching-regex-pattern.js";
+import { isAlwaysMatchingLiteralStarRegexCall } from "./utils/is-always-matching-literal-star-regex-call.js";
 import { isAstNode } from "../../utils/is-ast-node.js";
 import { isEarlyExitStatement } from "../../utils/is-early-exit-statement.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -2072,6 +2074,8 @@ export const noNonNullAssertionOnMaybeUndefinedResult = defineRule({
             matchPrototypeExposure ??= hasMatchPrototypeExposure(context);
             if (!matchPrototypeExposure) return;
           }
+
+          if (isAlwaysMatchingLiteralStarRegexCall(inner, context)) return;
           const matchReceiver = callee.object as EsTreeNode;
           const pattern = args[0] ? stripParenExpression(args[0]) : null;
           if (
@@ -2123,6 +2127,7 @@ export const noNonNullAssertionOnMaybeUndefinedResult = defineRule({
           if (!scopeDeclaresEmptyMap(receiver, context)) return;
           if (scopeProvesKeyPresence(node, receiver, key, context)) return;
           if (isEnsureThenMapGet(node, receiver, key, context)) return;
+          if (isImmediatelyGuardedMapGet(node, context)) return;
         }
 
         context.report({ node, message });

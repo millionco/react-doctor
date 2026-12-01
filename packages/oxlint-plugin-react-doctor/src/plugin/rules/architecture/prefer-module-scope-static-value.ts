@@ -1,5 +1,7 @@
 import { MUTATING_ARRAY_METHODS, MUTATING_COLLECTION_METHODS } from "../../constants/js.js";
 import { BUILTIN_HOOK_NAMES, REACT_RUNTIME_MODULE_SOURCES } from "../../constants/react.js";
+import { containsNativeRefInitializer } from "../../utils/contains-native-ref-initializer.js";
+import { containsImportedValueCall } from "../../utils/contains-imported-value-call.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { enclosingComponentOrHookScope } from "../../utils/enclosing-component-or-hook-scope.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
@@ -348,7 +350,12 @@ export const preferModuleScopeStaticValue = defineRule({
       if (hasComponentLocalReferences(initializer, component.bodyScope, context.scopes)) {
         return;
       }
-      if (containsRenderBoundExpression(initializer, context.scopes)) return;
+      if (
+        containsRenderBoundExpression(initializer, context.scopes) ||
+        containsNativeRefInitializer(initializer, context.scopes) ||
+        containsImportedValueCall(initializer, context.scopes)
+      )
+        return;
       // A binding consumed ONLY as the receiver of scalar lookups
       // (`KEYS.includes(k)`) never escapes as a value — identity can't
       // break memoized children, so the hoist advice is pure noise.

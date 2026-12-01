@@ -221,7 +221,7 @@ describe("js-combine-iterations completed callback array", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
-  it("preserves the legacy unresolved provider classification", () => {
+  it("keeps standard Katamari Optional calls out of the array optimization", () => {
     const result = runRule(
       jsCombineIterations,
       `
@@ -231,7 +231,7 @@ describe("js-combine-iterations completed callback array", () => {
       { filename: "/project/src/select.ts" },
     );
     expect(result.parseErrors).toEqual([]);
-    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics).toHaveLength(0);
   });
 
   it("preserves strict indexOf behavior for holes and NaN", () => {

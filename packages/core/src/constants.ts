@@ -1062,3 +1062,13 @@ export const MAINTAINABILITY_CATEGORY = "Maintainability";
 export const ADOPTED_LINT_CONFIG_MAX_BYTES = 1024 * 1024;
 export const ADOPTED_LINT_CONFIG_MAX_FILES = 64;
 export const ADOPTED_LINT_CONFIG_MAX_DEPTH = 32;
+
+export const DISABLED_LINGUIST_ATTRIBUTE_VALUES = new Set([
+  "",
+  "unspecified",
+  "unset",
+  "false",
+  "0",
+  "off",
+  "no",
+]);

@@ -2,6 +2,7 @@ import type { EsTreeNode } from "../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../utils/es-tree-node-of-type.js";
 import { getValuePositionChildKeys } from "../utils/get-value-position-child-keys.js";
 import { hasExplicitRuntimeModuleSyntax } from "../utils/has-explicit-runtime-module-syntax.js";
+import { pushChildNodesInReverse } from "../utils/push-child-nodes-in-reverse.js";
 import { isAstNode } from "../utils/is-ast-node.js";
 import { isFunctionLike } from "../utils/is-function-like.js";
 import { isNodeOfType } from "../utils/is-node-of-type.js";
@@ -228,6 +229,17 @@ const visitDestructuringDeclarations = (
   symbolKind: SymbolKind,
   declarationNode: EsTreeNode,
 ): void => {
+  if (isNodeOfType(pattern, "TSParameterProperty")) {
+    visitDestructuringDeclarations(
+      pattern.parameter,
+      baseInitializer,
+      scope,
+      state,
+      symbolKind,
+      declarationNode,
+    );
+    return;
+  }
   if (isNodeOfType(pattern, "Identifier")) {
     recordSymbol(scope, state, {
       name: pattern.name,
@@ -584,21 +596,16 @@ const openScope = (kind: ScopeKind, node: EsTreeNode, state: BuilderState): Scop
   return scope;
 };
 
-// Records references that live in the reference-bearing sub-parts of a
-// function parameter pattern: default-value expressions (`(a = expr) =>`)
-// and computed destructuring keys (`({ [k]: v }) =>`). The function-like
-// handler binds the parameter NAMES but walks only the body, so without
-// this the identifiers in defaults / computed keys would never be
-// recorded as references — leaving closure-capture and exhaustive-deps
-// analysis blind to them (e.g. misclassifying a module constant used as
-// a default). Returns whether the pattern contains parameter expressions.
-const walkParameterReferences = (
+const walkBindingPatternReferences = (
   pattern: EsTreeNode,
   state: BuilderState,
   inheritedScope: ScopeDescriptor,
 ): boolean => {
+  if (pattern.type === "TSParameterProperty") {
+    return walkBindingPatternReferences(pattern.parameter, state, inheritedScope);
+  }
   if (pattern.type === "AssignmentPattern") {
-    walkParameterReferences(pattern.left as EsTreeNode, state, inheritedScope);
+    walkBindingPatternReferences(pattern.left as EsTreeNode, state, inheritedScope);
     const defaultValue = (pattern.right as EsTreeNode | null) ?? null;
     if (defaultValue) walk(defaultValue, state, inheritedScope);
     return true;
@@ -609,7 +616,7 @@ const walkParameterReferences = (
       const propertyNode = property as EsTreeNode;
       if (propertyNode.type === "RestElement") {
         if (
-          walkParameterReferences(
+          walkBindingPatternReferences(
             (propertyNode as { argument: EsTreeNode }).argument,
             state,
             inheritedScope,
@@ -628,7 +635,7 @@ const walkParameterReferences = (
         walk(propertyDetail.key, state, inheritedScope);
         hasParameterExpressions = true;
       }
-      if (walkParameterReferences(propertyDetail.value, state, inheritedScope))
+      if (walkBindingPatternReferences(propertyDetail.value, state, inheritedScope))
         hasParameterExpressions = true;
     }
     return hasParameterExpressions;
@@ -636,13 +643,13 @@ const walkParameterReferences = (
   if (pattern.type === "ArrayPattern") {
     let hasParameterExpressions = false;
     for (const element of pattern.elements) {
-      if (element && walkParameterReferences(element as EsTreeNode, state, inheritedScope))
+      if (element && walkBindingPatternReferences(element as EsTreeNode, state, inheritedScope))
         hasParameterExpressions = true;
     }
     return hasParameterExpressions;
   }
   if (pattern.type === "RestElement") {
-    return walkParameterReferences(pattern.argument as EsTreeNode, state, inheritedScope);
+    return walkBindingPatternReferences(pattern.argument as EsTreeNode, state, inheritedScope);
   }
   return false;
 };
@@ -661,6 +668,7 @@ const walk = (
   node: EsTreeNode,
   state: BuilderState,
   inheritedScope: ScopeDescriptor | null,
+  pendingValuePositionNodes?: EsTreeNode[],
 ): void => {
   // Special-case structural nodes that open scopes BEFORE they bind
   // their own children. Keep these in source order to match JS scope
@@ -708,7 +716,8 @@ const walk = (
     // these reference-bearing sub-expressions).
     let hasParameterExpressions = false;
     for (const param of functionParams) {
-      if (walkParameterReferences(param, state, enclosingScope)) hasParameterExpressions = true;
+      if (walkBindingPatternReferences(param, state, enclosingScope))
+        hasParameterExpressions = true;
     }
     // Parameter expressions cannot see declarations in the body.
     const body = (node as { body: EsTreeNode }).body;
@@ -763,6 +772,7 @@ const walk = (
         "catch-clause-parameter",
         node as EsTreeNode,
       );
+      walkBindingPatternReferences(node.param, state, catchScope);
     }
     if (node.body) walk(node.body as EsTreeNode, state, catchScope);
     popScope(state);
@@ -813,11 +823,24 @@ const walk = (
   if (node.type === "TSEnumDeclaration") {
     handleTsDeclarations(node, state);
     const enumScope = openScope("ts-enum", node, state);
-    // Enum body members can reference siblings; record them in the enum
-    // scope, but don't process member references — TS enums are largely
-    // opaque to our rules.
-    const members = (node as { members?: ReadonlyArray<EsTreeNode> }).members ?? [];
-    for (const member of members) walk(member, state, enumScope);
+    const members = node.body.members;
+    for (const member of members) {
+      let memberName: string | null = null;
+      if (isNodeOfType(member.id, "Identifier")) memberName = member.id.name;
+      else if (isNodeOfType(member.id, "Literal") && typeof member.id.value === "string")
+        memberName = member.id.value;
+      if (memberName === null) continue;
+      recordSymbol(enumScope, state, {
+        name: memberName,
+        kind: "ts-enum",
+        bindingIdentifier: member.id,
+        declarationNode: member,
+        initializer: member.initializer ?? null,
+      });
+    }
+    for (const member of members) {
+      if (member.initializer) walk(member.initializer, state, enumScope);
+    }
     popScope(state);
     return;
   }
@@ -871,21 +894,23 @@ const walk = (
     }
   }
 
-  walkValuePositionChildren(node, state);
+  walkValuePositionChildren(node, state, pendingValuePositionNodes);
 };
 
 // Children of `node` resolve to `state.currentScope` through `scopeFor`'s
 // parent walk, because `node` is either tagged with it or inherits it.
-const walkValuePositionChildren = (node: EsTreeNode, state: BuilderState): void => {
-  const nodeRecord = node as unknown as Record<string, unknown>;
+const walkValuePositionChildren = (
+  node: EsTreeNode,
+  state: BuilderState,
+  pendingValuePositionNodes?: EsTreeNode[],
+): void => {
+  const pendingNodes = pendingValuePositionNodes ?? [];
+  pushChildNodesInReverse(node, pendingNodes, getValuePositionChildKeys(node));
+  if (pendingValuePositionNodes !== undefined) return;
   const childScope = state.currentScope;
-  for (const key of getValuePositionChildKeys(node)) {
-    const child = nodeRecord[key];
-    if (Array.isArray(child)) {
-      for (const item of child) if (isAstNode(item)) walk(item, state, childScope);
-    } else if (isAstNode(child)) {
-      walk(child, state, childScope);
-    }
+  while (pendingNodes.length > 0) {
+    const child = pendingNodes.pop();
+    if (child) walk(child, state, childScope, pendingNodes);
   }
 };
 

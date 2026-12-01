@@ -12,6 +12,9 @@ interface PairingWorkMeasurement {
   readonly reachabilityCalls: number;
 }
 
+const AMORTIZATION_PAIR_COUNTS = [800, 4_000];
+const RESULT_ROOT_CHECK_COUNT = 1;
+
 const coexistenceCounter = vi.hoisted(() => vi.fn());
 const reachabilityCounter = vi.hoisted(() => vi.fn());
 
@@ -652,4 +655,35 @@ describe("no-mutate-then-set-or-return-same-reference", () => {
     expect(large.coexistenceCalls).toBe(small.coexistenceCalls);
     expect(large.reachabilityCalls).toBe(small.reachabilityCalls);
   });
+
+  it.each(AMORTIZATION_PAIR_COUNTS)(
+    "bounds real pairing checks by block for %i results",
+    (pairCount) => {
+      const buildSource = (pairCount: number): string => {
+        const mutations = "items.push(1);".repeat(pairCount);
+        const conditions = Array.from(
+          { length: pairCount },
+          (_, conditionIndex) => `condition${conditionIndex}`,
+        );
+        const resultExpressions = [
+          ...conditions.map((condition) => `(${condition}&&items)`),
+          "[...items]",
+        ];
+        const buildBalancedResultExpression = (startIndex: number, endIndex: number): string => {
+          if (endIndex - startIndex === 1) {
+            return resultExpressions[startIndex] ?? "[...items]";
+          }
+          const middleIndex = startIndex + Math.floor((endIndex - startIndex) / 2);
+          return `(${buildBalancedResultExpression(startIndex, middleIndex)}||${buildBalancedResultExpression(middleIndex, endIndex)})`;
+        };
+        const sameReferenceResults = buildBalancedResultExpression(0, resultExpressions.length);
+        return `const C=({flag,${conditions.join(",")}})=>{const[,setItems]=useState<number[]>([]);setItems(items=>{if(flag){${mutations}}return flag?[...items]:${sameReferenceResults}})}`;
+      };
+      coexistenceCounter.mockClear();
+      const result = runRule(noMutateThenSetOrReturnSameReference, buildSource(pairCount));
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+      expect(coexistenceCounter).toHaveBeenCalledTimes(pairCount + RESULT_ROOT_CHECK_COUNT);
+    },
+  );
 });

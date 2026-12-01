@@ -184,7 +184,12 @@ export const resolveUniqueRelativeFileImportPath = (
   return resolved;
 };
 
+let moduleResolutionCacheGeneration = 0;
+
+export const getModuleResolutionCacheGeneration = (): number => moduleResolutionCacheGeneration;
+
 export const resetModuleResolutionCaches = (): void => {
+  moduleResolutionCacheGeneration++;
   filesystemEntryByPath.clear();
   packageJsonByPath.clear();
 };

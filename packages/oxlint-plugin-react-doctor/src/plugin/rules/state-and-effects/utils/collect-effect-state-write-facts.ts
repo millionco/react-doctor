@@ -42,10 +42,12 @@ import {
   isGenuineReactHookDeclarator,
   resolveStateSetterReference,
 } from "./effect/react.js";
+import { isConsumedStateAccumulator } from "./is-consumed-state-accumulator.js";
 import { hasReturnedStateSetter } from "./has-returned-state-setter.js";
 import { hasUserInputSetterWriter } from "./has-user-input-setter-writer.js";
 import { getEffectSetterAliasEvidence } from "./get-effect-setter-alias-evidence.js";
 import { readsPostMountValueThroughLocals } from "./reads-post-mount-through-locals.js";
+import { createNativeMediaCapabilityPredicate } from "./create-native-media-capability-predicate.js";
 
 export interface EffectExecutionFrame {
   functionNode: EsTreeNode;
@@ -90,6 +92,7 @@ interface HelperControlFlowSummary {
 
 interface CollectedEffectStateWriteFact extends EffectStateWriteFact {
   executionNode: EsTreeNode;
+  executionFrame: EffectExecutionFrame;
 }
 
 interface EffectStateSetterCall {
@@ -128,6 +131,7 @@ export interface EffectStateWriteFact {
   resetsSourceState: boolean;
   writtenIndexedMemberRootReference: Reference | null;
   writesPropDerivedMemberValue: boolean;
+  hasConsumedStateAccumulator?: boolean;
 }
 
 const SYNCHRONOUS_ITERATOR_METHOD_NAMES: ReadonlySet<string> = new Set([
@@ -2282,12 +2286,10 @@ const functionalUpdaterReadsCurrentState = (
   return readsCurrentState;
 };
 
-const isNodeControlledByStateInFrame = (
-  analysis: ProgramAnalysis,
-  context: RuleContext,
+const isNodeControlledByPredicateInFrame = (
   frame: EffectExecutionFrame,
   executionNode: EsTreeNode,
-  stateDeclarator: EsTreeNode,
+  matchesPredicate: (expression: EsTreeNode) => boolean,
 ): boolean => {
   let child: EsTreeNode = executionNode;
   let cursor = child.parent;
@@ -2296,13 +2298,7 @@ const isNodeControlledByStateInFrame = (
       isNodeOfType(cursor, "IfStatement") &&
       (isAstDescendant(child, cursor.consequent as EsTreeNode) ||
         Boolean(cursor.alternate && isAstDescendant(child, cursor.alternate as EsTreeNode))) &&
-      expressionReadsStateDeclarator(
-        analysis,
-        context,
-        frame,
-        cursor.test as EsTreeNode,
-        stateDeclarator,
-      )
+      matchesPredicate(cursor.test as EsTreeNode)
     ) {
       return true;
     }
@@ -2310,26 +2306,14 @@ const isNodeControlledByStateInFrame = (
       isNodeOfType(cursor, "ConditionalExpression") &&
       (isAstDescendant(child, cursor.consequent as EsTreeNode) ||
         isAstDescendant(child, cursor.alternate as EsTreeNode)) &&
-      expressionReadsStateDeclarator(
-        analysis,
-        context,
-        frame,
-        cursor.test as EsTreeNode,
-        stateDeclarator,
-      )
+      matchesPredicate(cursor.test as EsTreeNode)
     ) {
       return true;
     }
     if (
       isNodeOfType(cursor, "LogicalExpression") &&
       isAstDescendant(child, cursor.right as EsTreeNode) &&
-      expressionReadsStateDeclarator(
-        analysis,
-        context,
-        frame,
-        cursor.left as EsTreeNode,
-        stateDeclarator,
-      )
+      matchesPredicate(cursor.left as EsTreeNode)
     ) {
       return true;
     }
@@ -2346,13 +2330,7 @@ const isNodeControlledByStateInFrame = (
           precedingStatement &&
           isNodeOfType(precedingStatement, "IfStatement") &&
           isEarlyExitIfStatement(precedingStatement) &&
-          expressionReadsStateDeclarator(
-            analysis,
-            context,
-            frame,
-            precedingStatement.test as EsTreeNode,
-            stateDeclarator,
-          )
+          matchesPredicate(precedingStatement.test as EsTreeNode)
         ) {
           return true;
         }
@@ -2363,6 +2341,17 @@ const isNodeControlledByStateInFrame = (
   }
   return false;
 };
+
+const isNodeControlledByStateInFrame = (
+  analysis: ProgramAnalysis,
+  context: RuleContext,
+  frame: EffectExecutionFrame,
+  executionNode: EsTreeNode,
+  stateDeclarator: EsTreeNode,
+): boolean =>
+  isNodeControlledByPredicateInFrame(frame, executionNode, (expression) =>
+    expressionReadsStateDeclarator(analysis, context, frame, expression, stateDeclarator),
+  );
 
 const isWriteControlledByState = (
   analysis: ProgramAnalysis,
@@ -2419,11 +2408,40 @@ const areInMutuallyExclusiveBranches = (leftNode: EsTreeNode, rightNode: EsTreeN
   return false;
 };
 
-const effectStateWriteFactsByNode = new WeakMap<EsTreeNode, ReadonlyArray<EffectStateWriteFact>>();
-const callSiteEffectStateWriteFactsByNode = new WeakMap<
-  EsTreeNode,
-  ReadonlyArray<EffectStateWriteFact>
->();
+interface EffectStateWriteFactBundle {
+  baselineFacts: ReadonlyArray<EffectStateWriteFact>;
+  framesByFact: ReadonlyMap<EffectStateWriteFact, EffectExecutionFrame>;
+  enrichedFacts?: ReadonlyArray<EffectStateWriteFact>;
+}
+
+export interface EffectStateWriteFactOptions {
+  includeConsumedStateAccumulator?: boolean;
+  evaluatesForwardedWritesAtCallSite?: boolean;
+}
+
+const effectStateWriteFactsByNode = new WeakMap<EsTreeNode, EffectStateWriteFactBundle>();
+
+const getFactView = (
+  bundle: EffectStateWriteFactBundle,
+  analysis: ProgramAnalysis,
+  context: RuleContext,
+  effectNode: EsTreeNode,
+  options?: EffectStateWriteFactOptions,
+): ReadonlyArray<EffectStateWriteFact> => {
+  if (!options?.includeConsumedStateAccumulator) return bundle.baselineFacts;
+  if (bundle.enrichedFacts) return bundle.enrichedFacts;
+  bundle.enrichedFacts = bundle.baselineFacts.map((fact) => {
+    const frame = bundle.framesByFact.get(fact);
+    return {
+      ...fact,
+      hasConsumedStateAccumulator: Boolean(
+        frame && isConsumedStateAccumulator(analysis, context, fact, frame, effectNode),
+      ),
+    };
+  });
+  return bundle.enrichedFacts;
+};
+const callSiteEffectStateWriteFactsByNode = new WeakMap<EsTreeNode, EffectStateWriteFactBundle>();
 const effectNodesWithForwardedWrites = new WeakSet<EsTreeNode>();
 
 const computeEffectStateWriteFacts = (
@@ -2432,9 +2450,9 @@ const computeEffectStateWriteFacts = (
   effectNode: EsTreeNode,
   currentFilename: string | undefined,
   evaluatesForwardedWritesAtCallSite: boolean,
-): ReadonlyArray<EffectStateWriteFact> => {
+): EffectStateWriteFactBundle => {
   const frames = collectBoundedEffectExecutionFrames(analysis, effectNode, currentFilename);
-  if (frames.length === 0) return [];
+  if (frames.length === 0) return { baselineFacts: [], framesByFact: new Map() };
   const frameByFunctionNode = new Map<EsTreeNode, EffectExecutionFrame>();
   for (const frame of frames) {
     if (!frameByFunctionNode.has(frame.functionNode)) {
@@ -2522,6 +2540,22 @@ const computeEffectStateWriteFacts = (
           remainingValueCallFrames,
         );
       }
+      let readsExternalControl = false;
+      if (frame === frames[0] && !callExpression.optional && !isFunctionLike(writtenValue)) {
+        const mediaPredicate = createNativeMediaCapabilityPredicate({
+          context,
+          effectNode,
+          effectFunction: frame.functionNode,
+          stateDeclarator,
+          executionNode: callExpression,
+        });
+        if (
+          mediaPredicate &&
+          isNodeControlledByPredicateInFrame(frame, callExpression, mediaPredicate)
+        ) {
+          readsExternalControl = true;
+        }
+      }
       const sourceReferences = [...valueEvidence.sourceReferences].filter(
         (sourceReference) => getUseStateDecl(analysis, sourceReference) !== stateDeclarator,
       );
@@ -2550,6 +2584,7 @@ const computeEffectStateWriteFacts = (
         !valueEvidence.hasUnknownSource &&
         !valueEvidence.hasDeferredIntroducedValue &&
         !valueEvidence.readsExternalValue &&
+        !readsExternalControl &&
         !hasIndependentWriter &&
         !isRetainedOptionalStringProp(effectNode, callExpression, context);
       facts.push({
@@ -2557,6 +2592,7 @@ const computeEffectStateWriteFacts = (
         writeSite: getFrameStateWriteSite(analysis, frame, callExpression),
         isForwardedWrite: Boolean(forwardingInvocation),
         executionNode: frame.invocation ?? callExpression,
+        executionFrame: frame,
         setterReference,
         stateDeclarator,
         sourceReferences,
@@ -2567,7 +2603,8 @@ const computeEffectStateWriteFacts = (
           !frame.isDeferred &&
           !valueEvidence.hasUnknownSource &&
           !valueEvidence.hasDeferredIntroducedValue &&
-          !valueEvidence.readsExternalValue,
+          !valueEvidence.readsExternalValue &&
+          !readsExternalControl,
         matchesStateInitializer: doesMatchStateInitializer,
         readsWrittenState: isWriteControlledByState(
           analysis,
@@ -2596,6 +2633,7 @@ const computeEffectStateWriteFacts = (
     }
   }
 
+  const framesByFact = new Map<EffectStateWriteFact, EffectExecutionFrame>();
   const collectedFacts = facts.map((fact) => {
     const sourceStateDeclarators = fact.sourceReferences
       .filter((sourceReference) => isState(analysis, sourceReference))
@@ -2609,8 +2647,8 @@ const computeEffectStateWriteFacts = (
           !areInMutuallyExclusiveBranches(fact.executionNode, candidateFact.executionNode),
       ),
     );
-    const { executionNode: _executionNode, ...publicFact } = fact;
-    return {
+    const { executionNode: _executionNode, executionFrame, ...publicFact } = fact;
+    const baselineFact = {
       ...publicFact,
       resetsSourceState,
       isRenderKnownCopy:
@@ -2619,8 +2657,10 @@ const computeEffectStateWriteFacts = (
         !resetsSourceState &&
         !isRetainedEffectInput(effectNode, fact.callExpression, context),
     };
+    framesByFact.set(baselineFact, executionFrame);
+    return baselineFact;
   });
-  return collectedFacts;
+  return { baselineFacts: collectedFacts, framesByFact };
 };
 
 export const collectEffectStateWriteFacts = (
@@ -2628,15 +2668,18 @@ export const collectEffectStateWriteFacts = (
   context: RuleContext,
   effectNode: EsTreeNode,
   currentFilename?: string,
-  evaluatesForwardedWritesAtCallSite = false,
+  options?: EffectStateWriteFactOptions,
 ): ReadonlyArray<EffectStateWriteFact> => {
   let facts = effectStateWriteFactsByNode.get(effectNode);
   if (!facts) {
     facts = computeEffectStateWriteFacts(analysis, context, effectNode, currentFilename, false);
     effectStateWriteFactsByNode.set(effectNode, facts);
   }
-  if (!evaluatesForwardedWritesAtCallSite || !effectNodesWithForwardedWrites.has(effectNode)) {
-    return facts;
+  if (
+    !options?.evaluatesForwardedWritesAtCallSite ||
+    !effectNodesWithForwardedWrites.has(effectNode)
+  ) {
+    return getFactView(facts, analysis, context, effectNode, options);
   }
   let callSiteFacts = callSiteEffectStateWriteFactsByNode.get(effectNode);
   if (!callSiteFacts) {
@@ -2649,5 +2692,5 @@ export const collectEffectStateWriteFacts = (
     );
     callSiteEffectStateWriteFactsByNode.set(effectNode, callSiteFacts);
   }
-  return callSiteFacts;
+  return getFactView(callSiteFacts, analysis, context, effectNode, options);
 };

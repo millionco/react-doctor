@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { LINT_LINGUIST_FILENAME } from "./constants.js";
 import ignore from "ignore";
 import { readLintIgnorePatterns } from "./collect-ignore-patterns.js";
 import { isFile } from "./project-info/fs-utils.js";
@@ -10,6 +11,7 @@ import { isProjectBoundary } from "./utils/is-project-boundary.js";
 
 interface LintIgnorePolicy {
   readonly patterns: ReadonlyArray<string>;
+  readonly ancestorLinguistFiles: ReadonlyArray<string>;
   includesFile(filePath: string): boolean;
 }
 
@@ -51,7 +53,7 @@ const resolveIgnoreBoundaryIndex = (directories: ReadonlyArray<string>): number 
   return isWorkspaceMember ? boundaryIndex : 0;
 };
 
-export const collectLintIgnorePolicy = (rootDirectory: string): LintIgnorePolicy | null => {
+export const collectLintIgnorePolicy = (rootDirectory: string): LintIgnorePolicy => {
   const scanDirectory = path.resolve(rootDirectory);
   const directories = ancestorDirectories(scanDirectory, { includeStart: true });
   const boundaryIndex = resolveIgnoreBoundaryIndex(directories);
@@ -61,12 +63,20 @@ export const collectLintIgnorePolicy = (rootDirectory: string): LintIgnorePolicy
   for (const directory of directories.slice(0, boundaryIndex).reverse()) {
     patterns.push(...readRebasedPatterns(directory, boundary));
   }
-  if (patterns.length === 0) return null;
+  const ancestorLinguistFiles = directories
+    .slice(1, boundaryIndex + 1)
+    .reverse()
+    .map((directory) => path.join(directory, LINT_LINGUIST_FILENAME));
 
-  const matcher = ignore({ ignorecase: false, allowRelativePaths: true }).add(patterns);
+  const matcher =
+    patterns.length > 0
+      ? ignore({ ignorecase: false, allowRelativePaths: true }).add(patterns)
+      : null;
   return {
     patterns,
+    ancestorLinguistFiles,
     includesFile: (filePath) => {
+      if (!matcher) return true;
       const absolutePath = path.resolve(scanDirectory, filePath);
       if (!isPathInsideDirectory(absolutePath, scanDirectory)) return true;
       return !matcher.ignores(path.relative(boundary, absolutePath).split(path.sep).join("/"));

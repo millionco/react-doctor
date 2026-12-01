@@ -7,6 +7,8 @@ export const Z_INDEX_ABSURD_THRESHOLD = 1000;
 
 export const INLINE_STYLE_PROPERTY_THRESHOLD = 8;
 
+export const STYLED_SCREEN_BOX_MAX_MEDIA_QUERY_COUNT = 32;
+
 export const ONE_SECOND_MS = 1000;
 
 export const POSITIVE_TRANSITION_DURATION_EVIDENCE_MS = 1;
@@ -355,8 +357,6 @@ export const TAILWIND_DISPLAY_TOKENS = new Set([
 export const SPACE_AXIS_PATTERN = /(?:^|\s)(?:-)?space-(x|y)-(\d+(?:\.\d+)?|\[[^\]]+\])(?=$|[\s:])/;
 
 export const TRAILING_THREE_PERIOD_ELLIPSIS_PATTERN = /[\p{L}\p{N}]\.\.\./u;
-
-export const STYLED_SCREEN_BOX_MAX_MEDIA_QUERY_COUNT = 32;
 
 export const STOCK_GATSBY_MAX_CONFIG_BYTES = 1_000_000;
 export const STOCK_GATSBY_MAX_STYLESHEET_BYTES = 100_000;

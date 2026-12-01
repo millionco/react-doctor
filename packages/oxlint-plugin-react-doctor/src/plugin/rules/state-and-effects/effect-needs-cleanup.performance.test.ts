@@ -13,6 +13,8 @@ interface RetainedCleanupWork {
   visitedNodeCount: number;
 }
 
+const traversalCounter = vi.hoisted(() => vi.fn());
+
 const traversalWork = vi.hoisted(() => ({
   componentBodyWalkCount: 0,
   visitedNodeCount: 0,
@@ -33,6 +35,7 @@ vi.mock("../../utils/walk-ast.js", async (importOriginal) => {
         traversalWork.componentBodyWalkCount += 1;
       }
       originalModule.walkAst(node, (child) => {
+        traversalCounter();
         traversalWork.visitedNodeCount += 1;
         return visitor(child);
       });
@@ -62,12 +65,14 @@ const measureWork = (
 ): RetainedCleanupWork => {
   traversalWork.componentBodyWalkCount = 0;
   traversalWork.visitedNodeCount = 0;
+  traversalCounter.mockClear();
   const result = runRule(
     effectNeedsCleanup,
     buildRetainedHandlersSource(handlerCount, buildRegistration),
   );
   expect(result.parseErrors).toEqual([]);
   expect(result.diagnostics).toHaveLength(handlerCount);
+  expect(traversalCounter.mock.calls.length).toBe(traversalWork.visitedNodeCount);
   return { ...traversalWork };
 };
 
@@ -95,6 +100,8 @@ describe("effect-needs-cleanup retained handler work", () => {
       expect(smallWork.componentBodyWalkCount).toBeGreaterThan(0);
       expect(largeWork.componentBodyWalkCount).toBe(smallWork.componentBodyWalkCount);
       expect(smallWork.visitedNodeCount).toBeGreaterThan(0);
+      expect(smallWork.visitedNodeCount).toBeGreaterThan(RETAINED_CLEANUP_SMALL_HANDLER_COUNT);
+      expect(largeWork.visitedNodeCount).toBeGreaterThan(smallWork.visitedNodeCount);
       expect(largeWork.visitedNodeCount).toBeLessThan(
         smallWork.visitedNodeCount * RETAINED_CLEANUP_MAXIMUM_VISIT_SCALING_MULTIPLIER,
       );

@@ -1,8 +1,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { SHOPIFY_PROVIDER_TEST_MTIME_SECONDS } from "../../../test-utils/shopify-webhook-proof/constants.js";
+import { WEBHOOK_POSITION_PROOF_PARSE_CALL_COUNT } from "../../../test-utils/webhook-position-proof/constants.js";
+import * as parentReferences from "../../utils/attach-parent-references.js";
+import * as sourceParser from "../../utils/parse-source-file.js";
 import type { ScannedFile } from "../../utils/file-scan.js";
 import { webhookSignatureRisk } from "./webhook-signature-risk.js";
 
@@ -607,6 +610,186 @@ describe("closed canonical SDK webhook validation gate", () => {
       }),
     );
   }
+
+  it.each([
+    {
+      name: "Unicode client identifier",
+      changes: [{ source: "client", replacement: "clïent" }],
+      expected: 0,
+    },
+    {
+      name: "Unicode configuration literal",
+      changes: [
+        { source: 'hostName: "synthetic.invalid"', replacement: 'hostName: "synthetïc.invalid"' },
+      ],
+      expected: 0,
+    },
+    {
+      name: "escaped validation member identifiers",
+      changes: [
+        {
+          source: "client.webhooks.validate",
+          replacement: "client.webh\\u006foks.val\\u0069date",
+        },
+      ],
+      expected: 0,
+    },
+    {
+      name: "escaped validation members with a changed body",
+      changes: [
+        {
+          source: "client.webhooks.validate",
+          replacement: "client.webh\\u006foks.val\\u0069date",
+        },
+        { source: "await applyPayload", replacement: 'request.body="changed";await applyPayload' },
+      ],
+      expected: 1,
+    },
+    {
+      name: "escaped validation members with a fail-open branch",
+      changes: [
+        {
+          source: "client.webhooks.validate",
+          replacement: "client.webh\\u006foks.val\\u0069date",
+        },
+        { source: "return response.status(400)", replacement: "response.status(400)" },
+      ],
+      expected: 1,
+    },
+    {
+      name: "escaped validation members with a foreign factory",
+      changes: [
+        {
+          source: "client.webhooks.validate",
+          replacement: "client.webh\\u006foks.val\\u0069date",
+        },
+        { source: "@shopify/shopify-api", replacement: "foreign-webhook-sdk" },
+      ],
+      expected: 1,
+    },
+  ])("shares one parsed route for $name", ({ changes, expected }) => {
+    const selectedCase = cases.find((entry) => entry.name === "direct-infile-actual-sdk-factory");
+    if (!selectedCase) throw new Error("Missing synthetic inline case");
+    withCase(selectedCase, (file) => {
+      let content = file.content;
+      for (const change of changes) {
+        expect(content).toContain(change.source);
+        content = content.replaceAll(change.source, change.replacement);
+      }
+      const parser = vi.spyOn(sourceParser, "parseSourceText");
+      try {
+        expect(webhookSignatureRisk.scan?.({ ...file, content })).toHaveLength(expected);
+        expect(parser).toHaveBeenCalledTimes(WEBHOOK_POSITION_PROOF_PARSE_CALL_COUNT);
+        expect(parser).toHaveBeenCalledWith({
+          filename: file.absolutePath,
+          sourceText: content,
+          shouldAttachParentReferences: false,
+        });
+        expect(
+          parser.mock.results.every((result) => result.type === "return" && result.value !== null),
+        ).toBe(true);
+      } finally {
+        parser.mockRestore();
+      }
+    });
+  });
+
+  it.each(["null", "throw", "parent attachment"])(
+    "preserves the legacy finding after shared-program %s failure",
+    (failure) => {
+      const selectedCase = cases.find((entry) => entry.name === "direct-infile-actual-sdk-factory");
+      if (!selectedCase) throw new Error("Missing synthetic inline case");
+      withCase(selectedCase, (file) => {
+        const parser = vi.spyOn(sourceParser, "parseSourceText");
+        const parentAttachment =
+          failure === "parent attachment"
+            ? vi.spyOn(parentReferences, "attachParentReferences").mockImplementationOnce(() => {
+                throw new RangeError("Parent traversal unavailable");
+              })
+            : undefined;
+        if (failure === "null") parser.mockReturnValueOnce(null);
+        else if (failure === "throw")
+          parser.mockImplementationOnce(() => {
+            throw new Error("Parser unavailable");
+          });
+        try {
+          expect(webhookSignatureRisk.scan?.(file)).toEqual([
+            {
+              message: "Webhook handler code does not show an obvious signature verification step.",
+              line: 4,
+              column: 7,
+            },
+          ]);
+          if (parentAttachment)
+            expect(parentAttachment).toHaveBeenCalledTimes(WEBHOOK_POSITION_PROOF_PARSE_CALL_COUNT);
+          expect(parser).toHaveBeenCalledTimes(WEBHOOK_POSITION_PROOF_PARSE_CALL_COUNT);
+          expect(parser).toHaveBeenCalledWith({
+            filename: file.absolutePath,
+            sourceText: file.content,
+            shouldAttachParentReferences: false,
+          });
+        } finally {
+          parentAttachment?.mockRestore();
+          parser.mockRestore();
+        }
+      });
+    },
+  );
+
+  it("rechecks an escaped Unicode route after same-length provider edits and removal", () => {
+    const selectedCase = cases.find(
+      (entry) => entry.name === "canonical-one-relative-readonly-const-provider",
+    );
+    if (!selectedCase) throw new Error("Missing synthetic provider case");
+    withCase(selectedCase, (file, root) => {
+      const providerPath = path.join(root, "server/client.js");
+      const originalProvider = fs.readFileSync(providerPath, "utf8");
+      fs.utimesSync(
+        providerPath,
+        SHOPIFY_PROVIDER_TEST_MTIME_SECONDS,
+        SHOPIFY_PROVIDER_TEST_MTIME_SECONDS,
+      );
+      const originalStat = fs.statSync(providerPath);
+      const escapedFile = {
+        ...file,
+        content: file.content
+          .replace('import client from "../client.js"', 'import clïent from "..\\u002fclient.js"')
+          .replace("client.webhooks.validate", "clïent.webh\\u006foks.val\\u0069date"),
+      };
+      const parser = vi.spyOn(sourceParser, "parseSourceText");
+      try {
+        for (const state of ["canonical", "mutated", "restored", "removed"]) {
+          if (state === "mutated") {
+            fs.writeFileSync(
+              providerPath,
+              originalProvider.replace("shopifyApi({", "forgedApi_({"),
+            );
+            fs.utimesSync(providerPath, originalStat.atime, originalStat.mtime);
+            expect(fs.statSync(providerPath).size).toBe(originalStat.size);
+            expect(fs.statSync(providerPath).mtimeMs).toBe(originalStat.mtimeMs);
+          } else if (state === "restored") fs.writeFileSync(providerPath, originalProvider);
+          else if (state === "removed") fs.unlinkSync(providerPath);
+          parser.mockClear();
+          expect(webhookSignatureRisk.scan?.(escapedFile)).toHaveLength(
+            state === "mutated" || state === "removed" ? 1 : 0,
+          );
+          expect(
+            parser.mock.calls.filter(([input]) => input.filename === file.absolutePath),
+          ).toHaveLength(WEBHOOK_POSITION_PROOF_PARSE_CALL_COUNT);
+          expect(
+            parser.mock.calls.filter(([input]) => input.filename === providerPath),
+          ).toHaveLength(state === "removed" ? 0 : WEBHOOK_POSITION_PROOF_PARSE_CALL_COUNT);
+          expect(
+            parser.mock.results.every(
+              (result) => result.type === "return" && result.value !== null,
+            ),
+          ).toBe(true);
+        }
+      } finally {
+        parser.mockRestore();
+      }
+    });
+  });
 
   it("rechecks the same primary object after a same-length provider edit and removal", () => {
     const selectedCase = cases.find(

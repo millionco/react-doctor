@@ -416,16 +416,19 @@ describe("architecture/prefer-module-scope-static-value — React Hook initializ
   });
 
   it.each([
-    ['import { useRef } from "./local.js";', "useRef(null)"],
-    ['import { type useRef } from "react";', "useRef(null)"],
-    ['import type * as React from "react";', "React.useRef(null)"],
-    ['import { useRef } from "react"; const fake = { useRef: () => 0 };', "fake.useRef(null)"],
-    ['import { memo } from "react";', "memo(Child)"],
-  ])("retains the warning without a runtime Hook call", (setup, expression) => {
-    const result = run(
-      `${setup} function Row() { const value = { nested: [${expression}] }; return <Child data={value} />; }`,
-    );
-    expect(result.parseErrors).toEqual([]);
-    expect(result.diagnostics).toHaveLength(1);
-  });
+    ['import { useRef } from "./local.js";', "useRef(null)", 0],
+    ['import { type useRef } from "react";', "useRef(null)", 1],
+    ['import type * as React from "react";', "React.useRef(null)", 1],
+    ['import { useRef } from "react"; const fake = { useRef: () => 0 };', "fake.useRef(null)", 1],
+    ['import { memo } from "react";', "memo(Child)", 0],
+  ])(
+    "checks whether the initializer can move to module scope",
+    (setup, expression, expectedCount) => {
+      const result = run(
+        `${setup} function Row() { const value = { nested: [${expression}] }; return <Child data={value} />; }`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(expectedCount);
+    },
+  );
 });

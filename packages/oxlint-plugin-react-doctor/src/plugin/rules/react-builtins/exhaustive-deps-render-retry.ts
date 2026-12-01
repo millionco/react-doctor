@@ -3,6 +3,8 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { getSymbolTypeAnnotation } from "../../utils/get-symbol-type-annotation.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { getImportedName } from "../../utils/get-imported-name.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { resolveReactUseStatePair } from "../../utils/resolve-react-use-state-pair.js";
@@ -50,7 +52,9 @@ const getLocalStatePair = (
   const setter = declarator.id.elements[1];
   if (!isNodeOfType(setter, "Identifier")) return null;
   const pair = resolveReactUseStatePair(setter, scopes);
-  return pair?.stateSymbol === symbol ? { setter: pair.setterSymbol, call: declarator.init } : null;
+  return pair?.stateSymbol === symbol
+    ? { setter: pair.setterSymbol, call: declarator.init, statement: declarator.parent }
+    : null;
 };
 
 const getIdentifierSymbol = (expression: EsTreeNode, scopes: ScopeAnalysis) => {
@@ -59,9 +63,10 @@ const getIdentifierSymbol = (expression: EsTreeNode, scopes: ScopeAnalysis) => {
 };
 
 export const isDiscardedRenderArrayDependency = (
-  effect: EsTreeNodeOfType<"CallExpression">,
+  hook: EsTreeNodeOfType<"CallExpression">,
   dependency: SymbolDescriptor,
   scopes: ScopeAnalysis,
+  hookName: "useEffect" | "useMemo",
 ): boolean => {
   const initializer = getDirectConstInitializer(dependency);
   if (!initializer || !isReadonlyBinding(dependency)) return false;
@@ -70,21 +75,32 @@ export const isDiscardedRenderArrayDependency = (
   const freshArray = unwrapExpression(selection.consequent);
   if (!isNodeOfType(freshArray, "ArrayExpression") || freshArray.elements.length !== 0)
     return false;
-  const effectStatement = effect.parent;
-  const component = findEnclosingFunction(effect);
-  const componentBody = effectStatement?.parent;
+  const isMemo = hookName === "useMemo";
+  const hookParent = hook.parent;
+  const hookStatement =
+    isMemo && isNodeOfType(hookParent, "VariableDeclarator") && hookParent.init === hook
+      ? hookParent.parent
+      : hookParent;
+  const component = findEnclosingFunction(hook);
+  const componentBody = hookStatement?.parent;
   const dependencyStatement = dependency.declarationNode.parent;
+  const validHookStatement = isMemo
+    ? isNodeOfType(hookStatement, "VariableDeclaration")
+    : isNodeOfType(hookStatement, "ExpressionStatement");
   if (
-    !isNodeOfType(effectStatement, "ExpressionStatement") ||
+    !hookStatement ||
+    !validHookStatement ||
     !isNodeOfType(componentBody, "BlockStatement") ||
     componentBody.parent !== component ||
     !isNodeOfType(dependencyStatement, "VariableDeclaration") ||
     dependencyStatement.parent !== componentBody ||
-    !isNamedReactCall(effect, "useEffect", scopes) ||
-    !getLocalStatePair(getIdentifierSymbol(selection.alternate, scopes), componentBody, scopes)
+    !isNamedReactCall(hook, hookName, scopes)
   ) {
     return false;
   }
+  const selected = getIdentifierSymbol(selection.alternate, scopes);
+  const selectedPair = getLocalStatePair(selected, componentBody, scopes);
+  if (!selectedPair) return false;
   const guard = getIdentifierSymbol(selection.test, scopes);
   if (
     !guard ||
@@ -103,16 +119,31 @@ export const isDiscardedRenderArrayDependency = (
   if (
     incoming?.kind !== "parameter" ||
     incoming.scope.node !== component ||
-    !isReadonlyBinding(incoming)
+    !isReadonlyBinding(incoming) ||
+    (isMemo &&
+      (!isNodeOfType(getSymbolTypeAnnotation(incoming), "TSStringKeyword") ||
+        !hasCompleteSymbolReferences(incoming, scopes.rootScope.node, scopes)))
   ) {
     return false;
   }
   const tracker = getLocalStatePair(previous, componentBody, scopes);
   const initialValue = tracker?.call.arguments[0];
-  if (!tracker || !initialValue || getIdentifierSymbol(initialValue, scopes) !== incoming)
+  if (
+    !tracker ||
+    !initialValue ||
+    getIdentifierSymbol(initialValue, scopes) !== incoming ||
+    (isMemo && (previous === selected || tracker.call.arguments.length !== 1))
+  ) {
     return false;
+  }
   const setterReference = tracker.setter.references[0];
-  if (tracker.setter.references.length !== 1 || setterReference?.flag !== "read") return false;
+  if (
+    tracker.setter.references.length !== 1 ||
+    setterReference?.flag !== "read" ||
+    (isMemo && !hasCompleteSymbolReferences(tracker.setter, scopes.rootScope.node, scopes))
+  ) {
+    return false;
+  }
   const setterCall = setterReference.identifier.parent;
   if (
     !isNodeOfType(setterCall, "CallExpression") ||
@@ -138,9 +169,22 @@ export const isDiscardedRenderArrayDependency = (
   ) {
     return false;
   }
-  // React retries render-phase state updates before running passive effects.
   const statements: ReadonlyArray<EsTreeNode> = componentBody.body;
-  const guardIndex = statements.indexOf(setterGuard);
+  const resetIndex = statements.indexOf(setterGuard);
   const dependencyIndex = statements.indexOf(dependencyStatement);
-  return guardIndex < dependencyIndex && dependencyIndex < statements.indexOf(effectStatement);
+  if (isMemo) {
+    const guardIndex = statements.findIndex(
+      (statement) => statement === guard.declarationNode.parent,
+    );
+    const trackerIndex = statements.findIndex((statement) => statement === tracker.statement);
+    const selectedIndex = statements.findIndex((statement) => statement === selectedPair.statement);
+    if (
+      Math.min(trackerIndex, selectedIndex) < 0 ||
+      Math.max(trackerIndex, selectedIndex) >= guardIndex ||
+      guardIndex >= resetIndex
+    ) {
+      return false;
+    }
+  }
+  return resetIndex < dependencyIndex && dependencyIndex < statements.indexOf(hookStatement);
 };

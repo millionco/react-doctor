@@ -8,6 +8,7 @@ import { isClosedEditableStringPositionKey } from "./utils/is-closed-editable-st
 import { isInheritedStringTokenReceiver } from "../../utils/is-inherited-string-token-receiver.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { isClosedLocalTextWrapperKey } from "./utils/is-closed-local-text-wrapper-key.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
 import { isIndexQuantityOption } from "../../utils/is-index-quantity-option.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
@@ -2208,6 +2209,7 @@ export const noArrayIndexAsKey = defineRule({
           isClosedEditableStringPositionKey(node, indexUse.binding.iteratorCall, context)
         )
           return;
+        if (isClosedLocalTextWrapperKey({ attribute: node, context })) return;
         const indexName = indexUse.identifier.name;
         const keyTemplate = resolveKeyTemplateLiteral(node.value.expression);
 

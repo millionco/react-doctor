@@ -11,6 +11,7 @@ import { collectRenderStateWriteFacts } from "./utils/collect-render-state-write
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isDirectNumericStateAccumulation } from "./utils/is-direct-numeric-state-accumulation.js";
 import { hasUserInputSetterWriter } from "./utils/has-user-input-setter-writer.js";
+import { hasNativeResizeStateWriter } from "./utils/has-native-resize-state-writer.js";
 import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-repair.js";
 import { isCachedAsyncResultIdentityStamp } from "./utils/is-cached-async-result-identity-stamp.js";
 import { isMatchedSdkStateSnapshot } from "./utils/is-matched-sdk-state-snapshot.js";
@@ -98,6 +99,8 @@ export const noDerivedState = defineRule({
             continue;
           }
           if (isCommittedModeValueHold(context, node, fact.callExpression, fact.stateDeclarator))
+            continue;
+          if (hasNativeResizeStateWriter(fact.stateDeclarator, node, fact.callExpression, context))
             continue;
           if (
             hasUserInputSetterWriter(analysis, context, fact.setterReference, node, false, {

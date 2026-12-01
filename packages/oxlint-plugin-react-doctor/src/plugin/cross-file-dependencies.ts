@@ -290,10 +290,33 @@ const collectInheritedStringTokenDependencies: CrossFileDependencyCollector = ({
   const program = getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);
+  let dependsOnTokenGraph = false;
   walkAst(program, (node) => {
-    if (isNodeOfType(node, "CallExpression"))
-      isInheritedStringTokenReceiver(node, absoluteFilePath, scopes);
+    if (dependsOnTokenGraph) return false;
+    if (!isNodeOfType(node, "CallExpression")) return;
+    const method = stripParenExpression(node.callee);
+    const callback = node.arguments[0];
+    if (
+      isNodeOfType(method, "MemberExpression") &&
+      getStaticPropertyName(method) === "map" &&
+      isNodeOfType(callback, "ArrowFunctionExpression") &&
+      callback.params.length === 2 &&
+      isNodeOfType(stripParenExpression(callback.body), "ConditionalExpression")
+    ) {
+      const split = stripParenExpression(method.object);
+      if (
+        isNodeOfType(split, "CallExpression") &&
+        isNodeOfType(split.callee, "MemberExpression") &&
+        getStaticPropertyName(split.callee) === "split" &&
+        isNodeOfType(split.arguments[0], "Identifier")
+      ) {
+        dependsOnTokenGraph = true;
+        return false;
+      }
+    }
+    isInheritedStringTokenReceiver(node, absoluteFilePath, scopes);
   });
+  if (dependsOnTokenGraph) return false;
 };
 
 const collectNativeIframeReadinessDependencies: CrossFileDependencyCollector = (input) => {

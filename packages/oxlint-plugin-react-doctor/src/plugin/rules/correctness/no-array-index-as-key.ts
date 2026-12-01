@@ -12,6 +12,7 @@ import { isLiteralJsonTextKey } from "../../utils/is-literal-json-text-key.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { isClosedLocalTextWrapperKey } from "./utils/is-closed-local-text-wrapper-key.js";
+import { createClosedRegExpTokenCheck } from "../../utils/create-closed-regexp-token-check.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
 import { isIndexQuantityOption } from "../../utils/is-index-quantity-option.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
@@ -2165,6 +2166,7 @@ export const noArrayIndexAsKey = defineRule({
   recommendation:
     "Use a stable id from the item, like `key={item.id}` or `key={item.slug}`. Index keys break when the list reorders or filters.",
   create: (context: RuleContext) => {
+    const isClosedRegExpTokenMap = createClosedRegExpTokenCheck(context);
     const reportIndexKey = (node: EsTreeNode, indexName: string): void => {
       context.report({
         node,
@@ -2336,19 +2338,22 @@ export const noArrayIndexAsKey = defineRule({
                   );
                 let primitiveItemNames = EMPTY_NAME_SET;
                 if (
-                  iteratorCallee &&
-                  isNodeOfType(iteratorCallee, "MemberExpression") &&
-                  (isPlainStringTokenReceiver(
-                    iteratorCallee.object,
-                    context,
-                    allowLocalRecordString,
-                    indexUse.binding.bindingFunction,
-                  ) ||
-                    isInheritedStringTokenReceiver(
+                  (iteratorCallee &&
+                    isNodeOfType(iteratorCallee, "MemberExpression") &&
+                    (isPlainStringTokenReceiver(
                       iteratorCallee.object,
-                      context.filename,
-                      context.scopes,
-                    ))
+                      context,
+                      allowLocalRecordString,
+                      indexUse.binding.bindingFunction,
+                    ) ||
+                      isInheritedStringTokenReceiver(
+                        iteratorCallee.object,
+                        context.filename,
+                        context.scopes,
+                      ))) ||
+                  (isInlineTextRun &&
+                    indexUse.binding.iteratorCall &&
+                    isClosedRegExpTokenMap(indexUse.binding.iteratorCall))
                 )
                   primitiveItemNames = itemNames;
                 else if (keyTemplate)

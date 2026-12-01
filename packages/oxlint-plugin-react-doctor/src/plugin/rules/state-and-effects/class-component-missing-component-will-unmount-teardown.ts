@@ -10,6 +10,7 @@ import {
 } from "../../utils/find-import-source-for-name.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { hasPossibleStaticPropertyWriteBefore } from "../../utils/has-static-property-write-before.js";
@@ -1275,6 +1276,133 @@ const collectMobxDisposalReleaseCalls = (
   return releaseCallsByKey;
 };
 
+const isStableUnmountMethod = (body: EsTreeNode, classBody: EsTreeNode): boolean => {
+  const method = getEnclosingClassMember(body, classBody);
+  if (
+    !isNodeOfType(classBody, "ClassBody") ||
+    !isNodeOfType(method, "MethodDefinition") ||
+    method.static ||
+    method.computed ||
+    method.kind !== "method" ||
+    !isFunctionLike(method.value) ||
+    method.value.body !== body ||
+    method.value.generator ||
+    method.value.params.length !== 0 ||
+    getClassMemberName(method) !== "componentWillUnmount"
+  )
+    return false;
+  const otherMembers = classBody.body.filter((member) => member !== method);
+  return (
+    !getClassBodyIndex(classBody).instanceWritesByName.has("componentWillUnmount") &&
+    otherMembers.every((member) => {
+      const name = getClassMemberName(member);
+      return name !== "componentWillUnmount" && name !== null;
+    })
+  );
+};
+
+const hasBareTimerAcquisition = (
+  field: EsTreeNodeOfType<"MemberExpression">,
+  classBody: EsTreeNode,
+  name: string,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const fieldName = getStaticPropertyName(field);
+  if (!fieldName) return false;
+  const writes = getClassBodyIndex(classBody).instanceWritesByName.get(fieldName);
+  if (writes?.length !== 1) return false;
+  const [write] = writes;
+  const assignment = write.node;
+  const statement = assignment.parent;
+  const method = getEnclosingClassMember(assignment, classBody);
+  const mountFunction = method && getMemberFunction(method);
+  if (
+    (write.enclosingMemberName !== "componentDidMount" &&
+      write.enclosingMemberName !== "constructor") ||
+    !isNodeOfType(assignment, "AssignmentExpression") ||
+    assignment.operator !== "=" ||
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    !isFunctionLike(mountFunction) ||
+    mountFunction.body !== statement.parent
+  )
+    return false;
+  const acquisition = stripParenExpression(assignment.right);
+  if (!isNodeOfType(acquisition, "CallExpression") || acquisition.optional) return false;
+  const callee = stripParenExpression(acquisition.callee);
+  return (
+    isNodeOfType(callee, "Identifier") && callee.name === name && scopes.isGlobalReference(callee)
+  );
+};
+
+const getCleanupPreludeEnd = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  cleanupBody: EsTreeNode,
+  classBody: EsTreeNode | null,
+  scopes: ScopeAnalysis,
+): number => {
+  const statement = call.parent;
+  const finalizer = statement?.parent;
+  const tryStatement = finalizer?.parent;
+  if (
+    call.optional ||
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.expression !== call ||
+    !isNodeOfType(finalizer, "BlockStatement") ||
+    finalizer.body[0] !== statement ||
+    !isNodeOfType(tryStatement, "TryStatement") ||
+    tryStatement.finalizer !== finalizer ||
+    !isNodeOfType(cleanupBody, "BlockStatement") ||
+    tryStatement.parent !== cleanupBody ||
+    call.arguments.length !== 1 ||
+    !classBody ||
+    !isStableUnmountMethod(cleanupBody, classBody)
+  )
+    return call.range[0];
+
+  const callee = stripParenExpression(call.callee);
+  const argument = stripParenExpression(call.arguments[0]);
+  if (!isNodeOfType(callee, "Identifier") || !isNodeOfType(argument, "Identifier"))
+    return call.range[0];
+
+  const clear = scopes.symbolFor(callee);
+  const timer = scopes.symbolFor(argument);
+  const clearSource = clear && getDirectConstInitializer(clear);
+  const timerSource = timer && getDirectConstInitializer(timer);
+  if (
+    !clear ||
+    !isNodeOfType(clearSource, "Identifier") ||
+    (clearSource.name !== "clearInterval" && clearSource.name !== "clearTimeout") ||
+    !scopes.isGlobalReference(clearSource) ||
+    !timer ||
+    !isNodeOfType(timerSource, "MemberExpression") ||
+    !isNodeOfType(timerSource.object, "ThisExpression") ||
+    !hasBareTimerAcquisition(
+      timerSource,
+      classBody,
+      clearSource.name === "clearInterval" ? "setInterval" : "setTimeout",
+      scopes,
+    ) ||
+    clear.declarationNode.range[0] >= tryStatement.range[0] ||
+    timer.declarationNode.range[0] >= tryStatement.range[0] ||
+    clear.declarationNode.parent?.parent !== cleanupBody ||
+    timer.declarationNode.parent?.parent !== cleanupBody
+  )
+    return call.range[0];
+
+  const precedingStatements = cleanupBody.body.slice(
+    0,
+    (cleanupBody.body as ReadonlyArray<EsTreeNode>).indexOf(tryStatement),
+  );
+  const capturesOnly = precedingStatements.every(
+    (preceding) =>
+      isNodeOfType(preceding, "VariableDeclaration") &&
+      preceding.declarations.every(
+        (binding) => binding === clear.declarationNode || binding === timer.declarationNode,
+      ),
+  );
+  return capturesOnly ? tryStatement.range[0] : call.range[0];
+};
+
 const collectCleanupReleaseKeys = (
   cleanupFunction: EsTreeNode | null,
   classBody: EsTreeNode | null,
@@ -1314,7 +1442,7 @@ const collectCleanupReleaseKeys = (
       cleanupFunction,
       classBody,
       context.scopes,
-      candidate.range[0],
+      getCleanupPreludeEnd(candidate, cleanupFunction.body, classBody, context.scopes),
     );
     const callee = stripParenExpression(candidate.callee);
     if (isNodeOfType(callee, "Identifier")) {

@@ -40,14 +40,14 @@ describe("exhaustive-deps — conditional array during a render retry", () => {
     ["no update", ""],
   ])("still reports freshness with %s", (_name, guard) => {
     expect(messagesOf(buildSource(guard))).toEqual([
-      expect.stringContaining("`visibleRows` is rebuilt every render"),
+      expect.stringContaining("`visibleRows` can be recreated during render"),
     ]);
   });
 
   it("still reports an allocation in the branch used by the effect", () => {
     expect(
       messagesOf(buildSource(undefined, "const visibleRows = changed ? [] : rows.slice();")),
-    ).toEqual([expect.stringContaining("`visibleRows` is rebuilt every render")]);
+    ).toEqual([expect.stringContaining("`visibleRows` can be recreated during render")]);
   });
 
   it("still reports freshness for a memo calculation that can run during the retry", () => {
@@ -55,7 +55,7 @@ describe("exhaustive-deps — conditional array during a render retry", () => {
       messagesOf(
         buildSource(undefined, undefined, "useMemo(() => visibleRows.length, [visibleRows]);"),
       ),
-    ).toEqual([expect.stringContaining("`useMemo` runs every time")]);
+    ).toEqual([expect.stringContaining("`useMemo` may receive a changed dependency")]);
   });
 
   it("still reports an omitted capture in the same effect", () => {

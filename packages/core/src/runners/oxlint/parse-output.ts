@@ -19,6 +19,7 @@ import { findJsxOpenerSpan } from "../../find-jsx-opener-span.js";
 import { isLintableSourceFile } from "../../utils/is-lintable-source-file.js";
 import { isRecord } from "../../utils/is-record.js";
 import { isMinifiedSource } from "../../utils/is-minified-source.js";
+import { isMinifiedViteEntry } from "../../utils/is-minified-vite-entry.js";
 import { lineOfUtf8Offset } from "../../utils/line-of-utf8-offset.js";
 import { OxlintOutputUnparseable, ReactDoctorError } from "../../errors.js";
 import { getCapabilities } from "../../project-info/capabilities.js";
@@ -51,13 +52,11 @@ const REACT_COMPILER_TODO_TITLE = "React Compiler doesn't support this syntax";
 const REACT_ERROR_BOUNDARY_TITLE = "JSX render errors need an Error Boundary";
 const REACT_ERROR_BOUNDARY_MESSAGE =
   "This try/catch cannot catch errors thrown while the JSX child renders. Use an Error Boundary instead.";
-const REACT_COMPILER_IMPACT =
-  "This component misses React Compiler's automatic memoization & re-renders more than it should";
-const REACT_COMPILER_ACTION = "Rewrite the flagged code so the compiler can optimize it.";
+const REACT_COMPILER_IMPACT = "React Compiler flagged this code during analysis";
+const REACT_COMPILER_ACTION = "Review the compiler's reason before changing the code.";
 // `incompatible-library` fires on a third-party hook the compiler can't memoize
 // through (e.g. @tanstack/react-virtual's `useVirtualizer`) — code the user
-// can't and shouldn't rewrite. The generic "rewrite it" action wrongly steers
-// users off mature libraries (#950), so this rule names the real fix instead.
+// can't and shouldn't rewrite.
 const REACT_COMPILER_INCOMPATIBLE_LIBRARY_ACTION =
   "It's how the library works, not a bug in your code. Memoize values you pass from it into other memoized components, or suppress it with `// react-doctor-disable-next-line react-hooks-js/incompatible-library`.";
 const SET_STATE_IN_EFFECT_ACTION =
@@ -442,7 +441,7 @@ export const parseOxlintOutput = (
     const absolutePath = resolveAbsolutePath(resolveSourceFilename(filename));
     const cached = minifiedFileCache.get(absolutePath);
     if (cached !== undefined) return cached;
-    const minified = isMinifiedSource(absolutePath);
+    const minified = isMinifiedSource(absolutePath) || isMinifiedViteEntry(absolutePath);
     minifiedFileCache.set(absolutePath, minified);
     return minified;
   };

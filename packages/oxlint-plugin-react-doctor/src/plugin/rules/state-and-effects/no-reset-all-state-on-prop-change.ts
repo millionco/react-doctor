@@ -12,6 +12,7 @@ import { hasEnclosingTypeParameterNamed } from "../../utils/has-enclosing-type-p
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
 import { isOutsideAllFunctions } from "../../utils/is-outside-all-functions.js";
+import { isPureIdentityFunction } from "../../utils/is-pure-identity-function.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -812,6 +813,7 @@ const isSetStateToInitialValue = (
     return false;
   }
   if (stateInitialValue && setStateToValue) {
+    if (isPureIdentityFunction(setStateToValue, context.scopes)) return false;
     const initialLivePropIdentity = getLivePropExpressionIdentity(
       analysis,
       context,
@@ -1372,7 +1374,7 @@ export const noResetAllStateOnPropChange = defineRule({
   severity: "warn",
   tags: ["test-noise"],
   recommendation:
-    "Pass the prop as `key` so React resets the component for you when the prop changes, instead of clearing every state value by hand in an effect. See https://react.dev/learn/you-might-not-need-an-effect#resetting-all-state-when-a-prop-changes",
+    "Use the prop as a `key` only if the entire subtree should remount. If you need to preserve state, a request, or a subscription, keep its owner mounted and reset only the affected UI state. See https://react.dev/learn/you-might-not-need-an-effect#resetting-all-state-when-a-prop-changes",
   create: (context: RuleContext) => {
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
     return {

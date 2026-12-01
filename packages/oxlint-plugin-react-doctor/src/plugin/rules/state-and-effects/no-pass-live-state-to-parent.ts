@@ -6,6 +6,7 @@ import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { isNamespacedApiCallee } from "../../utils/is-namespaced-api-call.js";
 import { isCallResultConsumedAsArgument } from "../../utils/is-call-result-consumed-as-argument.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
+import { isReactForwardedRefParameter } from "../../utils/is-react-forwarded-ref-parameter.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import {
   DATA_SINK_METHOD_NAMES,
@@ -119,6 +120,7 @@ const isParentNotificationCallbackRef = (
   if (!isPropCallbackInvocationRef(analysis, ref)) return false;
   const callExpr = getCallExpr(ref);
   if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) return false;
+  if (isReactForwardedRefParameter(callExpr.callee, context.scopes)) return false;
   const hasUnresolvedCurrentSnapshot = Boolean(
     ref.resolved?.defs.some((definition) => {
       const definitionNode = definition.node as unknown as EsTreeNode;
@@ -346,6 +348,7 @@ const getTransparentWrapperPropReference = (
 const isSetterNamedCallbackReceivingData = (callbackRef: Reference): boolean => {
   const callExpr = getCallExpr(callbackRef);
   if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) return false;
+  if (!isNodeOfType(stripParenExpression(callExpr.callee), "Identifier")) return false;
   const calleeName = getCallCalleeName(callExpr);
   if (!calleeName || !SETTER_NAMED_CALLBACK_PATTERN.test(calleeName)) return false;
   if (!isCustomHookParameter(callbackRef)) return false;
@@ -457,7 +460,7 @@ export const noPassLiveStateToParent = defineRule({
   severity: "warn",
   tags: ["test-noise"],
   recommendation:
-    "Move the state up to the parent (or return it from the hook), instead of handing it back up through a prop callback in a useEffect. See https://react.dev/learn/you-might-not-need-an-effect#notifying-parent-components-about-state-changes",
+    "Mirroring local state in the caller can add a render. If the caller should own the value, lift it to the nearest owner. Keep child-owned draft or interaction state, and move the notification to the event only when that preserves the required timing. If a custom hook computes the value, return it to the caller. See https://react.dev/learn/you-might-not-need-an-effect#notifying-parent-components-about-state-changes",
   create: (context: RuleContext) => ({
     CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
       if (!isReactHookCall(node, "useEffect", context.scopes)) return;
@@ -477,6 +480,7 @@ export const noPassLiveStateToParent = defineRule({
       for (const ref of effectFnRefs) {
         const callExpr = getCallExpr(ref);
         if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) continue;
+        if (isReactForwardedRefParameter(callExpr.callee, context.scopes)) continue;
         const directLocalEffectHelper = getDirectLocalEffectHelper(callExpr, effectFn, context);
         const discardedDirectLocalEffectHelper =
           directLocalEffectHelper && !isCallResultCapturedToLocal(callExpr)
@@ -614,8 +618,7 @@ export const noPassLiveStateToParent = defineRule({
 
         context.report({
           node: callExpr,
-          message:
-            "Pushing state up to a parent from a useEffect costs your users an extra render.",
+          message: "This effect passes a value to a callback provided by the caller.",
         });
       }
     },

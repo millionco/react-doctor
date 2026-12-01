@@ -27,6 +27,7 @@ import { getJsxAttributeName } from "../../utils/get-jsx-attribute-name.js";
 import { getRequireCallSource } from "../../utils/get-require-call-source.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isInlineIntrinsicRefCallback } from "../../utils/is-inline-intrinsic-ref-callback.js";
@@ -53,6 +54,7 @@ import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
 import { isCleanupReturn } from "./utils/is-cleanup-return.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isNoOpCleanupFunction } from "./utils/effect/is-no-op-cleanup-function.js";
+import { readClosedStringEnumMember } from "./utils/effect/read-closed-string-enum-member.js";
 
 const COMMITTED_DOM_MEMBER_METHOD_NAMES = new Set([
   ...EXTERNAL_SYNC_DOM_MEMBER_METHOD_NAMES,
@@ -353,7 +355,13 @@ const readStaticEffectValue = (
     if (
       isNodeOfType(unwrappedExpression.callee, "Identifier") &&
       unwrappedExpression.callee.name === "Boolean" &&
-      scopes.isGlobalReference(unwrappedExpression.callee) &&
+      isProvenUnmodifiedGlobalNamespaceReference(
+        unwrappedExpression.callee,
+        "Boolean",
+        scopes,
+        undefined,
+        true,
+      ) &&
       unwrappedExpression.arguments.length === 1 &&
       unwrappedExpression.arguments[0] &&
       !isNodeOfType(unwrappedExpression.arguments[0], "SpreadElement")
@@ -417,7 +425,10 @@ const readStaticEffectValue = (
       additionalStateValues,
     );
   }
-  if (isNodeOfType(unwrappedExpression, "MemberExpression") && unwrappedExpression.optional) {
+  if (isNodeOfType(unwrappedExpression, "MemberExpression")) {
+    const enumValue = readClosedStringEnumMember(unwrappedExpression, scopes);
+    if (enumValue !== undefined) return { value: enumValue };
+    if (!unwrappedExpression.optional) return null;
     const objectValue = readStaticEffectValue(
       unwrappedExpression.object,
       scopes,

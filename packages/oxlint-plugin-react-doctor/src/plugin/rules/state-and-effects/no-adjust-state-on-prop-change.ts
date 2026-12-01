@@ -3,6 +3,7 @@ import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { isOwnedRequestMapReset } from "./utils/is-owned-request-map-reset.js";
 import { isReleasedObjectUrlStateWrite } from "./utils/is-released-object-url-state-write.js";
 import { isOnlyCalledInEffect } from "./utils/is-only-called-in-effect.js";
+import { isStableEffectCallbackDependency } from "./utils/is-stable-effect-callback-dependency.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -79,7 +80,7 @@ export const noAdjustStateOnPropChange = defineRule({
   severity: "warn",
   tags: ["test-noise"],
   recommendation:
-    "Remove the adjustment effect by deriving values during render, resetting the component with a key, or updating related state in the event that changes the prop. Avoid tracking the previous prop in more state, which preserves the duplication. See https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes",
+    "Refactor the state adjustment by deriving values during render, resetting the component with a key, or updating related state in the event that changes the prop. Preserve any necessary effect work, such as canceling pending requests or ignoring stale responses. Avoid tracking the previous prop in more state, which preserves the duplication. See https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes",
   create: (context: RuleContext) => {
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
     return {
@@ -91,7 +92,10 @@ export const noAdjustStateOnPropChange = defineRule({
         if (!dependencyReferences) return;
         const hasPropDependency = dependencyReferences
           .flatMap((reference) =>
-            isState(analysis, reference) ? [] : getUpstreamRefs(analysis, reference),
+            isState(analysis, reference) ||
+            isStableEffectCallbackDependency(reference.identifier, node, context.scopes)
+              ? []
+              : getUpstreamRefs(analysis, reference),
           )
           .some(
             (reference) =>
@@ -142,7 +146,8 @@ export const noAdjustStateOnPropChange = defineRule({
           }
           context.report({
             node: fact.writeSite.node,
-            message: "Adjusting state in an effect after a prop changes costs an extra render.",
+            message:
+              "Adjusting state in an effect after a prop changes can trigger another render.",
           });
         }
       },

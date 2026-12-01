@@ -144,3 +144,6 @@ export const hasConfiguredReactJsxOverride = (filename: string | undefined): boo
 export const mayUseConciseObserverCleanup = (sourceText: string): boolean =>
   (sourceText.includes("MutationObserver") && sourceText.includes("ResizeObserver")) ||
   /\\u(?:\{|[0-9a-f])/iu.test(sourceText);
+
+export const mayUseClosedLocalWatchCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("watch") && sourceText.includes("class")) || sourceText.includes("\\");

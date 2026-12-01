@@ -1,3 +1,5 @@
+import { hasAlternateReactHookProvider } from "./utils/has-alternate-installed-react-provider.js";
+import { mayUseClosedLocalWatchCleanup } from "./utils/has-configured-react-import-override.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
 import { isImportedHttpMiddlewareAdapter } from "./rules/react-builtins/utils/is-imported-http-middleware-adapter.js";
 import { hasNativeIframeReadinessConsumption } from "./rules/state-and-effects/utils/has-native-iframe-readiness-consumption.js";
@@ -274,6 +276,12 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
   ) {
     hasConfiguredReactJsxOverride(input.absoluteFilePath);
+  }
+  if (
+    mayUseClosedLocalWatchCleanup(input.sourceText) &&
+    flattenImportEntries(input.staticImports).some(({ source }) => source === "react")
+  ) {
+    hasAlternateReactHookProvider(input.absoluteFilePath);
   }
 };
 

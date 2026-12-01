@@ -32,6 +32,24 @@ export interface SourceProjectBounds {
   readonly maximumBytes: number;
 }
 
+export type TypedRuntimeEdge =
+  | { readonly kind: "file"; readonly filename: string }
+  | { readonly kind: "data"; readonly filenames: readonly string[] }
+  | { readonly kind: "external" | "erased" | "opaque" };
+
+export type SourceProjectTypedEdgeReader = (
+  module: SourceProjectModule,
+  node: EsTreeNode,
+  source: string | null,
+) => TypedRuntimeEdge | null;
+
+interface SourceProjectTypedEdges {
+  readonly read: SourceProjectTypedEdgeReader;
+  readonly outgoingByIssuer: Map<string, Set<string>>;
+  readonly externalByIssuer: Map<string, Set<string>>;
+  readonly opaqueIssuers: Set<string>;
+}
+
 export interface SourceProjectIndex {
   readonly modulesByFilePath: ReadonlyMap<string, SourceProjectModule>;
   readonly htmlFilePaths: ReadonlyArray<string>;
@@ -41,6 +59,7 @@ export interface SourceProjectIndex {
   readonly unresolvedRuntimeSourcesByFilePath: ReadonlyMap<string, ReadonlySet<string>>;
   readonly hasOpaqueMdxConsumerSurface: boolean;
   readonly hasOpaqueRuntimeConsumerSurface: boolean;
+  readonly typedEdges?: Omit<SourceProjectTypedEdges, "read">;
 }
 
 export interface SourceProjectIndexInput {
@@ -65,6 +84,8 @@ export interface SourceProjectIndexInput {
   ) => string | null;
   readonly includeAstroSources?: boolean;
   readonly maximumSourceFiles?: number;
+  readonly readTypedRuntimeEdge?: SourceProjectTypedEdgeReader;
+  readonly readEmittedSource?: (filePath: string) => string | null | undefined;
 }
 
 const SOURCE_PROJECT_FILE_PATTERN = /\.[cm]?[jt]sx?$/i;
@@ -424,6 +445,16 @@ const hasOpaqueHtmlExecution = (program: EsTreeNode, scopes: ScopeAnalysis): boo
   return opaque;
 };
 
+const addTypedProjectTargets = <Value>(
+  edges: Map<string, Set<Value>>,
+  issuer: string,
+  targets: readonly Value[],
+): void => {
+  const attached = edges.get(issuer) ?? new Set<Value>();
+  for (const target of targets) attached.add(target);
+  edges.set(issuer, attached);
+};
+
 const indexModuleSources = (
   module: SourceProjectModule,
   consumerModulesByFilePath: Map<string, Set<SourceProjectModule>>,
@@ -433,8 +464,22 @@ const indexModuleSources = (
   modulesByFilePath: ReadonlyMap<string, SourceProjectModule>,
   resolveSource: SourceProjectIndexInput["resolveSource"],
   includeTestlikeSources: boolean,
+  typedEdges: SourceProjectTypedEdges | undefined,
 ): boolean => {
   let opaque = false;
+  const addFile = (node: EsTreeNode, filename: string): void => {
+    const normalizedSourcePath = normalizeFilename(filename);
+    if (
+      includeTestlikeSources &&
+      isRuntimeModuleFile(normalizedSourcePath) &&
+      !modulesByFilePath.has(normalizedSourcePath)
+    )
+      opaque = true;
+    resolvedSourcePathByNode.set(node, normalizedSourcePath);
+    addTypedProjectTargets(consumerModulesByFilePath, normalizedSourcePath, [module]);
+    if (typedEdges)
+      addTypedProjectTargets(typedEdges.outgoingByIssuer, module.filePath, [normalizedSourcePath]);
+  };
   walkAst(module.programNode, (node) => {
     if (
       includeTestlikeSources &&
@@ -445,6 +490,30 @@ const indexModuleSources = (
     )
       opaque = true;
     const source = getRuntimeModuleSource(node, includeTestlikeSources);
+    const typed = typedEdges?.read(module, node, source);
+    if (typedEdges && typed) {
+      switch (typed.kind) {
+        case "file":
+          addFile(node, typed.filename);
+          break;
+        case "data":
+          addTypedProjectTargets(
+            typedEdges.outgoingByIssuer,
+            module.filePath,
+            typed.filenames.map(normalizeFilename),
+          );
+          break;
+        case "external":
+          if (source)
+            addTypedProjectTargets(typedEdges.externalByIssuer, module.filePath, [source]);
+          break;
+        case "opaque":
+          opaque = true;
+          if (source) unresolvedRuntimeSources.add(source);
+          break;
+      }
+      return;
+    }
     if (!source) {
       if (
         includeTestlikeSources &&
@@ -465,7 +534,12 @@ const indexModuleSources = (
       ? resolveSource(module.filePath, source, modulesByFilePath)
       : resolveModulePath(module.filePath, source);
     if (!resolvedSourcePath) {
-      if (includeTestlikeSources && isUnresolvedDeclarationOnlyImport(node, module, source)) return;
+      if (
+        !resolveSource &&
+        includeTestlikeSources &&
+        isUnresolvedDeclarationOnlyImport(node, module, source)
+      )
+        return;
       unresolvedRuntimeSources.add(source);
       const unresolvedSources =
         unresolvedRuntimeSourcesByFilePath.get(module.filePath) ?? new Set();
@@ -473,18 +547,9 @@ const indexModuleSources = (
       unresolvedRuntimeSourcesByFilePath.set(module.filePath, unresolvedSources);
       return;
     }
-    const normalizedSourcePath = normalizeFilename(resolvedSourcePath);
-    if (
-      includeTestlikeSources &&
-      isRuntimeModuleFile(normalizedSourcePath) &&
-      !modulesByFilePath.has(normalizedSourcePath)
-    )
-      opaque = true;
-    resolvedSourcePathByNode.set(node, normalizedSourcePath);
-    const consumerModules = consumerModulesByFilePath.get(normalizedSourcePath) ?? new Set();
-    consumerModules.add(module);
-    consumerModulesByFilePath.set(normalizedSourcePath, consumerModules);
+    addFile(node, resolvedSourcePath);
   });
+  if (opaque) typedEdges?.opaqueIssuers.add(module.filePath);
   return opaque;
 };
 
@@ -506,13 +571,19 @@ export const buildSourceProjectIndex = ({
   includeNonProductionFiles = false,
   bounds,
   resolveSource,
+  readTypedRuntimeEdge,
+  readEmittedSource,
 }: SourceProjectIndexInput): SourceProjectIndex | null => {
   if (
     currentSourceText !== undefined &&
     Buffer.byteLength(currentSourceText) > CROSS_FILE_PARSE_MAX_BYTES
   )
     return null;
-  if (requiredModuleSources.length > 0 && knownModuleSources !== undefined) {
+  if (
+    readEmittedSource === undefined &&
+    requiredModuleSources.length > 0 &&
+    knownModuleSources !== undefined
+  ) {
     const requiredModuleSourceSet = new Set(requiredModuleSources);
     if (!knownModuleSources.some((moduleSource) => requiredModuleSourceSet.has(moduleSource)))
       return null;
@@ -528,6 +599,7 @@ export const buildSourceProjectIndex = ({
   );
   if (!productionSourceFiles) return null;
   if (
+    readEmittedSource === undefined &&
     requiredModuleSources.length > 0 &&
     knownModuleSources === undefined &&
     !sourceFilesMayImportRequiredModule(
@@ -539,7 +611,9 @@ export const buildSourceProjectIndex = ({
   }
   const modulesByFilePath = new Map<string, SourceProjectModule>();
   for (const filePath of productionSourceFiles.sourceFilePaths) {
-    if (filePath === currentFilePath) {
+    const emitted = readEmittedSource?.(filePath);
+    if (emitted === null) return null;
+    if (emitted === undefined && filePath === currentFilePath) {
       modulesByFilePath.set(filePath, {
         filePath,
         programNode: currentProgramNode,
@@ -552,8 +626,8 @@ export const buildSourceProjectIndex = ({
       (allowJsxInJs || javascriptAllowsJsx) && path.extname(filePath).toLowerCase() === ".js"
         ? "jsx"
         : undefined;
-    let sourceText: string | undefined;
-    if (fresh) {
+    let sourceText = emitted;
+    if (fresh && sourceText === undefined) {
       try {
         sourceText = fs.readFileSync(filePath, "utf8");
       } catch {
@@ -578,6 +652,14 @@ export const buildSourceProjectIndex = ({
   const resolvedSourcePathByNode = new WeakMap<EsTreeNode, string>();
   const unresolvedRuntimeSources = new Set<string>();
   const unresolvedRuntimeSourcesByFilePath = new Map<string, Set<string>>();
+  const typedEdges: SourceProjectTypedEdges | undefined = readTypedRuntimeEdge
+    ? {
+        read: readTypedRuntimeEdge,
+        outgoingByIssuer: new Map(),
+        externalByIssuer: new Map(),
+        opaqueIssuers: new Set(),
+      }
+    : undefined;
   let hasOpaqueRuntimeConsumerSurface = false;
   for (const module of modulesByFilePath.values()) {
     const opaque = indexModuleSources(
@@ -589,6 +671,7 @@ export const buildSourceProjectIndex = ({
       modulesByFilePath,
       resolveSource,
       includeTestlikeSources,
+      typedEdges,
     );
     hasOpaqueRuntimeConsumerSurface ||= opaque;
   }
@@ -598,16 +681,23 @@ export const buildSourceProjectIndex = ({
       const scripts = readProjectHtmlScripts(rootDirectory, filePath);
       if (!scripts || scripts.localEntrypoints.some((entry) => !modulesByFilePath.has(entry))) {
         hasOpaqueRuntimeConsumerSurface = true;
+        typedEdges?.opaqueIssuers.add(filePath);
         continue;
       }
+      if (typedEdges)
+        addTypedProjectTargets(typedEdges.outgoingByIssuer, filePath, scripts.localEntrypoints);
       for (const sourceText of scripts.inlinePrograms) {
         const programNode = parseSourceText({ filename: filePath + ".mjs", sourceText });
         if (!isNodeOfType(programNode, "Program")) {
           hasOpaqueRuntimeConsumerSurface = true;
+          typedEdges?.opaqueIssuers.add(filePath);
           continue;
         }
         const scopes = getSourceProjectModuleScopes(programNode);
-        if (hasOpaqueHtmlExecution(programNode, scopes)) hasOpaqueRuntimeConsumerSurface = true;
+        if (hasOpaqueHtmlExecution(programNode, scopes)) {
+          hasOpaqueRuntimeConsumerSurface = true;
+          typedEdges?.opaqueIssuers.add(filePath);
+        }
         const opaque = indexModuleSources(
           { filePath, programNode, scopes },
           consumerModulesByFilePath,
@@ -617,6 +707,7 @@ export const buildSourceProjectIndex = ({
           modulesByFilePath,
           resolveSource,
           true,
+          typedEdges,
         );
         hasOpaqueRuntimeConsumerSurface ||= opaque;
       }
@@ -632,5 +723,39 @@ export const buildSourceProjectIndex = ({
     unresolvedRuntimeSourcesByFilePath,
     hasOpaqueMdxConsumerSurface: productionSourceFiles.hasOpaqueMdxConsumerSurface,
     hasOpaqueRuntimeConsumerSurface,
+    ...(typedEdges
+      ? {
+          typedEdges: {
+            outgoingByIssuer: typedEdges.outgoingByIssuer,
+            externalByIssuer: typedEdges.externalByIssuer,
+            opaqueIssuers: typedEdges.opaqueIssuers,
+          },
+        }
+      : {}),
   };
+};
+
+export const readSelectedTypedSourceClosure = (
+  index: SourceProjectIndex,
+  selectedRoots: readonly string[],
+) => {
+  const graph = index.typedEdges;
+  if (!graph || !selectedRoots.length) return null;
+  const knownHtml = new Set(index.htmlFilePaths);
+  const roots = selectedRoots.map(normalizeFilename);
+  if (roots.some((root) => !index.modulesByFilePath.has(root) && !knownHtml.has(root))) return null;
+  const reachable = new Set<string>();
+  const opaqueIssuers = new Set<string>();
+  const externalRuntimeSources = new Set<string>();
+  const pending = [...roots];
+  while (pending.length) {
+    const current = pending.pop()!;
+    if (reachable.has(current)) continue;
+    reachable.add(current);
+    if (graph.opaqueIssuers.has(current)) opaqueIssuers.add(current);
+    for (const source of graph.externalByIssuer.get(current) ?? [])
+      externalRuntimeSources.add(source);
+    for (const target of graph.outgoingByIssuer.get(current) ?? []) pending.push(target);
+  }
+  return { reachable, opaqueIssuers, externalRuntimeSources };
 };

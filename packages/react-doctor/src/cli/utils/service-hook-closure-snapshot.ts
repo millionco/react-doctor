@@ -88,10 +88,14 @@ export const createServiceHookClosureSnapshot = (
       // Conservative cheap filter; source edits remain pinned by the ordinary
       // scan key. Literal import and class keywords also occur in comments.
       if (!sourceText.includes("class") && !sourceText.includes("import")) continue;
+      const ruleIds = ["rules-of-hooks"];
+      if (sourceText.includes("!") && sourceText.includes("export")) {
+        ruleIds.push("no-adjust-state-on-prop-change");
+      }
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,
         sourceText,
-        ruleIds: ["rules-of-hooks"],
+        ruleIds,
       });
       if (trace === null) return null;
       contentPaths.add(filename);

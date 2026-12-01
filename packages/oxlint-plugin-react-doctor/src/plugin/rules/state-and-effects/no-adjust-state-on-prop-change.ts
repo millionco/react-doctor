@@ -381,6 +381,7 @@ export const noAdjustStateOnPropChange = defineRule({
   create: (context: RuleContext) => {
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
     const importedProviderScopes = new WeakMap<EsTreeNode, ScopeAnalysis>();
+    const reportedWrites = new WeakSet<EsTreeNode>();
     return {
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
         if (!isReactHookCall(node, EFFECT_HOOK_NAMES, context.scopes)) return;
@@ -419,6 +420,7 @@ export const noAdjustStateOnPropChange = defineRule({
           return;
         for (const fact of facts) {
           if (
+            reportedWrites.has(fact.writeSite.node) ||
             fact.isDeferred ||
             (!fact.isForwardedWrite &&
               (isPrivateInitializationLatchWrite(fact.callExpression, context) ||
@@ -467,6 +469,7 @@ export const noAdjustStateOnPropChange = defineRule({
           }
           if (isLiveComputedStyleStateChoice(analysis, context, fact)) continue;
           if (isReturnedSubscriptionStateReset(analysis, context, node, fact)) continue;
+          reportedWrites.add(fact.writeSite.node);
           context.report({
             node: fact.writeSite.node,
             message:

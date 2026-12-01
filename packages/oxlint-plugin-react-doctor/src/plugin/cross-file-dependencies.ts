@@ -74,6 +74,7 @@ import {
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
+import { hasPotentialMountPropReset } from "./rules/state-and-effects/find-negated-effect-prop.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
 import {
   hasConfiguredJsxRuntime,
@@ -1336,6 +1337,21 @@ export const collectCrossFileDependencyProbes = (input: {
     });
     // The compiler proof depends on live toolchain files and environment options.
     if (hasCompilerDependentCoverage) return null;
+  }
+
+  if (
+    input.ruleIds.includes("no-adjust-state-on-prop-change") &&
+    input.sourceText.includes("!") &&
+    input.sourceText.includes("export")
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    if (
+      isNodeOfType(program, "Program") &&
+      hasPotentialMountPropReset(program, analyzeScopes(program))
+    ) {
+      return null;
+    }
   }
 
   let canCache = true;

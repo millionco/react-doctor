@@ -47,6 +47,7 @@ import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle
 
 import { isLiveComputedStyleStateChoice } from "./utils/is-live-computed-style-state-choice.js";
 import { createNativeMeasurementAdjustmentCheck } from "./utils/create-native-measurement-adjustment-check.js";
+import { createMountPropResetProof } from "./is-unreachable-mount-prop-reset.js";
 import { isPortalMountStateWrite } from "./utils/is-portal-mount-state-write.js";
 import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 import { isStateSnapshotWithDeferredReset } from "./utils/is-state-snapshot-with-deferred-reset.js";
@@ -384,6 +385,7 @@ export const noAdjustStateOnPropChange = defineRule({
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
     const importedProviderScopes = new WeakMap<EsTreeNode, ScopeAnalysis>();
     const reportedWrites = new WeakSet<EsTreeNode>();
+    const isUnreachableMountPropReset = createMountPropResetProof(context);
     return {
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
         if (!isReactHookCall(node, EFFECT_HOOK_NAMES, context.scopes)) return;
@@ -472,6 +474,7 @@ export const noAdjustStateOnPropChange = defineRule({
           }
           if (isLiveComputedStyleStateChoice(analysis, context, fact)) continue;
           if (isReturnedSubscriptionStateReset(analysis, context, node, fact)) continue;
+          if (isUnreachableMountPropReset(fact.writeSite.node, node)) continue;
           reportedWrites.add(fact.writeSite.node);
           context.report({
             node: fact.writeSite.node,

@@ -9,7 +9,11 @@ import {
   realpathSync,
 } from "node:fs";
 import * as path from "node:path";
-import { recordContentProbe, recordExistenceProbe } from "../cross-file-probe-recorder.js";
+import {
+  recordContentProbe,
+  recordExistenceProbe,
+  recordRealpathProbe,
+} from "../cross-file-probe-recorder.js";
 import { isPathInside } from "../is-path-inside.js";
 
 // node-* models the stock Node 24 conditions with require(ESM) enabled.
@@ -83,7 +87,7 @@ const isMemberPath = (name: string): boolean =>
 
 export const readProviderMember = (file: string, digest?: string): Buffer | null => {
   recordExistenceProbe(file);
-
+  recordRealpathProbe(file);
   if (realpathSync(file) !== file) return null;
   recordContentProbe(file);
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -253,7 +257,7 @@ const findPackageDirectory = (
       if (rejectFileCandidates && hasBareRequestFileCandidate(candidate)) return null;
       if (entry) {
         if (!entry.isDirectory() && !entry.isSymbolicLink()) return null;
-
+        recordRealpathProbe(candidate);
         const real = realpathSync(candidate);
         recordExistenceProbe(real);
         if (
@@ -295,9 +299,9 @@ export const resolveStockPhysicalEntry = (
   const subpath = "." + specifier.slice(contract.packageName.length);
   if (subpath !== "." && !isMemberPath(subpath.slice(2))) return null;
   recordExistenceProbe(projectRoot);
-
+  recordRealpathProbe(projectRoot);
   recordExistenceProbe(importerDirectory);
-
+  recordRealpathProbe(importerDirectory);
   try {
     const root = realpathSync(projectRoot);
     const issuer = realpathSync(importerDirectory);
@@ -356,7 +360,7 @@ export const haveNoPhysicalPackageCandidates = (
     for (const issuer of importerDirectories) {
       if (!path.isAbsolute(issuer)) return false;
       recordExistenceProbe(issuer);
-
+      recordRealpathProbe(issuer);
       for (let current = realpathSync(issuer); ; current = path.dirname(current)) {
         if (seen.has(current)) break;
         seen.add(current);

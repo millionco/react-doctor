@@ -2,6 +2,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as fs from "node:fs";
 import { isErrnoException } from "./utils/is-errno-exception.js";
+import { stripUtf8Bom } from "./utils/strip-utf8-bom.js";
 
 // HACK: per gitignore spec, a leading `\#` means a literal `#` in the
 // pattern (used to match files literally named `#config`), and `\!`
@@ -21,7 +22,10 @@ const stripGitignoreEscape = (pattern: string): string => {
 // Returns `[]` when the file is missing (the common case); on other
 // read errors (EACCES, EBUSY, EIO) we warn so the user knows their
 // patterns silently aren't being applied.
-export const readIgnoreFile = (filePath: string): string[] => {
+export const readIgnoreFile = (
+  filePath: string,
+  { preserveSyntax = false }: { preserveSyntax?: boolean } = {},
+): string[] => {
   let content: string;
   try {
     content = fs.readFileSync(filePath, "utf-8");
@@ -33,7 +37,13 @@ export const readIgnoreFile = (filePath: string): string[] => {
     return [];
   }
   const patterns: string[] = [];
-  for (const line of content.split("\n")) {
+  const source = preserveSyntax ? stripUtf8Bom(content) : content;
+  for (const line of source.split("\n")) {
+    if (preserveSyntax) {
+      const pattern = line.replace(/\r$/, "");
+      if (pattern.length > 0 && !pattern.startsWith("#")) patterns.push(pattern);
+      continue;
+    }
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     if (trimmed.startsWith("#")) continue;

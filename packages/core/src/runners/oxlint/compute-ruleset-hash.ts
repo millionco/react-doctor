@@ -7,8 +7,7 @@ interface RulesetHashInput {
   readonly config: ReturnType<typeof createOxlintConfig>;
   /** `resolveOxlintToolchainVersions()` — engine + plugin + Node versions. */
   readonly toolchainVersions: ReadonlyArray<string>;
-  /** Combined ignore patterns (`collectIgnorePatterns`) — they decide whether
-   * oxlint emits diagnostics for a file at all, so a change must bust the cache. */
+  /** Effective file ignores. Their order and scope determine which files are linted. */
   readonly ignorePatterns: ReadonlyArray<string>;
   /** Content of the `tsconfig` oxlint parses with (`--tsconfig`), or `null`
    * when not a TypeScript project. Folded in because it can change how oxlint

@@ -18,7 +18,7 @@ import {
 } from "./constants.js";
 import { buildRuleSeverityControls } from "./build-rule-severity-controls.js";
 import { canOxlintExtendConfig } from "./can-oxlint-extend-config.js";
-import { collectIgnorePatterns } from "./collect-ignore-patterns.js";
+import { collectLintIgnorePolicy } from "./collect-lint-ignore-policy.js";
 import { detectUserLintConfigPaths } from "./detect-user-lint-config.js";
 import { snapshotAdoptedLintConfigs } from "./utils/snapshot-adopted-lint-configs.js";
 import { readAdoptedLintConfigSettings } from "./read-adopted-lint-config-settings.js";
@@ -423,6 +423,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     detectedConfigPaths.length > 0 ? readAdoptedLintConfigSettings(detectedConfigPaths) : {};
   const userPlugins =
     includedTags.size > 0 ? [] : resolveUserPlugins(userConfig?.plugins, configSourceDirectory);
+  const lintIgnorePolicy = collectLintIgnorePolicy(rootDirectory);
 
   // HACK: only neutralize disable comments in audit mode. Default
   // behavior respects the user's existing `// eslint-disable*` /
@@ -430,7 +431,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   const restoreDisableDirectives = await neutralizeDisableDirectives(
     rootDirectory,
     includePaths ?? options.precomputedSourceFiles?.map((sourceFile) => sourceFile.path),
-    { recoverOnly: respectInlineDisables },
+    { recoverOnly: respectInlineDisables, includesFile: lintIgnorePolicy?.includesFile },
   );
 
   // Created last so any throw in the setup above (plugin resolution,
@@ -476,17 +477,13 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       }
     }
 
-    // HACK: pass every ignore source via a single combined
-    // `--ignore-path` file (cheap on `baseArgs` length) rather than
-    // N `--ignore-pattern` entries (which would inflate per-batch
-    // arg length and shrink the file-count budget on large diffs).
-    // The combined file MUST include `.eslintignore` patterns
-    // because `--ignore-path` overrides oxlint's automatic
-    // `.eslintignore` lookup.
-    const combinedPatterns = collectIgnorePatterns(rootDirectory);
-    if (combinedPatterns.length > 0) {
+    // HACK: explicit oxlint file arguments can bypass directory ignores.
+    // Match the original source paths before batching, and give oxlint an
+    // empty ignore file so it does not apply .eslintignore a second time.
+    const combinedPatterns = lintIgnorePolicy?.patterns ?? [];
+    if (lintIgnorePolicy) {
       const combinedIgnorePath = path.join(configDirectory, "combined.ignore");
-      fs.writeFileSync(combinedIgnorePath, `${combinedPatterns.join("\n")}\n`);
+      fs.writeFileSync(combinedIgnorePath, "");
       sharedArgs.push("--ignore-path", combinedIgnorePath);
     }
 
@@ -525,11 +522,14 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     const sizedScanFiles =
       options.precomputedSourceFiles ??
       (includePaths === undefined ? listSourceFilesWithSize(rootDirectory) : null);
-    const candidateFiles =
+    const discoveredFiles =
       sizedScanFiles === null ? (includePaths ?? []) : sizedScanFiles.map((entry) => entry.path);
+    const candidateFiles = lintIgnorePolicy
+      ? discoveredFiles.filter(lintIgnorePolicy.includesFile)
+      : discoveredFiles;
     const projectIndexModuleSources =
       includePaths === undefined && options.deadlineEpochMs === undefined
-        ? await collectProjectIndexModuleSources(rootDirectory, candidateFiles)
+        ? await collectProjectIndexModuleSources(rootDirectory, discoveredFiles)
         : undefined;
     unpluginAutoImportGlobalScopes = collectUnpluginAutoImportGlobalScopes({
       rootDirectory,

@@ -58,10 +58,6 @@ import {
 import { INK_RULE_IDS } from "./constants/ink.js";
 import { STENCIL_CORE_PACKAGE } from "./constants/stencil.js";
 import { REACT_ROUTER_RULE_IDS } from "./constants/react-router.js";
-import {
-  hasAutomaticTypeScriptJsxPragma,
-  resolveDirectTypeScriptJsxRoot,
-} from "./utils/resolve-direct-typescript-jsx.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
 import {
   captureCrossFileProbes,
@@ -945,13 +941,6 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
   if (hasReactMemoImport) resolveModulePath(absoluteFilePath, "react");
 };
 
-const collectDirectTypeScriptJsxDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  sourceText,
-}) => {
-  if (hasAutomaticTypeScriptJsxPragma(sourceText)) resolveDirectTypeScriptJsxRoot(absoluteFilePath);
-};
-
 const collectHydrationBrowserGuardDependencies: CrossFileDependencyCollector = (input) => {
   collectNearestManifestDependencies(input);
   collectBrowserGuardDependencies(input);
@@ -1179,7 +1168,6 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-unguarded-browser-global-at-module-scope", collectBrowserGuardDependencies],
     ["no-unguarded-browser-global-in-render-or-hook-init", collectBrowserRenderGuardDependencies],
     ["prefer-dynamic-import", collectNearestManifestDependencies],
-    ["react-in-jsx-scope", collectDirectTypeScriptJsxDependencies],
     ["rendering-hydration-mismatch-time", collectNearestManifestDependencies],
     ["rendering-hydration-no-flicker", collectEffectValueHelperDependencies],
     ["rerender-memo-with-default-value", collectForwardedHookDependencies],
@@ -1209,6 +1197,7 @@ export const UNBOUNDED_CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-img-without-dimensions",
   "no-loading-flag-reset-outside-finally",
   "only-export-components",
+  "react-in-jsx-scope",
   "remotion-calculate-metadata-fetch-signal",
   "remotion-deterministic-randomness",
   "remotion-no-css-animation",

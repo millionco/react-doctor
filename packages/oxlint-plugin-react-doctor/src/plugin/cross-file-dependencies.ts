@@ -17,6 +17,10 @@ import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/ha
 import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
+  getServiceHookFieldName,
+  resolveServiceHookInvocation,
+} from "./rules/react-builtins/utils/service-hook-field.js";
+import {
   readNearestPackageManifest,
   readPackageManifest,
 } from "./utils/read-nearest-package-manifest.js";
@@ -422,6 +426,9 @@ const collectImportedHookDependencies: CrossFileDependencyCollector = ({
   findNextPagesDefaultComponent({ program, filename: absoluteFilePath, getScopes: () => scopes });
   collectTanstackFormRenderFunctions(program, scopes, absoluteFilePath);
   walkAst(program, (node) => {
+    if (isNodeOfType(node, "ArrowFunctionExpression")) {
+      getServiceHookFieldName(node, scopes, absoluteFilePath);
+    }
     if (!isNodeOfType(node, "CallExpression")) return;
     if (isNodeOfType(node.callee, "Identifier") && /^use[A-Z0-9]/.test(node.callee.name)) {
       const enclosing = findEnclosingFunction(node);
@@ -431,6 +438,7 @@ const collectImportedHookDependencies: CrossFileDependencyCollector = ({
 
     isImportedSupabaseServerClientFactory(node, { filename: absoluteFilePath, scopes });
     isCommonJsStringUtilityCall(absoluteFilePath, node, scopes, markUncacheable);
+    resolveServiceHookInvocation(node, absoluteFilePath, scopes);
     const imported = resolveImportedApiReference(node.callee, scopes);
     if (!imported?.importedName || !imported.source.startsWith(".")) return;
     resolveCrossFileFunctionExport(absoluteFilePath, imported.source, imported.importedName);

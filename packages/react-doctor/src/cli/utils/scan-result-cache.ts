@@ -1,3 +1,7 @@
+import {
+  createServiceHookClosureSnapshot,
+  isCurrentServiceHookClosureSnapshot,
+} from "./service-hook-closure-snapshot.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -612,7 +616,9 @@ export const createScanResultCache = (
         return null;
       }
       return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
-        entry.observerProviderFingerprint
+        entry.observerProviderFingerprint &&
+        payload.serviceHookClosureSnapshot &&
+        isCurrentServiceHookClosureSnapshot(payload.serviceHookClosureSnapshot)
         ? payload
         : null;
     },
@@ -631,6 +637,11 @@ export const createScanResultCache = (
       if (mirroredLoadingProviderStamp === null) return;
       const observerProviderDirectories = collectObserverProviderDirectories(payload);
       if (observerProviderDirectories === null) return;
+      const serviceHookClosureSnapshot = createServiceHookClosureSnapshot(
+        projectDirectory,
+        payload.analyzedFiles ?? payload.scannedFilePaths,
+      );
+      if (serviceHookClosureSnapshot === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
@@ -639,7 +650,11 @@ export const createScanResultCache = (
         observerProviderFingerprint: computeObserverProviderFingerprint(
           observerProviderDirectories,
         ),
-        payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
+        payload: {
+          ...payload,
+          manifestContentHash: resolveManifestContentHash(projectDirectory),
+          serviceHookClosureSnapshot,
+        },
       });
       persist();
     },

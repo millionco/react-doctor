@@ -25,6 +25,7 @@ import { hasDeferredOrExternalEffectWork } from "./utils/has-deferred-or-externa
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
 
 import { isPortalMountStateWrite } from "./utils/is-portal-mount-state-write.js";
+import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 
 const writesPropDerivedValue = (analysis: ProgramAnalysis, fact: EffectStateWriteFact): boolean => {
   if (fact.writesPropDerivedMemberValue) return true;
@@ -109,6 +110,8 @@ export const noAdjustStateOnPropChange = defineRule({
             fact.isDeferred ||
             isOwnedRequestMapReset(fact.writeSite, context) ||
             isPortalMountStateWrite(fact.writeSite, context) ||
+            (!fact.isForwardedWrite &&
+              isPrivateInitializationFlagWrite(fact.writeSite, node, context)) ||
             isReleasedObjectUrlStateWrite(fact.writeSite, context) ||
             hasDeferredOrExternalEffectWork(analysis, node, context, fact.writeSite)
           ) {

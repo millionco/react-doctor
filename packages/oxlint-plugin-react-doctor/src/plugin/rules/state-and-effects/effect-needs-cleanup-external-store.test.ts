@@ -26,6 +26,11 @@ export function useCount() {
 }
 `;
 
+const sourceWithLocalDisposer = source.replace(
+  "return { unsubscribe: () => { listeners.delete(listener); } };",
+  "const unsubscribe = () => { listeners.delete(listener); }; return { unsubscribe };",
+);
+
 describe("private external-store subscription cleanup", () => {
   let directory: string;
   let filename: string;
@@ -51,6 +56,10 @@ describe("private external-store subscription cleanup", () => {
 
   it.each([
     source,
+    sourceWithLocalDisposer,
+    sourceWithLocalDisposer
+      .replace("const unsubscribe = () =>", "const dispose = () =>")
+      .replace("return { unsubscribe };", "return { unsubscribe: dispose };"),
     source
       .replace("{ unsubscribe }", "{ unsubscribe: dispose }")
       .replace("return unsubscribe;", "return dispose;"),
@@ -95,6 +104,28 @@ describe("private external-store subscription cleanup", () => {
       "{ unsubscribe = () => {} } = store.subscribe",
     ),
     source.replace("listeners.delete(listener)", "listeners.add(listener)"),
+    sourceWithLocalDisposer.replace("listeners.delete(listener)", "listeners.delete(() => {})"),
+    sourceWithLocalDisposer.replace("{ listeners.delete(listener); }", "{}"),
+    sourceWithLocalDisposer.replace(
+      "return { unsubscribe };",
+      "observe(unsubscribe); return { unsubscribe };",
+    ),
+    sourceWithLocalDisposer
+      .replace("const unsubscribe =", "let unsubscribe =")
+      .replace("return { unsubscribe };", "unsubscribe = () => {}; return { unsubscribe };"),
+    sourceWithLocalDisposer.replace(
+      "return { unsubscribe };",
+      "return { get unsubscribe() { observe(unsubscribe); return unsubscribe; } };",
+    ),
+    sourceWithLocalDisposer.replace("const store =", "export const store ="),
+    sourceWithLocalDisposer.replace(
+      "const store =",
+      "Set.prototype.delete = () => false; const store =",
+    ),
+    sourceWithLocalDisposer.replace(
+      "const unsubscribe = () => { listeners.delete(listener); };",
+      "const unsubscribe = other;",
+    ),
   ])("keeps a warning when cleanup ownership is unproven (%#)", (example) => {
     expect(lint(example)).toHaveLength(1);
   });

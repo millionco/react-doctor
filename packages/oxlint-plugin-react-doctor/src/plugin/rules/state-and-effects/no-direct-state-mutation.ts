@@ -1,7 +1,9 @@
 import { MUTATING_ARRAY_METHODS } from "../../constants/js.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
 import { getRootIdentifierName } from "../../utils/get-root-identifier-name.js";
+import { getStaticStringExpression } from "../../utils/get-static-string-expression.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isUppercaseName } from "../../utils/is-uppercase-name.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
@@ -275,13 +277,19 @@ export const noDirectStateMutation = defineRule({
           if (
             !isNodeOfType(parent, "CallExpression") ||
             parent.callee !== expressionRoot ||
-            !isNodeOfType(expressionRoot, "MemberExpression") ||
-            !isNodeOfType(expressionRoot.property, "Identifier")
+            !isNodeOfType(expressionRoot, "MemberExpression")
           ) {
             continue;
           }
-          const methodName = expressionRoot.property.name;
-          if (!MUTATING_ARRAY_METHODS.has(methodName)) continue;
+          const methodKey = expressionRoot.property;
+          // Preserve the existing heuristic when a runtime key cannot be resolved.
+          const methodName =
+            getResolvedStaticPropertyName(expressionRoot, scopes, {
+              allowConstTemplateLiteral: true,
+            }) ??
+            getStaticStringExpression(methodKey) ??
+            (isNodeOfType(methodKey, "Identifier") ? methodKey.name : null);
+          if (methodName === null || !MUTATING_ARRAY_METHODS.has(methodName)) continue;
           context.report({
             node: parent,
             message: `React can't tell .${methodName}() changed "${binding.valueName}" in place, so this update can be skipped or lost.`,

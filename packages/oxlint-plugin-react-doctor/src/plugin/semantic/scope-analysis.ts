@@ -38,6 +38,7 @@ export type SymbolKind =
 export type ScopeKind =
   | "module"
   | "function"
+  | "function-body"
   | "arrow-function"
   | "function-body"
   | "method"
@@ -116,8 +117,8 @@ const findHoistTargetScope = (scope: ScopeDescriptor): ScopeDescriptor => {
     if (
       current.kind === "module" ||
       current.kind === "function" ||
-      current.kind === "arrow-function" ||
       current.kind === "function-body" ||
+      current.kind === "arrow-function" ||
       current.kind === "method"
     ) {
       return current;
@@ -601,6 +602,7 @@ const walkBindingPatternReferences = (
   state: BuilderState,
   inheritedScope: ScopeDescriptor,
 ): boolean => {
+  setNodeScope(pattern, state);
   if (pattern.type === "TSParameterProperty") {
     return walkBindingPatternReferences(pattern.parameter, state, inheritedScope);
   }
@@ -698,10 +700,7 @@ const walk = (
     setNodeScope(node, state);
     const kind: ScopeKind = node.type === "ArrowFunctionExpression" ? "arrow-function" : "function";
     const functionEntryScope = pushScope(kind, node, state);
-    // FunctionExpression name is visible only inside the function (not in
-    // the parent). FunctionDeclaration name is ALSO visible inside the
-    // body for recursive calls — bind it in the inner scope too.
-    if ((node.type === "FunctionExpression" || node.type === "FunctionDeclaration") && node.id) {
+    if (node.type === "FunctionExpression" && node.id) {
       recordSymbol(functionEntryScope, state, {
         name: node.id.name,
         kind: "function",

@@ -140,16 +140,16 @@ describe("getFunctionBindingSymbols caller-owned index", () => {
     );
   });
 
-  it("uses the nearest true binding match before its parent", () => {
+  it("indexes a function declaration through its enclosing scope", () => {
     const fixture = createBindingFixture("function Component() { return null; }");
     const nearest = fixture.scopes.ownScopeFor(fixture.functionNode);
     if (!nearest) throw new Error("Missing own function scope");
     const scopes: ScopeAnalysis = { ...fixture.scopes, scopeFor: () => nearest };
     const cache = new WeakMap<ScopeDescriptor, WeakMap<EsTreeNode, SymbolDescriptor[]>>();
     const expected = getFunctionBindingSymbols(fixture.functionNode, scopes);
-    expect(expected.length).toBeGreaterThan(0);
+    expectSameSymbols(expected, fixture.scopes.rootScope.symbols);
     expectSameSymbols(getFunctionBindingSymbols(fixture.functionNode, scopes, cache), expected);
-    expect(cache.has(fixture.scopes.rootScope)).toBe(false);
+    expect(cache.has(fixture.scopes.rootScope)).toBe(true);
   });
 
   it("does not build an index for an anonymous unbound function", () => {

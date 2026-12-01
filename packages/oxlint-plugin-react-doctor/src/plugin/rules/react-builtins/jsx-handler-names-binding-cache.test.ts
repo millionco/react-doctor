@@ -102,7 +102,7 @@ describe("jsxHandlerNames per-create binding index", () => {
     expect(counts.moduleFilterCallbacks).toBe(0);
     expect(counts.moduleIteratorCalls).toBe(1);
     expect(counts.moduleIteratorVisits).toBe(componentCount);
-    expect(counts.functionFilterCallbacks).toBe(componentCount * 2);
+    expect(counts.functionFilterCallbacks).toBe(0);
   });
 
   it.each([16, 128])(

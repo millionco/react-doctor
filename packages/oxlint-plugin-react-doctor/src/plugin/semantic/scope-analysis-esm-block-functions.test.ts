@@ -124,7 +124,7 @@ describe("explicit ESM block function bindings", () => {
     expect(analysis.symbolFor(references[0])).not.toBe(analysis.symbolFor(references[1]));
   });
 
-  it("preserves the inner self binding and outer lexical writes", () => {
+  it("resolves recursive references and writes through the same lexical binding", () => {
     const analysis = analyze("export {}; {function helper(){helper();} helper=foreign; helper();}");
     const block = analysis.rootScope.children.find((scope) => scope.kind === "block");
     const outer = block?.symbolsByName.get("helper");
@@ -133,8 +133,8 @@ describe("explicit ESM block function bindings", () => {
     const references = namedNodes(analysis.program, "helper").filter((node) =>
       analysis.referenceFor(node),
     );
-    expect(inner).not.toBe(outer);
-    expect(analysis.symbolFor(references[0])).toBe(inner);
+    expect(inner).toBeUndefined();
+    expect(analysis.symbolFor(references[0])).toBe(outer);
     expect(analysis.symbolFor(references[1])).toBe(outer);
     expect(analysis.referenceFor(references[1])?.flag).toBe("write");
     expect(analysis.symbolFor(references[2])).toBe(outer);

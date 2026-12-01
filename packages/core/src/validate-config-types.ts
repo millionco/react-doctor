@@ -1,6 +1,7 @@
 import type {
   DiagnosticFileContext,
   DiagnosticSurface,
+  FixedIndexKeyListConfig,
   OnlyExportComponentsConfig,
   ReactDoctorConfig,
   ReactDoctorIgnoreOverride,
@@ -128,6 +129,34 @@ const validateStringArrayField = (fieldName: string, value: unknown): string[] |
       `config field "${fieldName}" contains a non-string entry (${typeof entry}); ignoring the entry.`,
     );
     return false;
+  });
+};
+
+const validateFixedIndexKeyLists = (value: unknown): FixedIndexKeyListConfig[] | undefined => {
+  if (!Array.isArray(value)) {
+    warnConfigIssue('config field "fixedIndexKeyLists" must be an array; ignoring this field.');
+    return undefined;
+  }
+  return value.flatMap((entry: unknown, index) => {
+    if (
+      isRecord(entry) &&
+      typeof entry.file === "string" &&
+      !/[:\\]/.test(entry.file) &&
+      entry.file.split("/").every((part) => part !== "" && part !== "." && part !== "..") &&
+      typeof entry.componentExport === "string" &&
+      entry.componentExport.trim().length > 0 &&
+      Array.isArray(entry.propPath) &&
+      entry.propPath.length > 0 &&
+      entry.propPath.every((part): part is string => typeof part === "string" && part.length > 0)
+    ) {
+      return [
+        { file: entry.file, componentExport: entry.componentExport, propPath: entry.propPath },
+      ];
+    }
+    warnConfigIssue(
+      `config field "fixedIndexKeyLists[${index}]" must name a project-relative file, a component export and a nonempty prop path; ignoring this entry.`,
+    );
+    return [];
   });
 };
 
@@ -361,6 +390,7 @@ export const validateConfigTypes = (config: ReactDoctorConfig): ReactDoctorConfi
       validateStringArrayField(fieldName, value),
     );
   }
+  applyFieldValidator(config, validated, "fixedIndexKeyLists", validateFixedIndexKeyLists);
   applyFieldValidator(config, validated, "ignore", validateIgnoreField);
   applyFieldValidator(config, validated, "surfaces", validateSurfacesField);
   applyFieldValidator(config, validated, "onlyExportComponents", validateOnlyExportComponentsField);

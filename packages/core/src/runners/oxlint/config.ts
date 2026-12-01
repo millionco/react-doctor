@@ -9,6 +9,7 @@ import {
 } from "oxlint-plugin-react-doctor/core";
 import type { OxlintRuleSeverity } from "oxlint-plugin-react-doctor/core";
 import type {
+  FixedIndexKeyListConfig,
   OnlyExportComponentsConfig,
   ProjectInfo,
   RuleSeverityControls,
@@ -33,6 +34,7 @@ export interface OxlintConfigOptions {
   includeTagDefaults?: boolean;
   runtimeGlobals?: ReadonlyArray<string>;
   automaticJsxRuntimeFiles?: ReadonlyArray<string>;
+  fixedIndexKeyLists?: ReadonlyArray<FixedIndexKeyListConfig>;
   unpluginAutoImportGlobalScopes?: ReadonlyArray<UnpluginAutoImportGlobalScope>;
   serverAuthFunctionNames?: ReadonlyArray<string>;
   onlyExportComponents?: OnlyExportComponentsConfig;
@@ -149,6 +151,7 @@ export const createOxlintConfig = ({
   includeTagDefaults = false,
   runtimeGlobals,
   automaticJsxRuntimeFiles,
+  fixedIndexKeyLists,
   unpluginAutoImportGlobalScopes,
   serverAuthFunctionNames,
   onlyExportComponents,
@@ -346,6 +349,9 @@ export const createOxlintConfig = ({
           : {}),
         ...(Array.isArray(automaticJsxRuntimeFiles) && automaticJsxRuntimeFiles.length > 0
           ? { automaticJsxRuntimeFiles: [...new Set(automaticJsxRuntimeFiles)].sort() }
+          : {}),
+        ...(Array.isArray(fixedIndexKeyLists) && fixedIndexKeyLists.length > 0
+          ? { fixedIndexKeyLists }
           : {}),
         ...(unpluginAutoImportGlobalScopes && unpluginAutoImportGlobalScopes.length > 0
           ? {

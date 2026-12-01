@@ -76,6 +76,29 @@ describe("validateConfigTypes", () => {
     expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining("automaticJsxRuntimeFiles"));
   });
 
+  it("keeps only well-formed fixed index key list declarations", () => {
+    const entry = {
+      file: "src/Banner.tsx",
+      componentExport: "default",
+      propPath: ["banner", "labels"],
+    };
+    const config: ReactDoctorConfig = {
+      fixedIndexKeyLists: [
+        entry,
+        { ...entry, file: "/src/Banner.tsx" },
+        { ...entry, file: "src/../Banner.tsx" },
+        { ...entry, componentExport: "" },
+        { ...entry, propPath: ["labels", 42] },
+        { ...entry, propPath: [] },
+      ] as unknown as ReactDoctorConfig["fixedIndexKeyLists"],
+    };
+    expect(validateConfigTypes(config).fixedIndexKeyLists).toEqual([entry]);
+    expect(stderrSpy).toHaveBeenCalledTimes(5);
+    expect(
+      validateConfigTypes({ fixedIndexKeyLists: {} } as ReactDoctorConfig).fixedIndexKeyLists,
+    ).toBeUndefined();
+  });
+
   it("preserves valid ignore fields", () => {
     const input: ReactDoctorConfig = {
       ignore: {

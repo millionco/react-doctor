@@ -27,6 +27,15 @@ export type BlockingLevel = "error" | "warning" | "none";
  */
 export type ScopeValue = "full" | "files" | "changed" | "lines" | "contextual";
 
+export interface FixedIndexKeyListConfig {
+  /** Exact project-relative filename using forward slashes. */
+  file: string;
+  /** Name of the component export. Use "default" for the default export. */
+  componentExport: string;
+  /** Property names from the props object to the list. */
+  propPath: string[];
+}
+
 export interface ReactDoctorIgnoreOverride {
   /** Glob patterns the override applies to (e.g. `["src/legacy/**"]`). */
   files: string[];
@@ -352,6 +361,12 @@ export interface ReactDoctorConfig {
    * explicitly read the React binding.
    */
   automaticJsxRuntimeFiles?: string[];
+  /**
+   * Lists whose length and item at each position stay fixed across every
+   * render of each mounted instance of the named component. Only applies to
+   * direct maps rendering plain spans with text and index-based positioning.
+   */
+  fixedIndexKeyLists?: FixedIndexKeyListConfig[];
   /**
    * Project-level allowlist of function names that the
    * `server-auth-actions` rule treats as an auth check at the top of

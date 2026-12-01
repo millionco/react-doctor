@@ -10,6 +10,7 @@ import { collectEffectStateWriteFacts } from "./utils/collect-effect-state-write
 import { collectRenderStateWriteFacts } from "./utils/collect-render-state-write-facts.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-repair.js";
+import { isStateHistoryAccumulation } from "./utils/is-state-history-accumulation.js";
 
 const getStateName = (stateDeclarator: EsTreeNode): string => {
   if (!isNodeOfType(stateDeclarator, "VariableDeclarator")) return "<state>";
@@ -82,7 +83,9 @@ export const noDerivedState = defineRule({
           context.filename,
         )) {
           if (
-            (!fact.isRenderKnownCopy || fact.resetsSourceState) &&
+            (!fact.isRenderKnownCopy ||
+              fact.resetsSourceState ||
+              isStateHistoryAccumulation(context, node, fact)) &&
             !isRenderKnownSelectionRepair(analysis, node, fact)
           ) {
             continue;

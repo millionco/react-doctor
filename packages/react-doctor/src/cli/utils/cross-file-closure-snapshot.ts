@@ -112,6 +112,13 @@ export const createCrossFileClosureSnapshot = (
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\")) {
         ruleIds.push("no-prop-callback-in-effect", "no-effect-chain");
       }
+      if (
+        sourceText.includes("typeof") &&
+        ((sourceText.includes("useEffect") && sourceText.includes("useState")) ||
+          sourceText.includes("\\"))
+      ) {
+        ruleIds.push("no-derived-state");
+      }
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,
         sourceText,

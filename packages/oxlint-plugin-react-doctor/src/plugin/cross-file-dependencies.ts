@@ -215,6 +215,20 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
   }
 };
 
+const collectEffectStateHistoryDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectValueHelperDependencies(input);
+  const entries = flattenImportEntries(input.staticImports);
+  const reactExports = new Set(
+    entries.filter((entry) => entry.source === "react").map((entry) => entry.exportedName),
+  );
+  if (reactExports.has("useEffect") && reactExports.has("useState")) {
+    const filename = input.absoluteFilePath;
+    hasConfiguredReactImportOverride(filename, "react");
+    hasAlternateInstalledReactProvider(filename);
+    hasStockBatchedReactDomClient(filename);
+  }
+};
+
 const collectEffectNeedsCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
   if (flattenImportEntries(input.staticImports).some((entry) => entry.source === "node:timers")) {
@@ -689,8 +703,8 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-adjust-state-on-prop-change", collectEffectValueHelperDependencies],
     ["no-set-state-after-await-in-effect", collectEffectValueHelperDependencies],
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],
-    ["no-derived-state", collectEffectValueHelperDependencies],
-    ["no-derived-state-effect", collectEffectValueHelperDependencies],
+    ["no-derived-state", collectEffectStateHistoryDependencies],
+    ["no-derived-state-effect", collectEffectStateHistoryDependencies],
     ["no-event-handler", collectEffectValueHelperDependencies],
     ["no-initialize-state", collectEffectValueHelperDependencies],
     ["no-reset-all-state-on-prop-change", collectEffectValueHelperDependencies],

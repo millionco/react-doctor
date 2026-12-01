@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { recordContentProbe, recordExistenceProbe } from "./cross-file-probe-recorder.js";
 
 const MODULE_FILE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
+const PLATFORM_MODULE_SUFFIXES = [".web", ".native", ".ios", ".android"];
 const PACKAGE_EXPORT_CONDITIONS = ["import", "default", "module", "browser", "require"];
 const PACKAGE_ENTRY_FIELDS = ["module", "main", "browser"];
 
@@ -184,12 +185,20 @@ export const resolveRelativeImportPath = (filename: string, source: string): str
 export const resolveUniqueRelativeFileImportPath = (
   filename: string,
   source: string,
+  shouldCheckPlatformCandidates = false,
 ): string | null => {
   const modulePath = path.resolve(path.dirname(filename), source);
   if (getExistingDirectoryPath(modulePath)) return null;
 
+  const candidates = new Set([modulePath, ...getModuleFilePathCandidates(modulePath)]);
+  if (shouldCheckPlatformCandidates && !MODULE_FILE_EXTENSIONS.includes(path.extname(modulePath))) {
+    for (const suffix of PLATFORM_MODULE_SUFFIXES) {
+      for (const candidate of getModuleFilePathCandidates(modulePath + suffix))
+        candidates.add(candidate);
+    }
+  }
   let resolved: string | null = null;
-  for (const candidate of new Set([modulePath, ...getModuleFilePathCandidates(modulePath)])) {
+  for (const candidate of candidates) {
     if (!getExistingFilePath(candidate)) continue;
     if (resolved !== null) return null;
     resolved = candidate;

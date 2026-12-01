@@ -513,6 +513,30 @@ export const App = ({ items }) => {
 });
 
 describe("no-side-effect-in-state-updater-function collector", () => {
+  it("records a relative consumer's own React redirect and resolver inputs", () => {
+    writeFixtureFile(
+      "src/gate/use-gate.ts",
+      'import { useEffect } from "react"; export const useGate = (ref) => useEffect(() => {}, [ref]);',
+    );
+    writeFixtureFile(
+      "src/gate/tsconfig.json",
+      '{"compilerOptions":{"baseUrl":".","paths":{"react":["./react-adapter.ts"]}}}',
+    );
+    writeFixtureFile("src/gate/react-adapter.ts", "export const useEffect = (...args) => args;");
+    const appPath = writeFixtureFile(
+      "src/App.tsx",
+      'import { useGate } from "./gate/use-gate"; export const App = () => useGate(value);',
+    );
+    const trace = collectFor(appPath, ["no-side-effect-in-state-updater-function"]);
+    expect(trace?.existencePaths.has(fixturePath("src/gate/use-gate.js"))).toBe(true);
+    expect(trace?.existencePaths.has(fixturePath("src/gate/use-gate.web.ts"))).toBe(true);
+    expect(trace?.contentPaths.has(fixturePath("src/gate/tsconfig.json"))).toBe(true);
+    expect(
+      trace?.contentPaths.has(fixturePath("src/gate/react-adapter.ts")) ||
+        trace?.existencePaths.has(fixturePath("src/gate/react-adapter.ts")),
+    ).toBe(true);
+  });
+
   it("records an imported Day.js wrapper and its alias configuration", () => {
     writeFixtureFile("jsconfig.json", `{ "compilerOptions": { "baseUrl": "src" } }\n`);
     writeFixtureFile("src/utils/dayjs.ts", `import dayjs from "dayjs"; export default dayjs;\n`);

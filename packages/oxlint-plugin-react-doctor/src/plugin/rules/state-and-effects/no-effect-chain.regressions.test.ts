@@ -100,6 +100,89 @@ const buildReaderFrameCollisionFixture = (
 }`;
 
 describe("no-effect-chain — regressions", () => {
+  describe("string enum state transitions", () => {
+    const runEnumChain = (
+      enumCode: string,
+      finishValue = "Phase.Finished",
+      extraWrite = "",
+    ): Array<string | undefined> => {
+      const source = `import { useEffect, useState } from "react";
+${enumCode}
+function TaskProgress({ complete, rerun }) {
+  const [phase, setPhase] = useState<Phase>(Phase.Review);
+  useEffect(() => { // finish
+    if (complete) setPhase(${finishValue});
+    ${extraWrite}
+  }, [complete, phase, rerun]);
+  useEffect(() => { // advance
+    if (phase === Phase.Review || phase === Phase.Running) setPhase(Phase.Running);
+  }, [phase]);
+  return phase;
+}`;
+      const lines = source.split("\n");
+      const result = runRule(noEffectChain, source, { includeLocations: true });
+      expect(result.parseErrors).toEqual([]);
+      return result.diagnostics.map(({ line }) => lines[(line ?? 0) - 1]?.trim());
+    };
+
+    const localEnum =
+      'enum Phase { Review = "review", Running = "running", Finished = "finished" }';
+    const writer = "useEffect(() => { // finish";
+    const reader = "useEffect(() => { // advance";
+
+    it.each(["Phase.Finished", 'Phase["Finished"]'])(
+      "clears the reader warning when the writer uses %s",
+      (finishValue) => {
+        expect(runEnumChain(localEnum, finishValue)).toEqual([writer]);
+      },
+    );
+
+    it.each([
+      ["duplicate string values", localEnum.replace('"finished"', '"running"')],
+      ["an implicit numeric member", localEnum.replace('Review = "review"', "Review")],
+      ["a merged enum declaration", `${localEnum}\nenum Phase { Other = "other" }`],
+      ["a merged namespace", `${localEnum}\nnamespace Phase { export const other = "other"; }`],
+      ["an ambient enum", `declare ${localEnum}`],
+      ["a directly exported enum", `export ${localEnum}`],
+      ["an enum exported under an alias", `${localEnum}\nexport { Phase as TaskPhase };`],
+      ["a property write", `${localEnum}\n(Phase as any).Running = Phase.Finished;`],
+      ["an object alias", `${localEnum}\nconst other = Phase; consume(other);`],
+      [
+        "an assignment target in a pattern",
+        `${localEnum}\n({ value: Phase.Running } = getMode());`,
+      ],
+      ["an assignment target in a loop", `${localEnum}\nfor (Phase.Running of getModes()) {}`],
+      ["a deleted member", `${localEnum}\ndelete (Phase as any).Running;`],
+      ["a read of an inherited member", `${localEnum}\nPhase.valueOf();`],
+      ["a member read with optional chaining", `${localEnum}\nvoid Phase?.Running;`],
+      [
+        "a prototype accessor during initialization",
+        `Object.defineProperty(Object.getPrototypeOf({}), "Finished", { set() {}, get() { return "running"; } });\n${localEnum}`,
+      ],
+      ["an unknown property name", `${localEnum}\nPhase[getPhaseKey()];`],
+      [
+        "another enum initializer that receives the object",
+        `${localEnum}\nenum Series { First = remember(Phase) }`,
+      ],
+    ])("keeps both warnings for %s", (_, enumCode) => {
+      expect(runEnumChain(enumCode)).toEqual([reader, writer]);
+    });
+
+    it("keeps both warnings when Boolean has been replaced", () => {
+      expect(
+        runEnumChain(
+          `${localEnum}\nglobalThis.Boolean = () => false;`,
+          "Boolean(Phase.Finished) ? Phase.Finished : Phase.Review",
+        ),
+      ).toEqual([reader, writer]);
+    });
+
+    it("keeps both warnings when another write reaches the second effect", () => {
+      expect(
+        runEnumChain(localEnum, "Phase.Finished", "if (rerun) setPhase(Phase.Review);"),
+      ).toEqual([reader, writer]);
+    });
+  });
   const buildChain = (cleanup: string): string => `import { useEffect, useState } from "react";
     const Example = ({ source }) => {
       const [step, setStep] = useState(0);

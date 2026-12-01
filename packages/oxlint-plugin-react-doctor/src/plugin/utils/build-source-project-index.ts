@@ -10,6 +10,7 @@ import { isTestlikeFilename } from "./is-testlike-filename.js";
 import { normalizeFilename } from "./normalize-filename.js";
 import { parseSourceFile, parseSourceText } from "./parse-source-file.js";
 import { CROSS_FILE_PARSE_MAX_BYTES } from "../constants/thresholds.js";
+import { parseAstroSourceFile } from "./parse-astro-source-file.js";
 import { resolveModulePath } from "./resolve-module-path.js";
 import { walkAst } from "./walk-ast.js";
 
@@ -57,12 +58,17 @@ export interface SourceProjectIndexInput {
     source: string,
     modulesByFilePath: ReadonlyMap<string, SourceProjectModule>,
   ) => string | null;
+  readonly includeAstroSources?: boolean;
+  readonly maximumSourceFiles?: number;
 }
 
 const SOURCE_PROJECT_FILE_PATTERN = /\.[cm]?[jt]sx?$/i;
 const SOURCE_PROJECT_DECLARATION_FILE_PATTERN = /\.d\.[cm]?[jt]s$/i;
 const SOURCE_PROJECT_MDX_FILE_PATTERN = /\.mdx$/i;
 const SOURCE_PROJECT_HTML_FILE_PATTERN = /\.html?$/i;
+const SOURCE_PROJECT_ASTRO_FILE_PATTERN = /\.astro$/i;
+export const SOURCE_PROJECT_BUILD_CONFIG_PATTERN =
+  /(?:^|\/)(?:astro|babel|next|nuxt|rollup|rspack|vite|webpack)\.config\.[cm]?[jt]s$/;
 const SOURCE_PROJECT_IGNORED_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
   ".angular",
   ".astro",
@@ -100,6 +106,8 @@ const listProductionSourceFiles = (
   includeOutputFoldersUnder: string | undefined,
   bounds: SourceProjectBounds | undefined,
   includeNonProductionFiles: boolean,
+  includeAstroSources: boolean,
+  maximumSourceFiles: number | undefined,
 ): {
   sourceFilePaths: ReadonlyArray<string>;
   htmlFilePaths: ReadonlyArray<string>;
@@ -148,7 +156,10 @@ const listProductionSourceFiles = (
       }
       if (
         !entry.isFile() ||
-        (!includeTestlikeSources && !includeNonProductionFiles && isTestlikeFilename(absolutePath))
+        (!includeTestlikeSources &&
+          !includeNonProductionFiles &&
+          isTestlikeFilename(absolutePath) &&
+          !(includeAstroSources && SOURCE_PROJECT_BUILD_CONFIG_PATTERN.test(entry.name)))
       )
         continue;
       if (SOURCE_PROJECT_MDX_FILE_PATTERN.test(entry.name)) {
@@ -159,7 +170,11 @@ const listProductionSourceFiles = (
         htmlFilePaths.push(normalizeFilename(absolutePath));
         continue;
       }
-      if (!SOURCE_PROJECT_FILE_PATTERN.test(entry.name)) continue;
+      if (
+        !SOURCE_PROJECT_FILE_PATTERN.test(entry.name) &&
+        !(includeAstroSources && SOURCE_PROJECT_ASTRO_FILE_PATTERN.test(entry.name))
+      )
+        continue;
       if (SOURCE_PROJECT_DECLARATION_FILE_PATTERN.test(entry.name)) continue;
       if (bounds) {
         if (sourceFilePaths.length >= bounds.maximumFiles) return null;
@@ -173,6 +188,8 @@ const listProductionSourceFiles = (
         if (fileSize > CROSS_FILE_PARSE_MAX_BYTES || totalBytes > bounds.maximumBytes) return null;
       }
       sourceFilePaths.push(normalizeFilename(absolutePath));
+      if (maximumSourceFiles !== undefined && sourceFilePaths.length > maximumSourceFiles)
+        return null;
     }
   }
 
@@ -278,6 +295,8 @@ export const buildSourceProjectIndex = ({
   includeTestlikeSources = false,
   javascriptAllowsJsx = false,
   includeOutputFoldersUnder,
+  includeAstroSources = false,
+  maximumSourceFiles,
   fresh = false,
   allowJsxInJs = false,
   includeNonProductionFiles = false,
@@ -300,6 +319,8 @@ export const buildSourceProjectIndex = ({
     includeOutputFoldersUnder,
     bounds,
     includeNonProductionFiles,
+    includeAstroSources,
+    maximumSourceFiles,
   );
   if (!productionSourceFiles) return null;
   if (
@@ -335,14 +356,11 @@ export const buildSourceProjectIndex = ({
         return null;
       }
     }
-    const parsedProgram =
-      sourceText === undefined
+    const parsedProgram = SOURCE_PROJECT_ASTRO_FILE_PATTERN.test(filePath)
+      ? parseAstroSourceFile(filePath)
+      : sourceText === undefined
         ? parseSourceFile(filePath, language)
-        : parseSourceText({
-            filename: filePath,
-            sourceText,
-            language,
-          });
+        : parseSourceText({ filename: filePath, sourceText, language });
     if (!parsedProgram || !isNodeOfType(parsedProgram, "Program")) return null;
     modulesByFilePath.set(filePath, {
       filePath,

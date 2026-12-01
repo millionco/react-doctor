@@ -600,12 +600,17 @@ const isNeverRejectingPromiseCombinatorCall = (
   scopes?: ScopeAnalysis,
 ): boolean => {
   const methodName = getPromiseCombinatorMethodName(callNode, scopes);
-  if (methodName === "allSettled") {
+  const callee = stripParenExpression(callNode.callee);
+  const isComputedAllSettled =
+    isNodeOfType(callee, "MemberExpression") &&
+    callee.computed &&
+    getStaticPropertyName(callee) === "allSettled";
+  if (methodName === "allSettled" || isComputedAllSettled) {
     const argument = callNode.arguments[0] ? stripParenExpression(callNode.arguments[0]) : null;
     if (!argument) return false;
     if (isNodeOfType(argument, "ArrayExpression")) {
       return (
-        isAllSettledArrayExpressionEvaluationSafe(argument, scopes) ||
+        (!isComputedAllSettled && isAllSettledArrayExpressionEvaluationSafe(argument, scopes)) ||
         Boolean(
           scopes &&
           !callNode.optional &&
@@ -618,6 +623,7 @@ const isNeverRejectingPromiseCombinatorCall = (
         )
       );
     }
+    if (isComputedAllSettled) return false;
     if (isProvenLocalArrayBinding(argument, scopes)) return true;
     if (isProvenNonThrowingArrayFactoryCall(argument, depth, scopes)) return true;
     if (isNodeOfType(argument, "Literal")) return typeof argument.value === "string";

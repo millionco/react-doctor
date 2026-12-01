@@ -1,0 +1,28 @@
+// rule: no-loading-flag-reset-outside-finally
+// weakness: private generation cancellation
+// source: authored regression
+// verdict: fail
+
+import { useEffect, useState } from "react";
+
+export const Loader = ({ run }: { run: () => Promise<string> }) => {
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      setLoading(true);
+      try {
+        await run();
+        if (cancelled) return;
+        setLoading(false);
+      } catch {
+        if (cancelled) return;
+        setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [run]);
+  return <output>{loading ? "Loading" : "Ready"}</output>;
+};

@@ -45,20 +45,17 @@ const isBooleanSetterCall = (call: EsTreeNodeOfType<"CallExpression">, value: bo
   );
 };
 
-export const isLocallyCancelledLoadingFinalizer = (
+const isDirectLoadingTry = (
   request: EsTreeNode,
   loadingStart: EsTreeNode,
-  reset: EsTreeNode,
   protectedTry: EsTreeNodeOfType<"TryStatement">,
-  scopes: ScopeAnalysis,
-): boolean => {
+): request is EsTreeNodeOfType<"ArrowFunctionExpression"> => {
   if (
     !isNodeOfType(request, "ArrowFunctionExpression") ||
     !request.async ||
     request.params.length !== 0 ||
     !isNodeOfType(request.body, "BlockStatement") ||
-    !isNodeOfType(loadingStart, "CallExpression") ||
-    !isNodeOfType(reset, "CallExpression")
+    !isNodeOfType(loadingStart, "CallExpression")
   ) {
     return false;
   }
@@ -68,36 +65,21 @@ export const isLocallyCancelledLoadingFinalizer = (
     !isNodeOfType(startStatement, "ExpressionStatement") ||
     stripParenExpression(startStatement.expression) !== loadingStart ||
     tryStatement !== protectedTry ||
-    !isBooleanSetterCall(loadingStart, true) ||
-    !isBooleanSetterCall(reset, false)
+    !isBooleanSetterCall(loadingStart, true)
   ) {
     return false;
   }
 
-  const guard = protectedTry.finalizer?.body[0];
-  if (
-    protectedTry.finalizer?.body.length !== 1 ||
-    !isNodeOfType(guard, "IfStatement") ||
-    guard.alternate
-  ) {
-    return false;
-  }
-  const resetStatement = isNodeOfType(guard.consequent, "BlockStatement")
-    ? guard.consequent.body.length === 1
-      ? guard.consequent.body[0]
-      : null
-    : guard.consequent;
-  const test = stripParenExpression(guard.test);
-  if (
-    !isNodeOfType(test, "UnaryExpression") ||
-    test.operator !== "!" ||
-    !isNodeOfType(test.argument, "Identifier") ||
-    !isNodeOfType(resetStatement, "ExpressionStatement") ||
-    stripParenExpression(resetStatement.expression) !== reset
-  ) {
-    return false;
-  }
+  return true;
+};
 
+const hasUnconditionalLoadingGeneration = (
+  request: EsTreeNodeOfType<"ArrowFunctionExpression">,
+  loadingStart: EsTreeNodeOfType<"CallExpression">,
+  cancellationTests: ReadonlyArray<EsTreeNode>,
+  resets: ReadonlyArray<EsTreeNodeOfType<"CallExpression">>,
+  scopes: ScopeAnalysis,
+): boolean => {
   const requestRoot = findTransparentExpressionRoot(request);
   const launch = requestRoot.parent;
   if (
@@ -177,23 +159,25 @@ export const isLocallyCancelledLoadingFinalizer = (
   const program = scopes.rootScope.node;
   const cancelled = scopes.symbolFor(marker.id);
   const setter = scopes.symbolFor(loadingStart.callee);
+  const cancellationIdentifiers = new Set(cancellationTests);
   if (
     !cancelled ||
     !setter ||
     setter.kind !== "const" ||
-    scopes.symbolFor(test.argument) !== cancelled ||
+    cancellationTests.some((test) => scopes.symbolFor(test) !== cancelled) ||
     scopes.symbolFor(retirement.left) !== cancelled ||
-    scopes.symbolFor(reset.callee) !== setter ||
+    resets.some((reset) => scopes.symbolFor(reset.callee) !== setter) ||
     !hasCompleteSymbolReferences(cancelled, program, scopes) ||
     !hasCompleteSymbolReferences(setter, program, scopes) ||
-    cancelled.references.length !== 2 ||
+    cancelled.references.length !== cancellationTests.length + 1 ||
     !cancelled.references.every(
-      ({ identifier }) => identifier === test.argument || identifier === retirement.left,
+      ({ identifier }) => cancellationIdentifiers.has(identifier) || identifier === retirement.left,
     ) ||
-    setter.references.length !== 2 ||
+    setter.references.length !== resets.length + 1 ||
     !setter.references.every(
       ({ identifier, flag }) =>
-        flag === "read" && (identifier === loadingStart.callee || identifier === reset.callee),
+        flag === "read" &&
+        (identifier === loadingStart.callee || resets.some((reset) => identifier === reset.callee)),
     )
   ) {
     return false;
@@ -228,4 +212,119 @@ export const isLocallyCancelledLoadingFinalizer = (
     }
   });
   return !hasDirectEval;
+};
+
+export const isLocallyCancelledLoadingFinalizer = (
+  request: EsTreeNode,
+  loadingStart: EsTreeNode,
+  reset: EsTreeNode,
+  protectedTry: EsTreeNodeOfType<"TryStatement">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(loadingStart, "CallExpression") ||
+    !isNodeOfType(reset, "CallExpression") ||
+    !isBooleanSetterCall(reset, false) ||
+    !isDirectLoadingTry(request, loadingStart, protectedTry)
+  ) {
+    return false;
+  }
+  const guard = protectedTry.finalizer?.body[0];
+  if (
+    protectedTry.finalizer?.body.length !== 1 ||
+    !isNodeOfType(guard, "IfStatement") ||
+    guard.alternate
+  ) {
+    return false;
+  }
+  const resetStatement = isNodeOfType(guard.consequent, "BlockStatement")
+    ? guard.consequent.body.length === 1
+      ? guard.consequent.body[0]
+      : null
+    : guard.consequent;
+  const test = stripParenExpression(guard.test);
+  if (
+    !isNodeOfType(test, "UnaryExpression") ||
+    test.operator !== "!" ||
+    !isNodeOfType(test.argument, "Identifier") ||
+    !isNodeOfType(resetStatement, "ExpressionStatement") ||
+    stripParenExpression(resetStatement.expression) !== reset
+  ) {
+    return false;
+  }
+
+  return hasUnconditionalLoadingGeneration(request, loadingStart, [test.argument], [reset], scopes);
+};
+
+const readCancelledReset = (
+  guard: EsTreeNode,
+  statement: EsTreeNode,
+): { test: EsTreeNode; reset: EsTreeNodeOfType<"CallExpression"> } | null => {
+  if (!isNodeOfType(guard, "IfStatement") || guard.alternate) return null;
+  const test = stripParenExpression(guard.test);
+  const earlyReturn = isNodeOfType(guard.consequent, "BlockStatement")
+    ? guard.consequent.body.length === 1
+      ? guard.consequent.body[0]
+      : null
+    : guard.consequent;
+  if (
+    !isNodeOfType(test, "Identifier") ||
+    !isNodeOfType(earlyReturn, "ReturnStatement") ||
+    earlyReturn.argument ||
+    !isNodeOfType(statement, "ExpressionStatement")
+  ) {
+    return null;
+  }
+  const reset = stripParenExpression(statement.expression);
+  return isNodeOfType(reset, "CallExpression") && isBooleanSetterCall(reset, false)
+    ? { test, reset }
+    : null;
+};
+
+export const isLocallyCancelledMirroredLoadingReset = (
+  request: EsTreeNode,
+  loadingStart: EsTreeNode,
+  awaitNode: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(request, "ArrowFunctionExpression") ||
+    !isNodeOfType(request.body, "BlockStatement") ||
+    !isNodeOfType(loadingStart, "CallExpression")
+  ) {
+    return false;
+  }
+  const protectedTry = request.body.body[1];
+  if (
+    !isNodeOfType(protectedTry, "TryStatement") ||
+    protectedTry.finalizer ||
+    !protectedTry.handler ||
+    (protectedTry.handler.param && !isNodeOfType(protectedTry.handler.param, "Identifier")) ||
+    !isDirectLoadingTry(request, loadingStart, protectedTry)
+  ) {
+    return false;
+  }
+  const success = protectedTry.block.body;
+  const failure = protectedTry.handler.body.body;
+  if (
+    success.length !== 3 ||
+    failure.length !== 2 ||
+    !isNodeOfType(success[0], "ExpressionStatement") ||
+    stripParenExpression(success[0].expression) !== awaitNode
+  ) {
+    return false;
+  }
+  const onSuccess = readCancelledReset(success[1], success[2]);
+  const onFailure = readCancelledReset(failure[0], failure[1]);
+  return Boolean(
+    onSuccess &&
+    onFailure &&
+    hasUnconditionalLoadingGeneration(
+      request,
+      loadingStart,
+      [onSuccess.test, onFailure.test],
+      [onSuccess.reset, onFailure.reset],
+      scopes,
+    ),
+  );
 };

@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { FAST_REFRESH_CONFIG_FILENAMES } from "../constants/fast-refresh.js";
+import {
+  FAST_REFRESH_CONFIG_FILENAMES,
+  REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+  RUNTIME_BUILD_CONFIG_FILENAMES,
+} from "../constants/fast-refresh.js";
 import { CROSS_FILE_PARSE_MAX_BYTES } from "../constants/thresholds.js";
 import { recordContentProbe, recordExistenceProbe } from "./cross-file-probe-recorder.js";
 import {
@@ -12,6 +16,12 @@ import { hasConfiguredTsconfigImportResolution } from "./resolve-tsconfig-alias.
 const VITE_CONFIG_FILENAMES = FAST_REFRESH_CONFIG_FILENAMES.filter((name) =>
   name.startsWith("vite."),
 );
+const REACT_RUNTIME_CONFIG_FILENAMES = [
+  ...RUNTIME_BUILD_CONFIG_FILENAMES,
+  ...REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
+];
+const RUNTIME_BUILD_CONFIG_SCRIPT =
+  /\b(?:rollup|webpack|rspack|rsbuild)\b[^\r\n]*\s(?:--config|-c)(?:\s|=|$)/;
 const REACT_REPLACEMENT_SPECIFIER =
   /^(?:[a-z][a-z\d+.-]*:|(?:\.{1,2})?[/\\]|[\w.-]+\/[\w.-]+(?:#|$))/i;
 const VITE_CONFIG_SCRIPT = /\bvite\b[^\r\n]*\s(?:--config|-c)(?:\s|=)/;
@@ -38,7 +48,7 @@ const hasWorkspaceOverrides = (directory: string): boolean => {
   }
 };
 
-const hasManifestOverride = (directory: string): boolean => {
+const hasManifestOverride = (directory: string, checkRuntime: boolean): boolean => {
   const manifest = readPackageManifest(directory);
   const pnpm = manifest?.pnpm;
   const dependencies = [
@@ -48,6 +58,7 @@ const hasManifestOverride = (directory: string): boolean => {
     manifest?.peerDependencies,
   ];
   return (
+    (checkRuntime && manifest?.name === "react" && manifest.exports !== undefined) ||
     [manifest?.browser, manifest?.overrides, manifest?.resolutions].some(isNonemptyMap) ||
     (typeof pnpm === "object" &&
       pnpm !== null &&
@@ -58,23 +69,31 @@ const hasManifestOverride = (directory: string): boolean => {
       return typeof react === "string" && REACT_REPLACEMENT_SPECIFIER.test(react.trim());
     }) ||
     Object.values(manifest?.scripts ?? {}).some(
-      (script) => typeof script === "string" && VITE_CONFIG_SCRIPT.test(script),
+      (script) =>
+        typeof script === "string" &&
+        (VITE_CONFIG_SCRIPT.test(script) ||
+          (checkRuntime && RUNTIME_BUILD_CONFIG_SCRIPT.test(script))),
     )
   );
 };
 
-export const hasConfiguredReactImportOverride = (filename: string | undefined): boolean => {
+export const hasConfiguredReactImportOverride = (
+  filename: string | undefined,
+  source?: "react",
+): boolean => {
   if (!filename || !path.isAbsolute(filename)) return false;
   const packageDirectory = findNearestPackageDirectory(filename);
   if (!packageDirectory) return false;
   // HACK: a Vite config may replace React through its resolver without changing the import.
-  let directory = packageDirectory;
+  const checkRuntime = source === "react";
+  const configFilenames = checkRuntime ? REACT_RUNTIME_CONFIG_FILENAMES : VITE_CONFIG_FILENAMES;
+  let directory = checkRuntime ? path.dirname(filename) : packageDirectory;
   while (true) {
     if (
       hasConfiguredTsconfigImportResolution(directory, "react") ||
-      hasManifestOverride(directory) ||
+      hasManifestOverride(directory, checkRuntime) ||
       hasWorkspaceOverrides(directory) ||
-      VITE_CONFIG_FILENAMES.some((name) => {
+      configFilenames.some((name) => {
         const configPath = path.join(directory, name);
         recordExistenceProbe(configPath);
         return fs.existsSync(configPath);

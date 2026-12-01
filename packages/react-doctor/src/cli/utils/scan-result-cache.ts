@@ -27,6 +27,7 @@ import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-st
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
 import { resolveMirroredLoadingProviderStamp } from "./resolve-mirrored-loading-provider-stamp.js";
 import { decodeCachedScanPayload, type CachedScanPayload } from "./scan-result-cache-payload.js";
+import { shouldBypassNamedViteScanResultCache } from "./should-bypass-named-vite-scan-result-cache.js";
 import type { ResolvedInspectOptions } from "../../inspect-options.js";
 
 export { shouldStoreScanPayload } from "./scan-result-cache-payload.js";
@@ -449,6 +450,7 @@ export const buildScanResultCacheKey = async (
 ): Promise<string | null> => {
   if (isCacheGloballyDisabled() || input.options.baselineReport) return null;
   if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;
+  if (shouldBypassNamedViteScanResultCache(input.projectDirectory, input.options.lint)) return null;
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(
     input.projectDirectory,

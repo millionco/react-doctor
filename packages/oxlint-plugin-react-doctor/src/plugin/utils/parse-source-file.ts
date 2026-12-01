@@ -71,6 +71,7 @@ export interface ParseSourceTextInput {
   readonly sourceText: string;
   readonly shouldAttachParentReferences?: boolean;
   readonly language?: ReturnType<typeof resolveLang>;
+  readonly readModule?: (module: ReturnType<typeof parseSync>["module"]) => void;
 }
 
 export const parseSourceText = ({
@@ -78,6 +79,7 @@ export const parseSourceText = ({
   sourceText,
   shouldAttachParentReferences = true,
   language,
+  readModule,
 }: ParseSourceTextInput): EsTreeNode | null => {
   try {
     const result = parseCrossFileSource(filename, sourceText, language);
@@ -85,6 +87,7 @@ export const parseSourceText = ({
     if (hasFatalError) return null;
     const parsedProgram = result.program as unknown as EsTreeNode;
     if (shouldAttachParentReferences) attachParentReferences(parsedProgram);
+    readModule?.(result.module);
     return parsedProgram;
   } catch {
     return null;

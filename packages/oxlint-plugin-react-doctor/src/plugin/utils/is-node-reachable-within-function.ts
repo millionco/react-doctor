@@ -9,6 +9,7 @@ const readLiteralTruthiness = (node: EsTreeNode): boolean | null => {
 
 export interface NodeReachabilityOptions {
   readonly evaluatePrimitiveLiteralTruthiness?: boolean;
+  readonly boundary?: EsTreeNode;
 }
 
 export const isInsideStaticallyUnreachableBranch = (
@@ -17,7 +18,7 @@ export const isInsideStaticallyUnreachableBranch = (
 ): boolean => {
   let child = node;
   let parent = node.parent;
-  while (parent) {
+  while (parent && parent !== options.boundary) {
     if (
       (isNodeOfType(parent, "IfStatement") || isNodeOfType(parent, "ConditionalExpression")) &&
       isNodeOfType(parent.test, "Literal")

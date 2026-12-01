@@ -100,6 +100,8 @@ import { getFunctionBindingIdentifier } from "../../utils/get-function-binding-n
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getImportedName } from "../../utils/get-imported-name.js";
 import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
+import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
+import { isDirectNamedReactApiCall } from "../../utils/is-direct-named-react-api-call.js";
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
 import { getNodeEndIndex } from "../../utils/get-node-end-index.js";
@@ -8342,63 +8344,6 @@ const getPrivateNativeObserverCalls = (
   return calls;
 };
 
-const isDirectNamedReactApiCall = (
-  call: EsTreeNode,
-  api: string | ReadonlySet<string>,
-  context: RuleContext,
-): boolean => {
-  if (
-    !isNodeOfType(call, "CallExpression") ||
-    call.optional ||
-    !isNodeOfType(call.callee, "Identifier") ||
-    !isNodeOfType(context.scopes.symbolFor(call.callee)?.declarationNode, "ImportSpecifier")
-  )
-    return false;
-  const imported = resolveImportedApiReference(call.callee, context.scopes);
-  return (
-    imported?.source === "react" &&
-    imported.importedName !== null &&
-    (typeof api === "string" ? imported.importedName === api : api.has(imported.importedName))
-  );
-};
-
-const hasClosedObserverReactImports = (context: RuleContext): boolean => {
-  let closed = true;
-  walkAst(context.scopes.rootScope.node, (node) => {
-    if (!closed) return false;
-    if (isNodeOfType(node, "ImportDeclaration") && node.importKind !== "type") {
-      closed =
-        node.source.value === "react" &&
-        node.specifiers.length > 0 &&
-        node.specifiers.every(
-          (specifier) =>
-            isNodeOfType(specifier, "ImportSpecifier") && getImportedName(specifier) !== "default",
-        );
-    } else if (
-      isNodeOfType(node, "ImportExpression") ||
-      (isNodeOfType(node, "TSImportEqualsDeclaration") && node.importKind !== "type") ||
-      ((isNodeOfType(node, "ExportNamedDeclaration") ||
-        isNodeOfType(node, "ExportAllDeclaration")) &&
-        node.exportKind !== "type" &&
-        node.source !== null &&
-        node.source !== undefined)
-    ) {
-      closed = false;
-    } else if (
-      isNodeOfType(node, "Identifier") &&
-      (node.name === "require" ||
-        node.name === "module" ||
-        node.name === "exports" ||
-        node.name === "eval" ||
-        node.name === "Function") &&
-      context.scopes.isGlobalReference(node)
-    ) {
-      closed = false;
-    }
-  });
-  return closed;
-};
-
 const isObserverAttributeLiteral = (expression: EsTreeNode): boolean => {
   const value = stripParenExpression(expression);
   return (
@@ -8658,9 +8603,9 @@ const hasOwnedMutationObserverInvocation = (
     if (
       !isNodeOfType(effectCall, "CallExpression") ||
       effectCall.arguments[0] !== effectArgument ||
-      !isDirectNamedReactApiCall(effectCall, CLEANUP_EFFECT_HOOK_NAMES, context) ||
-      !isDirectNamedReactApiCall(observation.refInitializer, "useRef", context) ||
-      !hasClosedObserverReactImports(context) ||
+      !isDirectNamedReactApiCall(effectCall, CLEANUP_EFFECT_HOOK_NAMES, context.scopes) ||
+      !isDirectNamedReactApiCall(observation.refInitializer, "useRef", context.scopes) ||
+      !hasClosedReactValueImports(context.scopes) ||
       hasConfiguredReactJsxOverride(context.filename)
     )
       return false;
@@ -8668,7 +8613,7 @@ const hasOwnedMutationObserverInvocation = (
       const resizeCallback = resolveStableValue(resizeObserver.arguments[0], context);
       if (
         isNodeOfType(resizeCallback, "CallExpression") &&
-        !isDirectNamedReactApiCall(resizeCallback, "useCallback", context)
+        !isDirectNamedReactApiCall(resizeCallback, "useCallback", context.scopes)
       )
         return false;
     }

@@ -493,6 +493,8 @@ export const buildScanResultCacheKey = async (
   ) {
     return null;
   }
+  if (input.options.lint && fs.existsSync(path.join(input.projectDirectory, "tsup.config.ts")))
+    return null;
   if (shouldBypassNamedViteScanResultCache(input.projectDirectory, input.options.lint)) return null;
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(

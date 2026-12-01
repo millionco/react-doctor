@@ -7,12 +7,27 @@ import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
 import { getResolvedStaticPropertyName } from "./get-resolved-static-property-name.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
+import { getSymbolMutationInspector } from "./get-symbol-mutation-inspector.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 import { walkAst } from "./walk-ast.js";
 
 const GLOBAL_TIMER_RECEIVER_NAMES = new Set(["globalThis", "global", "self", "window"]);
+const OPAQUE_GLOBAL_TIMER_RECEIVER_NAMES = new Set([
+  "frames",
+  "top",
+  "parent",
+  "Window",
+  "WindowProxy",
+]);
+const OPAQUE_TIMER_REALM_PROPERTY_NAMES = new Set([
+  "contentWindow",
+  "defaultView",
+  "frames",
+  "parent",
+  "top",
+]);
 const NATIVE_TIMER_API_NAMES = new Set([
   ...TIMER_CALLEE_NAMES_REQUIRING_CLEANUP,
   ...TIMER_CLEANUP_CALLEE_NAMES,
@@ -26,20 +41,34 @@ interface DirectGlobalTimerCall {
 const closedGlobalTimerUsesByScope = new WeakMap<ScopeAnalysis, boolean>();
 
 const hasOpaqueTimerRealmAccess = (scopes: ScopeAnalysis): boolean => {
+  const mutations = getSymbolMutationInspector(scopes);
   let hasOpaqueAccess = false;
   walkAst(scopes.rootScope.node, (node) => {
     if (hasOpaqueAccess) return false;
+    if (isNodeOfType(node, "CallExpression")) {
+      const target = node.arguments[0];
+      if (!target) return;
+      const propertyNames = mutations.getMutationPropertyNames(target);
+      hasOpaqueAccess =
+        propertyNames === null ||
+        (propertyNames !== undefined &&
+          [...propertyNames].some(
+            (name) => GLOBAL_TIMER_RECEIVER_NAMES.has(name) || NATIVE_TIMER_API_NAMES.has(name),
+          ));
+      return;
+    }
     if (isNodeOfType(node, "Property") && isNodeOfType(node.parent, "ObjectPattern")) {
-      if (getResolvedStaticPropertyName(node, scopes) === "defaultView") hasOpaqueAccess = true;
+      const property = getResolvedStaticPropertyName(node, scopes);
+      if (property !== null && OPAQUE_TIMER_REALM_PROPERTY_NAMES.has(property))
+        hasOpaqueAccess = true;
       return;
     }
     if (!isNodeOfType(node, "MemberExpression")) return;
     const propertyName = getResolvedStaticPropertyName(node, scopes);
     if (
-      propertyName === "defaultView" ||
-      (propertyName !== null &&
-        NATIVE_TIMER_API_NAMES.has(propertyName) &&
-        isWithinAssignmentTarget(node))
+      propertyName !== null &&
+      (OPAQUE_TIMER_REALM_PROPERTY_NAMES.has(propertyName) ||
+        (NATIVE_TIMER_API_NAMES.has(propertyName) && isWithinAssignmentTarget(node)))
     ) {
       hasOpaqueAccess = true;
     }
@@ -67,6 +96,7 @@ const hasOnlyDirectGlobalTimerUses = (scopes: ScopeAnalysis): boolean => {
         return false;
       }
       if (resolvedSymbol) continue;
+      if (OPAQUE_GLOBAL_TIMER_RECEIVER_NAMES.has(identifier.name)) return false;
       if (identifier.name === "document") {
         const member = expression.parent;
         if (

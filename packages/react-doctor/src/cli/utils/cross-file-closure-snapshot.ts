@@ -94,7 +94,14 @@ export const createCrossFileClosureSnapshot = (
       if (bytes === null) return null;
       const sourceText = bytes.toString("utf8");
       const ruleIds: string[] = [];
-      if (mayUseReactStateProvider(sourceText)) ruleIds.push("effect-needs-cleanup");
+      if (
+        mayUseReactStateProvider(sourceText) ||
+        sourceText.includes("node:timers") ||
+        (sourceText.includes("class") && sourceText.includes("watch")) ||
+        sourceText.includes("\\")
+      ) {
+        ruleIds.push("effect-needs-cleanup");
+      }
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
         ruleIds.push("no-prop-callback-in-effect");
       if (ruleIds.length === 0) continue;

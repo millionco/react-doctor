@@ -286,6 +286,10 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
 
 const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
+  const imports = flattenImportEntries(input.staticImports);
+  if (imports.some((entry) => entry.source === "node:timers")) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "node:timers");
+  }
   const usesReactEffect = flattenImportEntries(input.staticImports).some(
     ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
   );
@@ -372,6 +376,13 @@ const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) =>
   collectEffectInputProviderDependencies(input);
   if (flattenImportEntries(input.staticImports).some((entry) => entry.source === "twilio-video")) {
     hasSupportedTwilioVideoSnapshotApi(input.absoluteFilePath);
+  }
+  if (
+    input.sourceText.includes("class") &&
+    (input.sourceText.includes("watch") || input.sourceText.includes("\\")) &&
+    imports.some((entry) => entry.source === "react")
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
   }
 };
 

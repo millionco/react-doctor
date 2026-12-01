@@ -31,6 +31,7 @@ import { getSingleReturnExpression } from "../../utils/get-single-return-express
 import { hasGlobalIdentifierWriteBefore } from "../../utils/has-global-identifier-write-before.js";
 import { hasRuntimeValueBinding } from "../../utils/has-runtime-value-binding.js";
 import { NATIVE_INTERVAL_OBSERVER_CONSTRUCTION_COUNT } from "./utils/native-interval-observer/constants.js";
+import { hasClosedExternalStoreDisposer } from "./utils/has-closed-external-store-disposer.js";
 import { resolveClosedLocalWatchMethod } from "./utils/resolve-closed-local-watch-method.js";
 import { hasReturnedMotionScrollDisposer } from "./utils/has-returned-motion-scroll-disposer.js";
 import {
@@ -16068,7 +16069,11 @@ const findRetainedFunctionLeak = (
     );
   const hasReleaseForUsage = (usage: SubscribeLikeUsage): boolean => {
     if (isExternalStoreSubscribeFunction) {
-      return effectHasCleanupForUsage(retainedFunction, usage, context);
+      return (
+        effectHasCleanupForUsage(retainedFunction, usage, context) ||
+        (usage.kind === "subscribe" &&
+          hasClosedExternalStoreDisposer(retainedFunction, usage.node, context))
+      );
     }
     if (
       hasShimStoreOwner &&

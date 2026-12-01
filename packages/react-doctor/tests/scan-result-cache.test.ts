@@ -566,6 +566,55 @@ export class StencilPanel {
     expect(lookup()).toBeNull();
   });
 
+  it("revalidates an external-store diagnostic when the ignored installed React entry changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "installed-react-provider", {
+      files: {
+        ".gitignore": "node_modules/\n",
+        "src/App.tsx":
+          "import { useSyncExternalStore } from 'react'; const store = new Set(); const subscribe = () => () => {}; useSyncExternalStore(subscribe, () => store.size);",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const analyzedFiles = ["src/App.tsx"];
+    const payload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    createScanResultCache(projectDirectory, true).store(key, payload);
+    expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+    const installed = path.join(projectDirectory, "src", "node_modules", "react");
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(
+      path.join(installed, "package.json"),
+      JSON.stringify({
+        name: "react",
+        version: "19.2.5",
+        main: "index.js",
+        exports: { ".": "./index.js" },
+      }),
+    );
+    const entry = path.join(installed, "index.js");
+    fs.writeFileSync(entry, "exports.useSyncExternalStore = () => 0;");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory, true).store(key, {
+      ...payload,
+      diagnostics: [diagnostic(projectDirectory)],
+    });
+    expect(createScanResultCache(projectDirectory, true).lookup(key)?.diagnostics).toEqual([
+      diagnostic(projectDirectory),
+    ]);
+    fs.rmSync(installed, { recursive: true, force: true });
+    expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

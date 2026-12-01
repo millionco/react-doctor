@@ -512,6 +512,7 @@ const matchesOwnedViewportSnapshot = (declarator: EsTreeNode, scopes: ScopeAnaly
   if (
     !mount ||
     !resize ||
+    !resize.equalityGuarded ||
     mount.equalityGuarded ||
     mount.position !== 3 ||
     mount.block.body.length !== 5 ||

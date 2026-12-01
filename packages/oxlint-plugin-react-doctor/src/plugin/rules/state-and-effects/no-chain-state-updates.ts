@@ -25,6 +25,7 @@ import {
   getUpstreamRefs,
 } from "./utils/effect/ast.js";
 import { isOwnedViewportSnapshotState } from "./utils/is-owned-viewport-snapshot-state.js";
+import { isNativeViewportStateWithMountSnapshot } from "./utils/is-native-viewport-state-with-mount-snapshot.js";
 import { isOwnedDomMeasurementValue } from "./utils/is-owned-dom-measurement-value.js";
 import { isMeasuredMemoizedSetterPayload } from "./utils/is-measured-memoized-setter-payload.js";
 import { readsPostMountValueThroughLocals } from "./utils/reads-post-mount-through-locals.js";
@@ -194,7 +195,11 @@ export const noChainStateUpdates = defineRule({
         stateDeps.every((ref) => {
           if (isExternallyDrivenState(analysis, ref)) return true;
           const declarator = getUseStateDeclarator(ref);
-          return declarator !== null && isOwnedViewportSnapshotState(declarator, context.scopes);
+          return (
+            declarator !== null &&
+            (isNativeViewportStateWithMountSnapshot(declarator, context) ||
+              isOwnedViewportSnapshotState(declarator, context.scopes))
+          );
         })
       ) {
         return;

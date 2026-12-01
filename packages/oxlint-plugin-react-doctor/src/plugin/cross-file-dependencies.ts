@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
 import { hasAlternateReactHookProvider } from "./utils/has-alternate-installed-react-provider.js";
 import { mayUseClosedLocalWatchCleanup } from "./utils/has-configured-react-import-override.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
@@ -749,7 +751,15 @@ const collectPropTypesObjectValidatorDependencies: CrossFileDependencyCollector 
   });
 };
 
+const getPossibleTsupMemoConfigs = (filename: string, source: string): readonly string[] =>
+  filename.endsWith(".tsx") && (source.includes("useMemo") || source.includes("\\u"))
+    ? getSourceRootCompilerConfigs(filename, "tsup.config.ts")
+    : [];
+
 const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) => {
+  for (const config of getPossibleTsupMemoConfigs(input.absoluteFilePath, input.sourceText)) {
+    recordExistenceProbe(config);
+  }
   collectForwardedHookDependencies(input);
   const reactImports = flattenImportEntries(input.staticImports).filter(
     (entry) => entry.source === "react",
@@ -1201,6 +1211,19 @@ export const collectCrossFileDependencyProbes = (input: {
     };
   } catch {
     return null;
+  }
+
+  if (input.ruleIds.includes("exhaustive-deps")) {
+    try {
+      if (
+        getPossibleTsupMemoConfigs(absoluteFilePath, input.sourceText).some(
+          (config) => lstatSync(config, { throwIfNoEntry: false }) !== undefined,
+        )
+      )
+        return null;
+    } catch {
+      return null;
+    }
   }
 
   // The DotLottie workspace proof follows the installed package bytes and the

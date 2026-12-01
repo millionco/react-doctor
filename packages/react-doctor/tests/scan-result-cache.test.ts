@@ -163,6 +163,23 @@ afterEach(() => {
 });
 
 describe("scan result cache", () => {
+  it("bypasses lint replay when an ignored TSup config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "tsup-runtime-cache", {
+      files: {
+        ".gitignore": "tsup.config.ts\n",
+        "src/App.tsx":
+          'import { useMemo } from "react"; export const App = () => useMemo(() => <main />, []);',
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const lint = baseOptions({ lint: true });
+    expect(await cacheKey(projectDirectory, lint)).not.toBeNull();
+
+    fs.writeFileSync(path.join(projectDirectory, "tsup.config.ts"), "export default {};");
+    expect(await cacheKey(projectDirectory, lint)).toBeNull();
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: false }))).not.toBeNull();
+  });
+
   it("rechecks live named Vite build inputs when linting is enabled", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "named-vite-cache", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },
@@ -819,9 +836,11 @@ export function useUpdates() {
       const key = await cacheKey(projectDirectory, options);
       expect(key).not.toBeNull();
       if (key === null) return;
+      const analyzedFiles = ["src/App.tsx"];
       createScanResultCache(projectDirectory, true).store(key, {
         ...basePayload(projectDirectory),
-        analyzedFiles: ["src/App.tsx"],
+        analyzedFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
       });
       expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
 

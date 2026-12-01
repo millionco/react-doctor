@@ -9,7 +9,7 @@ import { getStaticPropertyName } from "../../../utils/get-static-property-name.j
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 
-const isPrimitiveLiteral = (node: EsTreeNode): boolean =>
+export const isPrimitiveLiteral = (node: EsTreeNode): boolean =>
   isNodeOfType(node, "Literal") &&
   !("regex" in node) &&
   (node.value === null ||
@@ -30,7 +30,9 @@ const isPassiveUpdaterParameter = (parameter: EsTreeNode): boolean => {
   );
 };
 
-const getOwnDataFields = (node: EsTreeNode | null | undefined): Map<string, EsTreeNode> | null => {
+export const getOwnDataFields = (
+  node: EsTreeNode | null | undefined,
+): Map<string, EsTreeNode> | null => {
   if (!node) return null;
   const record = stripParenExpression(node);
   if (!isNodeOfType(record, "ObjectExpression")) return null;

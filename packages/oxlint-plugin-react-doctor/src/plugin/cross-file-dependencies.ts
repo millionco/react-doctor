@@ -94,6 +94,7 @@ import { isNodeOfType } from "./utils/is-node-of-type.js";
 import { isReactApiCall } from "./utils/is-react-api-call.js";
 import { isReactHookName } from "./utils/is-react-hook-name.js";
 import { mayReadNativeMeasurementGraph } from "./utils/may-read-native-measurement-graph.js";
+import { hasStockBatchedReactDomClient } from "./utils/has-alternate-installed-react-provider.js";
 import { collectJsxRuntimeImports } from "./utils/collect-jsx-runtime-imports.js";
 import { hasPreactJsxConfig } from "./utils/preact-jsx-config.js";
 import { normalizeFilename } from "./utils/normalize-filename.js";
@@ -600,7 +601,17 @@ const collectStateUpdaterDependencies: CrossFileDependencyCollector = (input) =>
   });
   if (mayUseStateUpdater) {
     resolveTsconfigAliasPath(input.absoluteFilePath, "react");
-    for (const entry of flattenImportEntries(input.staticImports)) {
+    const entries = flattenImportEntries(input.staticImports);
+    if (
+      entries.some((entry) => entry.source === "react" && entry.exportedName === "useState") &&
+      entries.some(
+        (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
+      )
+    ) {
+      hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+      hasStockBatchedReactDomClient(input.absoluteFilePath);
+    }
+    for (const entry of entries) {
       const resolved = resolveCrossFileValueExportWithFilePath(
         input.absoluteFilePath,
         entry.source,

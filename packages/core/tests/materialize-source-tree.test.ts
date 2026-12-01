@@ -6,6 +6,45 @@ import * as Effect from "effect/Effect";
 import { Git, materializeSourceTree } from "@react-doctor/core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+const guardedCopySource = `
+import { createElement, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+function Panel() {
+  const [state, setState] = useState(() => ({ entries: { selected: false } }));
+  const select = () => setState((previous) => {
+    let next = previous;
+    if (next === previous) next = { ...previous, entries: { ...previous.entries } };
+    next.entries.selected = true;
+    return next;
+  });
+  return createElement("button", { onClick: select }, state.entries.selected ? "On" : "Off");
+}
+
+export function mount(container: Element) {
+  const root = createRoot(container);
+  root.render(createElement(Panel, {}));
+  return () => root.unmount();
+}
+`;
+
+const makeProviderDirectory = (directory: string, name: "react" | "react-dom"): string => {
+  const provider = path.join(directory, "node_modules", name);
+  fs.mkdirSync(provider, { recursive: true });
+  return provider;
+};
+
+const materializeGuardedCopy = (directory: string, tempDirectory: string) =>
+  Effect.runPromise(
+    materializeSourceTree({
+      directory,
+      files: ["Panel.tsx"],
+      tempDirectory,
+      readContent: () => Effect.succeed(guardedCopySource),
+      readSnapshotConfig: () => Effect.succeed({ configs: new Map() }),
+    }),
+  );
+
 describe("materializeSourceTree", () => {
   let directory: string;
   let tempDirectory: string;
@@ -301,4 +340,51 @@ describe("materializeSourceTree", () => {
       true,
     );
   });
+
+  it("withholds the renderer when only the guarded copy snapshot has ancestor providers", async () => {
+    const snapshotDirectory = path.join(tempDirectory, "snapshot");
+    makeProviderDirectory(tempDirectory, "react");
+    const ambientRenderer = makeProviderDirectory(tempDirectory, "react-dom");
+    fs.mkdirSync(path.join(directory, ".git"));
+
+    await materializeGuardedCopy(directory, snapshotDirectory);
+
+    const renderer = path.join(snapshotDirectory, "node_modules", "react-dom");
+    expect(fs.lstatSync(renderer, { throwIfNoEntry: false })?.isDirectory()).toBe(true);
+    expect(fs.readdirSync(renderer)).toEqual([]);
+    expect(fs.realpathSync(renderer)).not.toBe(fs.realpathSync(ambientRenderer));
+  });
+
+  it.each([false, true])(
+    "projects the guarded copy renderer through a source symlink only when the physical React matches: %s",
+    async (sameReact) => {
+      const logical = path.join(directory, "logical");
+      const physical = path.join(directory, "physical");
+      const physicalProject = path.join(physical, "app");
+      const logicalProject = path.join(logical, "app");
+      const react = makeProviderDirectory(logical, "react");
+      const renderer = makeProviderDirectory(logical, "react-dom");
+      const physicalModules = path.join(physical, "node_modules");
+      fs.mkdirSync(physicalModules, { recursive: true });
+      fs.mkdirSync(physicalProject, { recursive: true });
+      fs.mkdirSync(path.join(directory, ".git"));
+      fs.symlinkSync(physicalProject, logicalProject, "junction");
+      fs.symlinkSync(renderer, path.join(physicalModules, "react-dom"), "junction");
+      if (sameReact) {
+        fs.symlinkSync(react, path.join(physicalModules, "react"), "junction");
+      } else {
+        makeProviderDirectory(physical, "react");
+      }
+
+      await materializeGuardedCopy(logicalProject, tempDirectory);
+
+      const projectedRenderer = path.join(tempDirectory, "node_modules", "react-dom");
+      if (sameReact) {
+        expect(fs.realpathSync(projectedRenderer)).toBe(fs.realpathSync(renderer));
+      } else {
+        expect(fs.lstatSync(projectedRenderer).isDirectory()).toBe(true);
+        expect(fs.readdirSync(projectedRenderer)).toEqual([]);
+      }
+    },
+  );
 });

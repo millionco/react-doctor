@@ -106,6 +106,7 @@ import {
   OBSERVER_REGISTRATION_METHOD_NAME,
 } from "./utils/is-subscribe-like-call-expression.js";
 import { isOwnedCesiumEventListenerPair } from "./utils/is-owned-cesium-event-listener-pair.js";
+import { doesPrivateEntriesSnapshotReleaseListener } from "./utils/does-private-entries-snapshot-release-listener.js";
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
@@ -7076,6 +7077,7 @@ const symmetricForEachListenerCleanupReleasesUsage = (
   ) {
     return false;
   }
+  if (doesPrivateEntriesSnapshotReleaseListener(callback, usage.node, context)) return true;
   const registrationCallee = stripParenExpression(usage.node.callee);
   if (!isNodeOfType(registrationCallee, "MemberExpression")) return false;
   const projectionExpressions = [

@@ -47,6 +47,7 @@ export const collectGitLinguistIgnoredPathsCooperative = (
   rootDirectory: string,
   relativePaths: ReadonlyArray<string>,
   signal?: AbortSignal,
+  ancestorLinguistFiles: ReadonlyArray<string> = [],
 ): Promise<ReadonlySet<string>> => {
   if (relativePaths.length === 0) return Promise.resolve(new Set());
   return new Promise((resolve, reject) => {
@@ -72,6 +73,7 @@ export const collectGitLinguistIgnoredPathsCooperative = (
                 parseGitattributesLinguistPaths(
                   path.join(rootDirectory, ".gitattributes"),
                   relativePaths,
+                  ancestorLinguistFiles,
                 ),
               )
             : parseIgnoredPaths(stdout),

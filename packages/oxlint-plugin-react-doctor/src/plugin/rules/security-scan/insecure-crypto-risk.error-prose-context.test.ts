@@ -2,6 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { runScanRule } from "../../../test-utils/run-scan-rule.js";
 import { insecureCryptoRisk } from "./insecure-crypto-risk.js";
 
+const MATH_RANDOM_FINDING = {
+  message:
+    "Math.random() appears on the same line as security-related text. Check whether the value must be hard to guess.",
+  help: "Use cryptographic randomness for security tokens and CSP nonces. If the value only names a temporary file or directory, create it exclusively inside a trusted directory.",
+  title: "Potentially unsafe use of Math.random",
+};
+
 describe("insecure-crypto-risk disjoint Error prose context", () => {
   it("different-method-local-literal-error-prose", () => {
     expect(
@@ -41,8 +48,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 31,
       },
@@ -58,8 +64,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 29,
       },
@@ -75,8 +80,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -92,8 +96,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -109,8 +112,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -126,8 +128,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 33,
       },
@@ -142,8 +143,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -159,8 +159,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 28,
       },
@@ -175,8 +174,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -192,8 +190,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 61,
       },
@@ -209,8 +206,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -226,8 +222,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -243,8 +238,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -260,8 +254,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 82,
       },
@@ -277,8 +270,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 60,
       },
@@ -294,8 +286,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 86,
       },
@@ -311,8 +302,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 104,
       },
@@ -328,8 +318,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 116,
       },
@@ -355,8 +344,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -372,8 +360,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 2,
         column: 34,
       },
@@ -431,8 +418,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -448,8 +434,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -465,8 +450,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -482,8 +466,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 30,
       },
@@ -499,8 +482,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 55,
       },
@@ -526,8 +508,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -543,8 +524,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 33,
       },
@@ -560,8 +540,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -577,8 +556,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 26,
       },
@@ -594,8 +572,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 27,
       },
@@ -611,8 +588,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 21,
       },
@@ -628,8 +604,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 33,
       },
@@ -645,8 +620,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 35,
       },
@@ -662,8 +636,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -678,8 +651,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -695,8 +667,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 34,
       },
@@ -712,8 +683,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 90,
       },
@@ -739,8 +709,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 33,
       },
@@ -756,8 +725,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -773,8 +741,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 35,
       },
@@ -790,8 +757,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 94,
       },
@@ -807,8 +773,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 78,
       },
@@ -824,8 +789,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 76,
       },
@@ -841,8 +805,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 81,
       },
@@ -858,8 +821,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 82,
       },
@@ -875,8 +837,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 36,
       },
@@ -892,8 +853,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 74,
       },
@@ -909,8 +869,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 2,
         column: 26,
       },
@@ -926,8 +885,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 35,
       },
@@ -943,8 +901,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -960,8 +917,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 57,
       },
@@ -977,8 +933,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 55,
       },
@@ -994,8 +949,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 68,
       },
@@ -1011,8 +965,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 107,
       },
@@ -1028,8 +981,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 34,
       },
@@ -1045,8 +997,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 83,
       },
@@ -1062,8 +1013,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 89,
       },
@@ -1079,8 +1029,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },
@@ -1096,8 +1045,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 108,
       },
@@ -1113,8 +1061,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 127,
       },
@@ -1130,8 +1077,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 33,
       },
@@ -1147,8 +1093,7 @@ describe("insecure-crypto-risk disjoint Error prose context", () => {
       }),
     ).toEqual([
       {
-        message:
-          "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+        ...MATH_RANDOM_FINDING,
         line: 1,
         column: 24,
       },

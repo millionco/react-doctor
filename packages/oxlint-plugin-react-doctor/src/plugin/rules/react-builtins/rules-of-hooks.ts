@@ -23,6 +23,7 @@ import {
   getImportBindingForName,
   getImportSourceForName,
 } from "../../utils/find-import-source-for-name.js";
+import { isAliasedHookFreeDataFunction } from "../../utils/is-aliased-hook-free-data-function.js";
 import { isImportedStaticDataGetter } from "../../utils/is-imported-static-data-getter.js";
 import { isImportedSupabaseServerClientFactory } from "../../utils/is-imported-supabase-server-client-factory.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -50,6 +51,7 @@ import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { getModuleNamespaceSource } from "../r3f/utils/get-module-namespace-source.js";
 import { isRulesOfHooksSuppressedAt } from "./rules-of-hooks-suppression.js";
+import { isImportedHttpMiddlewareAdapter } from "./utils/is-imported-http-middleware-adapter.js";
 import { isLocalNonHookMemberCallee } from "./utils/is-local-non-hook-member-callee.js";
 
 // Port of `oxc_linter::rules::react::rules_of_hooks`. Enforces React's
@@ -69,6 +71,8 @@ const buildTopLevelMessage = (hookName: string): string =>
   `\`${hookName}\` can only run inside a React component or custom Hook because React needs that render scope to track Hook state.`;
 const buildNonComponentMessage = (hookName: string, functionName: string): string =>
   `\`${hookName}\` runs inside \`${functionName}\`, which is not a component or Hook, so React cannot attach Hook state to a render.`;
+const buildNestedCallbackMessage = (hookName: string): string =>
+  `\`${hookName}\` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.`;
 const buildConditionalMessage = (hookName: string): string =>
   `\`${hookName}\` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.`;
 const buildLoopMessage = (hookName: string): string =>
@@ -795,8 +799,9 @@ const isLocalNonHookFunctionCallee = (
   if (!symbol) return false;
   const localFunction =
     symbol.initializer && isFunctionLike(symbol.initializer) ? symbol.initializer : null;
-  if (!localFunction) return false;
-  return countOwnScopeHookCalls(localFunction, scopes, settings, countedFunctionNodes) === 0;
+  return localFunction
+    ? countOwnScopeHookCalls(localFunction, scopes, settings, countedFunctionNodes) === 0
+    : isAliasedHookFreeDataFunction(call, scopes);
 };
 
 // Path-alias prefixes (`@/`, `~/`) resolve to project-local files, which
@@ -1099,7 +1104,7 @@ const isUseEffectEventInitializer = (node: EsTreeNodeOfType<"CallExpression">): 
 export const rulesOfHooks = defineRule({
   id: "rules-of-hooks",
   diffScope: "function",
-  title: "Hook called conditionally",
+  title: "Invalid Hook placement",
   severity: "error",
   tags: ["test-noise", "react-jsx-only"],
   recommendation:
@@ -1215,6 +1220,11 @@ export const rulesOfHooks = defineRule({
         }
 
         if (enclosing.isAsync) {
+          if (
+            !enclosing.isComponentOrHook &&
+            isImportedHttpMiddlewareAdapter(node, enclosing.node, context)
+          )
+            return;
           context.report({ node: node.callee, message: buildAsyncMessage(hookName) });
           return;
         }
@@ -1305,7 +1315,7 @@ export const rulesOfHooks = defineRule({
               outerWalker = outerInfo.node;
             }
             if (!outerIsComponentOrHook) return;
-            context.report({ node: node.callee, message: buildConditionalMessage(hookName) });
+            context.report({ node: node.callee, message: buildNestedCallbackMessage(hookName) });
             return;
           }
 

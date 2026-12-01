@@ -3,7 +3,7 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { effectNeedsCleanup } from "./effect-needs-cleanup.js";
 
 describe("effect-needs-cleanup — issue 1954 (nullish coalescing receiver)", () => {
-  it("reports an unproven ambient navigation provider in a nullish receiver", () => {
+  it("should not report when subscribing through a nullish coalescing expression", () => {
     const result = runRule(
       effectNeedsCleanup,
       `import { useEffect } from 'react'
@@ -32,10 +32,10 @@ describe("effect-needs-cleanup — issue 1954 (nullish coalescing receiver)", ()
     );
 
     expect(result.parseErrors).toEqual([]);
-    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics).toEqual([]);
   });
 
-  it("reports an unproven ambient navigation provider in an aliased nullish receiver", () => {
+  it("should not report when subscribing through an aliased nullish coalescing expression", () => {
     const result = runRule(
       effectNeedsCleanup,
       `import { useEffect } from 'react'
@@ -64,7 +64,7 @@ describe("effect-needs-cleanup — issue 1954 (nullish coalescing receiver)", ()
     );
 
     expect(result.parseErrors).toEqual([]);
-    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics).toEqual([]);
   });
 
   it("should not report when subscribing through a logical OR expression", () => {

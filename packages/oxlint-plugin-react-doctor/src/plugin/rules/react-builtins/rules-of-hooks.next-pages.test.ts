@@ -100,7 +100,7 @@ describe("rules-of-hooks Next Pages component scope", () => {
     [
       "anonymous callback",
       "const home = () => { Promise.resolve().then(() => useState(0)); return <main />; }; export default home;",
-      "changes Hook order",
+      "runs inside a nested callback",
     ],
     [
       "effect event in render",

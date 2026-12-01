@@ -194,7 +194,7 @@ const cases = [
         column: 106,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -216,7 +216,7 @@ const cases = [
         column: 119,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -238,7 +238,7 @@ const cases = [
         column: 91,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -260,7 +260,7 @@ const cases = [
         column: 92,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -282,7 +282,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -303,7 +303,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -325,7 +325,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -340,7 +340,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -362,7 +362,7 @@ const cases = [
         column: 110,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -384,7 +384,7 @@ const cases = [
         column: 101,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -406,7 +406,7 @@ const cases = [
         column: 101,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -442,7 +442,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -464,7 +464,7 @@ const cases = [
         column: 121,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -486,7 +486,7 @@ const cases = [
         column: 107,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -508,7 +508,7 @@ const cases = [
         column: 101,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -530,7 +530,7 @@ const cases = [
         column: 101,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -596,7 +596,7 @@ const cases = [
         column: 135,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -618,7 +618,7 @@ const cases = [
         column: 157,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -640,7 +640,7 @@ const cases = [
         column: 88,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -662,7 +662,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -684,7 +684,7 @@ const cases = [
         column: 115,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -706,7 +706,7 @@ const cases = [
         column: 101,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -728,7 +728,7 @@ const cases = [
         column: 101,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -750,7 +750,7 @@ const cases = [
         column: 169,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -772,7 +772,7 @@ const cases = [
         column: 154,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -794,7 +794,7 @@ const cases = [
         column: 102,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -816,7 +816,7 @@ const cases = [
         column: 173,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],
@@ -838,7 +838,7 @@ const cases = [
         column: 139,
         line: 1,
         message:
-          "`useState` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+          "`useState` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
         nodeType: "Identifier",
       },
     ],

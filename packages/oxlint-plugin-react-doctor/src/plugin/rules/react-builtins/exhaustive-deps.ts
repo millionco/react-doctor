@@ -1,8 +1,15 @@
+import { findProgramRoot } from "../../utils/find-program-root.js";
+import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
+import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import { findLiteralIndexDependencyCoverage } from "../../utils/find-literal-index-dependency-coverage.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
@@ -20,6 +27,7 @@ import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getImportSourceForName } from "../../utils/find-import-source-for-name.js";
 import { findSameFileTypeDeclarations } from "../../utils/find-same-file-type-declaration.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getAssignedExpressionForWrite } from "../../utils/get-assigned-expression-for-write.js";
 import { getStaticKeyName } from "../../utils/get-static-key-name.js";
 import { getStaticTemplateLiteralValue } from "../../utils/get-static-template-literal-value.js";
 import { getSymbolTypeAnnotation } from "../../utils/get-symbol-type-annotation.js";
@@ -58,8 +66,11 @@ import {
   buildUnnecessaryDepMessage,
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
+import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callback-ref.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
+import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
+import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import {
   getFunctionValueNode,
@@ -386,6 +397,139 @@ interface CaptureCollection {
   outerFunctionCapturedNames: Set<string>;
 }
 
+// Resolve only a private function property transported by a direct local hook's
+// fresh memoized object. This is value provenance, not a callback-timing waiver.
+const getUniqueTailReturn = (fn: EsTreeNode): EsTreeNode | null => {
+  if (!isFunctionLike(fn) || !isNodeOfType(fn.body, "BlockStatement")) return null;
+  const tail = fn.body.body.at(-1);
+  if (!isNodeOfType(tail, "ReturnStatement") || !tail.argument) return null;
+  let otherReturn = false;
+  walkAst(fn.body, (node) => {
+    if (node !== fn.body && isFunctionLike(node)) return false;
+    if (isNodeOfType(node, "ReturnStatement") && node !== tail) otherReturn = true;
+  });
+  return otherReturn ? null : unwrapExpression(tail.argument);
+};
+
+// Direct eval can observe parameter properties absent from resolved references.
+// Keep this fence local to the new returned-helper provenance route.
+const hasSelectedHelperDirectEval = (helper: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  let found = false;
+  walkAst(helper, (node) => {
+    if (found) return false;
+    if (!isNodeOfType(node, "CallExpression")) return;
+    const callee = unwrapExpression(node.callee);
+    if (
+      isNodeOfType(callee, "Identifier") &&
+      callee.name === "eval" &&
+      scopes.isGlobalReference(callee)
+    )
+      found = true;
+  });
+  return found;
+};
+
+const resolveMemoizedLocalHookProperty = (
+  callee: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  if (!isNodeOfType(callee, "Identifier")) return null;
+  const symbol = scopes.symbolFor(callee);
+  const declaration = symbol?.declarationNode;
+  const program = findProgramRoot(callee);
+  if (
+    !symbol ||
+    symbol.kind !== "const" ||
+    !program ||
+    !isSymbolReadOnly(symbol) ||
+    !hasCompleteSymbolReferences(symbol, program, scopes) ||
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    !isNodeOfType(declaration.id, "ObjectPattern") ||
+    !isNodeOfType(declaration.init, "CallExpression") ||
+    declaration.init.optional ||
+    declaration.init.arguments.length !== 0
+  )
+    return null;
+  let propertyName: string | null = null;
+  for (const property of declaration.id.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.kind !== "init" ||
+      property.computed ||
+      property.method ||
+      !isNodeOfType(property.value, "Identifier")
+    )
+      return null;
+    const name = getStaticPropertyKeyName(property);
+    if (!name || name === "__proto__") return null;
+    if (scopes.symbolFor(property.value) === symbol) propertyName = name;
+  }
+  if (!propertyName) return null;
+  const hook = resolveExactLocalFunction(declaration.init.callee, scopes);
+  if (!hook || !isFunctionLike(hook) || hook.async || hook.generator || hook.params.length !== 0)
+    return null;
+  const memo = getUniqueTailReturn(hook);
+  if (
+    !isNodeOfType(memo, "CallExpression") ||
+    memo.optional ||
+    memo.arguments.length !== 2 ||
+    !isNodeOfType(memo.callee, "Identifier") ||
+    !isNodeOfType(memo.arguments[1], "ArrayExpression") ||
+    memo.arguments[1].elements.some((entry) => !entry || isNodeOfType(entry, "SpreadElement"))
+  )
+    return null;
+  const imported = resolveImportedApiReference(memo.callee, scopes);
+  const memoSymbol = scopes.symbolFor(memo.callee);
+  const importedDeclaration = memoSymbol && getImportDeclarationForSymbol(memoSymbol);
+  if (
+    imported?.source !== "react" ||
+    imported.importedName !== "useMemo" ||
+    imported.isNamespace ||
+    !memoSymbol ||
+    !isSymbolReadOnly(memoSymbol) ||
+    importedDeclaration?.importKind === "type" ||
+    importedDeclaration?.attributes?.length
+  )
+    return null;
+  const factory = memo.arguments[0];
+  if (
+    !isNodeOfType(factory, "ArrowFunctionExpression") ||
+    factory.async ||
+    factory.params.length !== 0
+  )
+    return null;
+  const returned = getUniqueTailReturn(factory);
+  if (!isNodeOfType(returned, "ObjectExpression")) return null;
+  const names = new Set<string>();
+  let selected: EsTreeNode | null = null;
+  for (const property of returned.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.kind !== "init" ||
+      property.computed ||
+      property.method ||
+      !isNodeOfType(property.value, "Identifier")
+    )
+      return null;
+    const name = getStaticPropertyKeyName(property);
+    if (!name || name === "__proto__" || names.has(name)) return null;
+    names.add(name);
+    const binding = scopes.symbolFor(property.value);
+    if (
+      !binding ||
+      binding.kind !== "const" ||
+      !isSymbolReadOnly(binding) ||
+      !hasCompleteSymbolReferences(binding, program, scopes) ||
+      findEnclosingFunction(binding.declarationNode) !== factory ||
+      !isNodeOfType(binding.initializer, "ArrowFunctionExpression") ||
+      binding.initializer.async
+    )
+      return null;
+    if (name === propertyName) selected = binding.initializer;
+  }
+  return selected && !hasSelectedHelperDirectEval(selected, scopes) ? selected : null;
+};
+
 const resolveCalledArgumentPropertyKeys = (
   reference: ReferenceDescriptor,
   scopes: ScopeAnalysis,
@@ -394,7 +538,9 @@ const resolveCalledArgumentPropertyKeys = (
   const call = argument.parent;
   if (!isNodeOfType(call, "CallExpression") || call.callee === argument) return null;
   const position = call.arguments.findIndex((candidate) => candidate === argument);
-  const helper = resolveExactLocalFunction(call.callee, scopes);
+  const helper =
+    resolveExactLocalFunction(call.callee, scopes) ??
+    resolveMemoizedLocalHookProperty(call.callee, scopes);
   if (
     position < 0 ||
     call.arguments
@@ -441,6 +587,7 @@ const collectCaptureDepKeys = (
   allowSoleWriterEffectGuards = false,
   filename?: string,
   hookCall?: EsTreeNode,
+  localCallbackRefConsumer?: EsTreeNodeOfType<"CallExpression">,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const stableCapturedNames = new Set<string>();
@@ -481,6 +628,24 @@ const collectCaptureDepKeys = (
     }
     const depKey = computeDepKey(reference);
     if (!depKey) continue;
+    if (isStableInlineRefCurrentCapture(reference, symbol, callback, scopes, filename)) {
+      stableCapturedNames.add(depKey);
+      continue;
+    }
+    if (
+      localCallbackRefConsumer &&
+      depKey === symbol.name &&
+      ![...(declaredKeys ?? [])].some((key) => key === depKey || key.startsWith(`${depKey}.`)) &&
+      isLocalCallbackRefCurrentCapture(
+        reference,
+        symbol,
+        localCallbackRefConsumer,
+        callback,
+        scopes,
+      )
+    ) {
+      continue;
+    }
     if (
       depKey === symbol.name &&
       isBooleanGuardReference(reference.identifier) &&
@@ -1873,7 +2038,15 @@ const findRefCurrentInCleanup = (
   const visitCleanup = (node: EsTreeNode): void => {
     if (found) return;
     if (isNodeOfType(node, "MemberExpression")) {
-      const candidateName = getRefCurrentNameFromMemberExpression(node);
+      // The receiver can still read a ref when the terminal `.current` is write-only.
+      const isPlainCurrentWrite =
+        !node.computed &&
+        isNodeOfType(node.property, "Identifier") &&
+        node.property.name === "current" &&
+        getAssignedExpressionForWrite(node) !== null;
+      const candidateName = isPlainCurrentWrite
+        ? null
+        : getRefCurrentNameFromMemberExpression(node);
       if (candidateName) {
         const rootIdentifier = getMemberRootIdentifier(node);
         const symbol = rootIdentifier ? scopes.symbolFor(rootIdentifier) : null;
@@ -2441,6 +2614,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           SOLE_WRITER_GUARD_HOOKS.has(hookName),
           context.filename,
           node,
+          shouldUseCuratedBehavior && hookName === "useCallback" ? node : undefined,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(
@@ -2463,14 +2637,23 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (isCoveredByDeclared) continue;
           missingCaptureKeys.push(captureKey);
         }
+        const literalIndexCoverage = findLiteralIndexDependencyCoverage({
+          callback: callbackToAnalyze ?? callbackArgument,
+          dependencies: depsArgument,
+          missingCaptureKeys,
+          scopes: context.scopes,
+        });
+        const reportableMissingCaptureKeys = missingCaptureKeys.filter(
+          (captureKey) => !literalIndexCoverage.has(captureKey),
+        );
         const shouldGroupMissingDeps = !hasLiteralDepElement;
-        if (missingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
+        if (reportableMissingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
           report({
             node: depsArgument,
-            message: buildMissingDepMessage(hookName, missingCaptureKeys.join(", ")),
+            message: buildMissingDepMessage(hookName, reportableMissingCaptureKeys.join(", ")),
           });
         } else {
-          for (const missingCaptureKey of missingCaptureKeys) {
+          for (const missingCaptureKey of reportableMissingCaptureKeys) {
             report({
               node: depsArgument,
               message: buildMissingDepMessage(hookName, missingCaptureKey),
@@ -2488,6 +2671,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (
             !rootSymbol ||
             !isFunctionValueSymbol(rootSymbol) ||
+            (isNodeOfType(unwrapExpression(reportNode), "Identifier") &&
+              rootSymbol.kind === "const" &&
+              rootSymbol.scope.kind === "module") ||
             isRecursiveInitializerCapture(rootSymbol, callbackToAnalyze ?? callbackArgument)
           ) {
             continue;
@@ -2541,7 +2727,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
             !rootSymbol ||
             !hasDirectIdentifierDeclarator(rootSymbol) ||
             symbolHasStableValue(rootSymbol, context.scopes) ||
-            !isUnstableInitializer(rootSymbol.initializer, context.scopes)
+            !isUnstableInitializer(rootSymbol.initializer, context.scopes) ||
+            (hookName === "useEffect" &&
+              isDiscardedRenderArrayDependency(node, rootSymbol, context.scopes))
           ) {
             continue;
           }

@@ -522,6 +522,13 @@ export const DISABLE_DIRECTIVE_BACKUP_DIRECTORY_SEGMENTS = [
   "audit-backups",
 ] as const;
 
+export const LINT_IGNORE_STYLE_FILENAMES = [
+  ".eslintignore",
+  ".oxlintignore",
+  ".prettierignore",
+] as const;
+export const LINT_LINGUIST_FILENAME = ".gitattributes";
+
 /**
  * Project-config files that `StagedFiles.materialize` copies into
  * the temp directory alongside staged sources so oxlint resolves
@@ -533,6 +540,8 @@ export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
   "tsconfig.json",
   "tsconfig.base.json",
   "package.json",
+  "pnpm-workspace.yaml",
+  "nx.json",
   "doctor.config.ts",
   "doctor.config.mts",
   "doctor.config.cts",
@@ -543,6 +552,8 @@ export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
   "doctor.config.jsonc",
   "oxlint.json",
   ".oxlintrc.json",
+  ...LINT_IGNORE_STYLE_FILENAMES,
+  LINT_LINGUIST_FILENAME,
 ] as const;
 
 export const CONFIG_FINGERPRINT_FILENAMES = [
@@ -557,6 +568,7 @@ export const CONFIG_FINGERPRINT_FILENAMES = [
   "react-doctor.config.json",
   "package.json",
   "pnpm-workspace.yaml",
+  "nx.json",
   "tsconfig.json",
   "tsconfig.base.json",
   ".oxlintrc.json",
@@ -567,6 +579,8 @@ export const CONFIG_FINGERPRINT_FILENAMES = [
   "bun.lock",
   "bun.lockb",
   ".gitignore",
+  ...LINT_IGNORE_STYLE_FILENAMES,
+  LINT_LINGUIST_FILENAME,
 ] as const;
 
 export const CANONICAL_GITHUB_URL = "https://github.com/millionco/react-doctor";
@@ -941,7 +955,7 @@ export const FILE_LINT_CACHE_MAX_FILE_COUNT = 50_000;
 // unchanged file. Shares the file cache's bucket/file caps.
 // Bumped to 3 with the same parser-diagnostic compatibility change, and to 4
 // when probes became an interned per-bucket table referenced by id.
-export const SIDECAR_LINT_CACHE_SCHEMA_VERSION = 4;
+export const SIDECAR_LINT_CACHE_SCHEMA_VERSION = 5;
 
 export const SIDECAR_LINT_CACHE_FILENAME = "sidecar-lint-cache.json";
 
@@ -1031,7 +1045,7 @@ export const JSX_DUPLICATION_DEFAULT_MAX_SOURCE_FILES = 5_000;
 export const JSX_DUPLICATION_DEFAULT_MAX_SOURCE_LENGTH_CHARS = 1_000_000;
 export const UTF8_MAX_BYTES_PER_UTF16_CODE_UNIT = 3;
 export const JSX_DUPLICATION_SOURCE_READ_SENTINEL_BYTES = 1;
-export const JSX_DUPLICATION_DEFAULT_MAX_JSX_NODES = 50_000;
+export const JSX_DUPLICATION_DEFAULT_MAX_JSX_NODES = 500_000;
 export const JSX_DUPLICATION_DEFAULT_MAX_FAMILIES = 20;
 export const JSX_DUPLICATION_FAMILY_PROCESSING_MULTIPLIER = 10;
 export const JSX_DUPLICATION_MAX_COMPOSITION_PATH_DEPTH = 20;
@@ -1044,6 +1058,10 @@ export const MAINTAINABILITY_SOURCE_FILE_PATTERN = /\.[cm]?[jt]sx?$/;
 export const MAINTAINABILITY_PLUGIN = "react-doctor";
 export const MAINTAINABILITY_DUPLICATE_JSX_RULE = "duplicate-jsx-subtree";
 export const MAINTAINABILITY_CATEGORY = "Maintainability";
+
+export const ADOPTED_LINT_CONFIG_MAX_BYTES = 1024 * 1024;
+export const ADOPTED_LINT_CONFIG_MAX_FILES = 64;
+export const ADOPTED_LINT_CONFIG_MAX_DEPTH = 32;
 
 export const DISABLED_LINGUIST_ATTRIBUTE_VALUES = new Set([
   "",

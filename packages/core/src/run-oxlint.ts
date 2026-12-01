@@ -18,15 +18,17 @@ import {
 } from "./constants.js";
 import { buildRuleSeverityControls } from "./build-rule-severity-controls.js";
 import { canOxlintExtendConfig } from "./can-oxlint-extend-config.js";
-import { collectIgnorePatterns } from "./collect-ignore-patterns.js";
+import { collectLintIgnorePolicy } from "./collect-lint-ignore-policy.js";
 import { collectGitLinguistIgnoredPathsCooperative } from "./utils/collect-git-linguist-ignored-paths.js";
 import { toRelativePath } from "./utils/to-relative-path.js";
 import { detectUserLintConfigPaths } from "./detect-user-lint-config.js";
+import { snapshotAdoptedLintConfigs } from "./utils/snapshot-adopted-lint-configs.js";
 import { readAdoptedLintConfigSettings } from "./read-adopted-lint-config-settings.js";
 import { ReactDoctorError } from "./errors.js";
 import { neutralizeDisableDirectives } from "./neutralize-disable-directives.js";
 import { computeRulesetHash } from "./runners/oxlint/compute-ruleset-hash.js";
 import { createOxlintConfig } from "./runners/oxlint/config.js";
+import { internWorkerSidecarProbeIds } from "./runners/oxlint/intern-worker-sidecar-probe-ids.js";
 import { isOxlintWorkerPoolAvailable, runOxlintProbeJob } from "./runners/oxlint/run-oxlint-job.js";
 import type { RunOxlintProbeJobInput } from "./runners/oxlint/run-oxlint-job.js";
 import { collectUnpluginAutoImportGlobalScopes } from "./runners/oxlint/collect-unplugin-auto-import-global-scopes.js";
@@ -49,7 +51,6 @@ import { dedupeDiagnostics } from "./utils/dedupe-diagnostics.js";
 import { collectProjectIndexModuleSources } from "./utils/collect-project-index-module-sources.js";
 import { hashFileContents } from "./utils/hash-file-contents.js";
 import { listSourceFilesWithSize } from "./utils/list-source-files.js";
-import { mapWithConcurrency } from "./utils/map-with-concurrency.js";
 import { planLintBatches } from "./utils/plan-lint-batches.js";
 import { resolvePooledBatchCount } from "./utils/resolve-pooled-batch-count.js";
 import { createDeferred } from "./utils/create-deferred.js";
@@ -229,26 +230,7 @@ const collectSidecarProbesForFiles = async (input: {
         probeIdsByFile.set(file, null);
         continue;
       }
-      const probeIds: number[] = [];
-      for (const pathIndex of trace.content) {
-        probeIds.push(
-          internRelativeProbe(
-            "content",
-            result.paths[pathIndex],
-            result.existenceAnswers[pathIndex],
-          ),
-        );
-      }
-      for (const pathIndex of trace.existence) {
-        probeIds.push(
-          internRelativeProbe(
-            "exists",
-            result.paths[pathIndex],
-            result.existenceAnswers[pathIndex],
-          ),
-        );
-      }
-      probeIdsByFile.set(file, probeIds);
+      probeIdsByFile.set(file, internWorkerSidecarProbeIds(result, trace, internRelativeProbe));
     }
   };
   const runParentLane = async (): Promise<void> => {
@@ -437,11 +419,12 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   // oxlint's resolver can't follow those — adopting them guarantees
   // the parser crash + misleading warning. Drop them up front so the
   // scan starts in the same state the fallback would land in.
-  const extendsPaths = detectedConfigPaths.filter(canOxlintExtendConfig);
+  const adoptableConfigPaths = detectedConfigPaths.filter(canOxlintExtendConfig);
   const adoptedSettings =
     detectedConfigPaths.length > 0 ? readAdoptedLintConfigSettings(detectedConfigPaths) : {};
   const userPlugins =
     includedTags.size > 0 ? [] : resolveUserPlugins(userConfig?.plugins, configSourceDirectory);
+  const lintIgnorePolicy = collectLintIgnorePolicy(rootDirectory);
 
   // HACK: only neutralize disable comments in audit mode. Default
   // behavior respects the user's existing `// eslint-disable*` /
@@ -449,7 +432,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   const restoreDisableDirectives = await neutralizeDisableDirectives(
     rootDirectory,
     includePaths ?? options.precomputedSourceFiles?.map((sourceFile) => sourceFile.path),
-    { recoverOnly: respectInlineDisables },
+    { recoverOnly: respectInlineDisables, includesFile: lintIgnorePolicy.includesFile },
   );
 
   // Created last so any throw in the setup above (plugin resolution,
@@ -458,8 +441,16 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
   // cleanup.
   const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-oxlintrc-"));
   const configPath = path.join(configDirectory, "oxlintrc.json");
+  const workingDirectory = fs.existsSync(path.join(rootDirectory, "oxlint-suppressions.json"))
+    ? configDirectory
+    : undefined;
 
   try {
+    const extendsPaths = snapshotAdoptedLintConfigs({
+      configPaths: adoptableConfigPaths,
+      rootDirectory,
+      snapshotDirectory: configDirectory,
+    });
     const diagnosticContextDirectory = path.join(configDirectory, "contexts");
     fs.mkdirSync(diagnosticContextDirectory);
     const oxlintBinary = resolveOxlintBinary();
@@ -475,7 +466,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     if (project.hasTypeScript) {
       const tsconfigRelativePath = resolveTsConfigRelativePath(rootDirectory);
       if (tsconfigRelativePath) {
-        sharedArgs.push("--tsconfig", tsconfigRelativePath);
+        sharedArgs.push("--tsconfig", path.resolve(rootDirectory, tsconfigRelativePath));
         try {
           tsconfigContent = fs.readFileSync(
             path.resolve(rootDirectory, tsconfigRelativePath),
@@ -487,17 +478,13 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       }
     }
 
-    // HACK: pass every ignore source via a single combined
-    // `--ignore-path` file (cheap on `baseArgs` length) rather than
-    // N `--ignore-pattern` entries (which would inflate per-batch
-    // arg length and shrink the file-count budget on large diffs).
-    // The combined file MUST include `.eslintignore` patterns
-    // because `--ignore-path` overrides oxlint's automatic
-    // `.eslintignore` lookup.
-    const combinedPatterns = collectIgnorePatterns(rootDirectory);
+    // HACK: explicit oxlint file arguments can bypass directory ignores.
+    // Match the original source paths before batching, and give oxlint an
+    // empty ignore file so it does not apply .eslintignore a second time.
+    const combinedPatterns = lintIgnorePolicy.patterns;
     if (combinedPatterns.length > 0) {
       const combinedIgnorePath = path.join(configDirectory, "combined.ignore");
-      fs.writeFileSync(combinedIgnorePath, `${combinedPatterns.join("\n")}\n`);
+      fs.writeFileSync(combinedIgnorePath, "");
       sharedArgs.push("--ignore-path", combinedIgnorePath);
     }
 
@@ -538,6 +525,10 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       (includePaths === undefined ? listSourceFilesWithSize(rootDirectory) : null);
     const discoveredFiles =
       sizedScanFiles === null ? (includePaths ?? []) : sizedScanFiles.map((entry) => entry.path);
+    const filesInIgnorePolicy =
+      lintIgnorePolicy.patterns.length > 0
+        ? discoveredFiles.filter(lintIgnorePolicy.includesFile)
+        : discoveredFiles;
     const projectIndexModuleSources =
       includePaths === undefined && options.deadlineEpochMs === undefined
         ? await collectProjectIndexModuleSources(rootDirectory, discoveredFiles)
@@ -548,10 +539,11 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     });
     const linguistIgnoredPaths = await collectGitLinguistIgnoredPathsCooperative(
       rootDirectory,
-      discoveredFiles.map((filePath) => toRelativePath(filePath, rootDirectory)),
+      filesInIgnorePolicy.map((filePath) => toRelativePath(filePath, rootDirectory)),
       options.signal,
+      lintIgnorePolicy.ancestorLinguistFiles,
     );
-    const candidateFiles = discoveredFiles.filter(
+    const candidateFiles = filesInIgnorePolicy.filter(
       (filePath) => !linguistIgnoredPaths.has(toRelativePath(filePath, rootDirectory)),
     );
     const preparedLintSources = prepareLintSources(rootDirectory, configDirectory, candidateFiles);
@@ -579,6 +571,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         runtimeGlobals,
         unpluginAutoImportGlobalScopes,
         serverAuthFunctionNames,
+        onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
         severityControls,
         adoptedSettings,
@@ -654,6 +647,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         return spawnLintBatches({
           baseArgs: passBaseArgs,
           fileBatches: passFileBatches,
+          workingDirectory,
           rootDirectory,
           nodeBinaryPath,
           project: lintProject,
@@ -1068,6 +1062,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       spawnLintBatches({
         baseArgs,
         fileBatches,
+        workingDirectory,
         rootDirectory,
         nodeBinaryPath,
         project: lintProject,

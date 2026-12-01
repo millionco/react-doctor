@@ -1,3 +1,4 @@
+import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { describe, expect, it } from "vite-plus/test";
 import { parseFixture } from "../../test-utils/parse-fixture.js";
 import { attachParentReferences } from "../../test-utils/attach-parent-references.js";
@@ -45,7 +46,7 @@ const measureRequestMapProof = (source: string) => {
   const scopes = analyzeScopes(parsed.program),
     cfg = analyzeControlFlow(parsed.program);
   const nodes: EsTreeNode[] = [],
-    writes: EsTreeNode[] = [],
+    writes: EsTreeNodeOfType<"CallExpression">[] = [],
     symbols = new Set<SymbolDescriptor>(),
     functions: EsTreeNode[] = [];
   walkAst(parsed.program, (node) => {
@@ -148,7 +149,12 @@ const measureRequestMapProof = (source: string) => {
     sourceCode: { ast: parsed.program, getText: () => source },
     report: () => {},
   };
-  const admitted = writes.map((write) => isOwnedRequestMapReset(write, context));
+  const admitted = writes.map((write) =>
+    isOwnedRequestMapReset(
+      { node: write, setter: write.callee, value: write.arguments[0] },
+      context,
+    ),
+  );
   return {
     parseErrors: parsed.errors,
     admitted,

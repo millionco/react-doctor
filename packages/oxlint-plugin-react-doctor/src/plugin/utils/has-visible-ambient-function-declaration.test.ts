@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ERROR_PROSE_WORK_LARGE_RECORD_COUNT } from "../constants/thresholds.js";
+import { REF_NOTIFICATION_WORK_COMPONENT_COUNT } from "../rules/state-and-effects/utils/constants.js";
 import { attachParentReferences } from "../../test-utils/attach-parent-references.js";
 import { parseFixture } from "../../test-utils/parse-fixture.js";
 import { analyzeScopes } from "../semantic/scope-analysis.js";
@@ -30,7 +30,7 @@ describe("hasVisibleAmbientFunctionDeclaration", () => {
       for (const name of queriedNames) {
         for (
           let queryIndex = 0;
-          queryIndex < ERROR_PROSE_WORK_LARGE_RECORD_COUNT;
+          queryIndex < REF_NOTIFICATION_WORK_COMPONENT_COUNT;
           queryIndex += 1
         ) {
           expect(hasVisibleAmbientFunctionDeclaration(scopes.rootScope, name)).toBe(

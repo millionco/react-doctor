@@ -224,7 +224,6 @@ export const Listener = () => {
     const result = runRule(
       effectNeedsCleanup,
       `import { useEffect } from "react";
-import emitter from "./emitter";
 export const Listener = () => {
   useEffect(() => {
     emitter.on("update", () => refresh());
@@ -1460,6 +1459,152 @@ export const OutsideAction = ({ onOutsideAction, onOtherAction, shouldCleanup })
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(1);
   });
+
+  it.each([
+    {
+      name: "the same local entries snapshot",
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a second enumeration",
+      cleanup: "Object.entries(listeners)",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a snapshot whose tuple can change",
+      afterRegistration: "entries[0][1] = onKeyDown;",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a snapshot that escapes",
+      afterRegistration: "store(entries);",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a different event or handler",
+      removal: "document.removeEventListener(handler, event);",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a different receiver",
+      removal: "window.removeEventListener(event, handler);",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a different capture mode",
+      removal: "document.removeEventListener(event, handler, true);",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "conditional removal",
+      removal: "if (helpOpen) document.removeEventListener(event, handler);",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "opaque work after registration",
+      afterRegistration: "notify();",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an unchecked record",
+      entries: "otherListeners",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a shadowed entries method",
+      beforeEffect: "const Object = { entries: getPairs };",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a modified entries method",
+      beforeEffect: "Object.entries = getPairs;",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a cleanup parameter that can throw before removing listeners",
+      cleanupParameters: "[unused]",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a replaced native removal method",
+      beforeEffect: "EventTarget.prototype.removeEventListener = () => {};",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a replaced array traversal",
+      beforeEffect: `let runs = 0;
+        const original = Array.prototype.forEach;
+        Array.prototype.forEach = function(callback) {
+          if (runs++ === 0) original.call(this, callback);
+        };`,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an array iterator replaced through a prototype alias",
+      beforeEffect: `const { ["__proto__"]: prototype } = [];
+        const original = prototype[Symbol.iterator];
+        let runs = 0;
+        prototype[Symbol.iterator] = function () {
+          return original.call(runs++ < 2 ? this : ["different-event", () => {}]);
+        };`,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a traversal replaced through a constructor prototype",
+      beforeEffect: `const prototype = [].constructor.prototype;
+        const original = prototype.forEach;
+        let runs = 0;
+        prototype.forEach = function (callback) {
+          if (runs++ === 0) original.call(this, callback);
+        };`,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a traversal replaced through the array prototype alias",
+      beforeEffect: `const prototype = Array.prototype;
+        const original = prototype.forEach;
+        let runs = 0;
+        prototype.forEach = function (callback) {
+          if (runs++ === 0) original.call(this, callback);
+        };`,
+      expectedDiagnostics: 1,
+    },
+  ])(
+    "checks listener pairing with $name",
+    ({
+      beforeEffect = "",
+      entries = "{ click: onClick, keydown: onKeyDown }",
+      cleanup = "entries",
+      cleanupParameters = "",
+      afterRegistration = "",
+      removal = "document.removeEventListener(event, handler);",
+      expectedDiagnostics,
+    }) => {
+      const result = runRule(
+        effectNeedsCleanup,
+        `import { useEffect } from "react";
+function ClickTracker({ helpOpen, otherListeners }) {
+  const onClick = () => trackClick();
+  function onKeyDown() { trackKeyDown(); }
+  const listeners = { click: onClick, keydown: onKeyDown };
+  ${beforeEffect}
+  useEffect(() => {
+    const entries = Object.entries(${entries});
+    entries.forEach(([type, listener]) => document.addEventListener(type, listener));
+    ${afterRegistration}
+    return (${cleanupParameters}) => {
+      ${cleanup}.forEach(([event, handler]) => {
+        ${removal}
+      });
+    };
+  }, [otherListeners, helpOpen]);
+  return null;
+}`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(expectedDiagnostics);
+    },
+  );
 
   it("rejects a destructured cleanup loop until element identity can be proven", () => {
     const result = runRule(

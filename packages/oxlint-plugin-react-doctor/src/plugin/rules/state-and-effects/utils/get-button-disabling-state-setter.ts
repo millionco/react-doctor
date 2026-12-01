@@ -29,6 +29,7 @@ interface ButtonDisablingStateSetterInput {
   handlerFunction: EsTreeNodeOfType<"ArrowFunctionExpression">;
   lastMutatingAwaitEnd: number;
   firstAwaitStart: number;
+  allowsAnySetterName: boolean;
   context: RuleContext;
 }
 
@@ -39,6 +40,7 @@ export const getButtonDisablingStateSetter = ({
   handlerFunction,
   lastMutatingAwaitEnd,
   firstAwaitStart,
+  allowsAnySetterName,
   context,
 }: ButtonDisablingStateSetterInput): SymbolDescriptor | null => {
   const openingElement = eventAttribute.parent;
@@ -113,7 +115,7 @@ export const getButtonDisablingStateSetter = ({
     binding.declarator.id.elements.length !== DISABLING_STATE_TUPLE_SLOT_COUNT ||
     stateIdentifier !== stateSymbol.bindingIdentifier ||
     !isNodeOfType(setterIdentifier, "Identifier") ||
-    !DISABLING_STATE_SETTER_NAME_PATTERN.test(setterIdentifier.name) ||
+    (!allowsAnySetterName && !DISABLING_STATE_SETTER_NAME_PATTERN.test(setterIdentifier.name)) ||
     !isNodeOfType(hookCall, "CallExpression") ||
     hookCall.optional ||
     !isNodeOfType(hookCall.callee, "Identifier") ||

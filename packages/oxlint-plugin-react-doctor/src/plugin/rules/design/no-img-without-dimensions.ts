@@ -1,4 +1,6 @@
 import { TAILWIND_DISPLAY_TOKENS } from "../../constants/design.js";
+import { createStockGatsbyImageThemeResolver } from "../../utils/create-stock-gatsby-image-theme-resolver.js";
+import { hasReservedStyledParentImageBox } from "./utils/has-reserved-styled-parent-image-box.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { getAuthoritativeJsxAttribute } from "../../utils/get-authoritative-jsx-attribute.js";
@@ -20,7 +22,6 @@ import { getImageRenderParentElement } from "./utils/get-image-render-parent-ele
 import { getInlineStyleExpression } from "./utils/get-inline-style-expression.js";
 import { getStylePropertyKey } from "./utils/get-style-property-key.js";
 import { getStylePropertyStringValue } from "./utils/get-style-property-string-value.js";
-import { hasReservedStyledParentImageBox } from "./utils/has-reserved-styled-parent-image-box.js";
 import { resolveEffectiveTailwindClassNameToken } from "./utils/resolve-effective-tailwind-class-name-token.js";
 import {
   createStaticCssStyleResolver,
@@ -804,7 +805,7 @@ const hasUnresolvedParentBox = (
 
 export const noImgWithoutDimensions = defineRule({
   id: "no-img-without-dimensions",
-  title: "Image has no reserved layout space",
+  title: "Image may lack a complete size reservation",
   severity: "warn",
   category: "Performance",
   defaultEnabled: false,
@@ -812,6 +813,10 @@ export const noImgWithoutDimensions = defineRule({
     "Add width and height attributes, or reserve the image's aspect ratio with an explicit CSS box before it loads.",
   create: (context: RuleContext) => {
     const staticCssStyleResolver = createStaticCssStyleResolver(context.filename);
+    const resolveStockGatsbyImageTheme = createStockGatsbyImageThemeResolver(
+      context.filename,
+      () => context.scopes,
+    );
     return {
       JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
         if (
@@ -827,8 +832,8 @@ export const noImgWithoutDimensions = defineRule({
         if (
           hasReservedImageBox(node, context, hasTailwind) ||
           hasReservedParentBox(node, context, hasTailwind) ||
-          hasReservedStyledParentImageBox(node, context) ||
-          hasReservedExternalCssBox(node, context, staticCssStyleResolver)
+          hasReservedExternalCssBox(node, context, staticCssStyleResolver) ||
+          hasReservedStyledParentImageBox(node, context, resolveStockGatsbyImageTheme)
         ) {
           return;
         }
@@ -842,7 +847,7 @@ export const noImgWithoutDimensions = defineRule({
         context.report({
           node,
           message:
-            "This image reserves no dimensions or aspect ratio before loading, so surrounding content can shift. Add width and height or an explicit aspect-ratio box.",
+            "This image may not reserve its full size before loading, so surrounding content can shift. Add width and height or an explicit aspect-ratio box.",
         });
       },
     };

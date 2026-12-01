@@ -180,7 +180,7 @@ describe("iframe missing sandbox createElement receivers", () => {
       diagnostics: [
         {
           message:
-            "Combining `allow-scripts` & `allow-same-origin` lets the iframe remove its own sandbox, defeating the protection.",
+            "For content with the same origin as its embedding page, combining `allow-scripts` and `allow-same-origin` lets the iframe remove its sandbox and reload without its restrictions.",
           nodeType: "Literal",
         },
       ],

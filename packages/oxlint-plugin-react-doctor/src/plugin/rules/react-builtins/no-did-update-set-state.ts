@@ -1,3 +1,5 @@
+import { isClosedClassPrimitiveProducer } from "./utils/is-closed-class-primitive-producer.js";
+
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { getGlobalRequireModuleSource } from "../../utils/get-global-require-module-source.js";
 import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
@@ -26,6 +28,7 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findEnclosingClass } from "../../utils/find-enclosing-class.js";
 import { getCalleeName } from "../../utils/get-callee-name.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getStaticThisOrAliasFieldName } from "../../utils/get-static-this-or-alias-field-name.js";
 import { getPropertyKeyName } from "../../utils/get-property-key-name.js";
@@ -929,6 +932,7 @@ const isStableConvergenceValue = (
   callbackRefFieldNames: ReadonlySet<string>,
   setStateCall?: EsTreeNode,
   visitedSymbolIds: ReadonlySet<number> = new Set(),
+  allowsClosedClassProducer = true,
 ): boolean => {
   const unwrappedValue = stripParenExpression(value);
   const sourcePath = getStateSourcePath(unwrappedValue, NO_PREVIOUS_SOURCE_PATHS, scopes);
@@ -941,6 +945,17 @@ const isStableConvergenceValue = (
   ) {
     return true;
   }
+  if (
+    allowsClosedClassProducer &&
+    setStateCall &&
+    isClosedClassPrimitiveProducer({
+      call: unwrappedValue,
+      setStateCall,
+      scopes,
+      resolveClassMember: getClassMemberCallback,
+    })
+  )
+    return true;
   if (!isNodeOfType(unwrappedValue, "Identifier")) return false;
   const symbol = scopes.symbolFor(unwrappedValue);
   if (
@@ -958,6 +973,7 @@ const isStableConvergenceValue = (
     callbackRefFieldNames,
     setStateCall,
     new Set([...visitedSymbolIds, symbol.id]),
+    allowsClosedClassProducer && getDirectConstInitializer(symbol) === symbol.initializer,
   );
 };
 

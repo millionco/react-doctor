@@ -1,3 +1,5 @@
+import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
+import { isReactPropRegExpTextLeaf } from "../../utils/is-react-prop-regexp-text-leaf.js";
 import { isArrayApplyPlaceholderMap } from "../../utils/is-array-apply-placeholder-map.js";
 import { STRING_SPLIT_MAX_ARGUMENT_COUNT } from "../../constants/thresholds.js";
 import { isPrimitiveStringTokenSplitChild } from "./utils/is-primitive-string-token-split-child.js";
@@ -5,6 +7,7 @@ import { isClosedPrimitiveTextLeafKey } from "./utils/is-closed-primitive-text-l
 import { isClosedEditableStringPositionKey } from "./utils/is-closed-editable-string-position-key.js";
 import { isInheritedStringTokenReceiver } from "../../utils/is-inherited-string-token-receiver.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { hasOnlyJsxKeyIndexReads } from "../../utils/has-only-jsx-key-index-reads.js";
 import { isIndexQuantityOption } from "../../utils/is-index-quantity-option.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
@@ -13,6 +16,10 @@ import { isLocalRecordStringMember } from "../../utils/is-local-record-string-me
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { isPlaceholderIndexProjectionMap } from "../../utils/is-placeholder-index-projection-map.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
+import { getNonNullishGuardedKeyValue } from "../../utils/get-non-nullish-guarded-key-value.js";
+import { getStaticKeyName } from "../../utils/get-static-key-name.js";
+import { getClosedMemoArrayFromSource } from "../../utils/get-closed-memo-array-from-source.js";
+import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { findEnclosingClass } from "../../utils/find-enclosing-class.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
@@ -624,18 +631,36 @@ const typeDeclaresStringProperty = (
   propertyName: string,
   referenceNode: EsTreeNode,
   depth: number,
+  requireExactPropertyIdentity = false,
 ): boolean => {
   if (depth > TYPE_RESOLUTION_DEPTH_LIMIT) return false;
+  if (
+    requireExactPropertyIdentity &&
+    (isNodeOfType(typeNode, "TSTypeAliasDeclaration") ||
+      isNodeOfType(typeNode, "TSInterfaceDeclaration")) &&
+    typeNode.typeParameters
+  )
+    return false;
   let members: ReadonlyArray<EsTreeNode> | null = null;
   if (isNodeOfType(typeNode, "TSTypeLiteral")) members = typeNode.members;
   else if (isNodeOfType(typeNode, "TSInterfaceDeclaration")) members = typeNode.body.body;
   if (members) {
+    let matchedStringProperty = false;
     for (const member of members) {
       if (!isNodeOfType(member, "TSPropertySignature")) continue;
-      if (!isNodeOfType(member.key, "Identifier") || member.key.name !== propertyName) continue;
-      return isStringKeywordAnnotation(member.typeAnnotation);
+      if (requireExactPropertyIdentity && member.computed) return false;
+      const memberName = requireExactPropertyIdentity
+        ? getStaticKeyName(member.key)
+        : isNodeOfType(member.key, "Identifier")
+          ? member.key.name
+          : null;
+      if (memberName !== propertyName) continue;
+      const isStringProperty = isStringKeywordAnnotation(member.typeAnnotation);
+      if (!requireExactPropertyIdentity) return isStringProperty;
+      if (matchedStringProperty || member.optional || !isStringProperty) return false;
+      matchedStringProperty = true;
     }
-    return false;
+    return matchedStringProperty;
   }
   if (isNodeOfType(typeNode, "TSTypeAliasDeclaration")) {
     return typeDeclaresStringProperty(
@@ -643,11 +668,21 @@ const typeDeclaresStringProperty = (
       propertyName,
       referenceNode,
       depth + 1,
+      requireExactPropertyIdentity,
     );
   }
   if (isNodeOfType(typeNode, "TSTypeReference") && isNodeOfType(typeNode.typeName, "Identifier")) {
-    return findSameFileTypeDeclarations(referenceNode, typeNode.typeName.name).some((declaration) =>
-      typeDeclaresStringProperty(declaration, propertyName, referenceNode, depth + 1),
+    const declarations = findSameFileTypeDeclarations(referenceNode, typeNode.typeName.name);
+    if (requireExactPropertyIdentity && (typeNode.typeArguments || declarations.length !== 1))
+      return false;
+    return declarations.some((declaration) =>
+      typeDeclaresStringProperty(
+        declaration,
+        propertyName,
+        referenceNode,
+        depth + 1,
+        requireExactPropertyIdentity,
+      ),
     );
   }
   return false;
@@ -657,19 +692,30 @@ const typeDeclaresStringProperty = (
 // identifier is destructured from an object pattern whose annotation
 // (inline type literal, or same-file interface / type alias) declares
 // the property as `string`.
-const isDestructuredFromStringTypedPattern = (bindingIdentifier: EsTreeNode): boolean => {
+const isDestructuredFromStringTypedPattern = (
+  bindingIdentifier: EsTreeNode,
+  requireExactPropertyIdentity = false,
+): boolean => {
   const property = bindingIdentifier.parent;
   if (!property || !isNodeOfType(property, "Property")) return false;
-  if (!isNodeOfType(property.key, "Identifier")) return false;
+  if (requireExactPropertyIdentity && (property.computed || property.value !== bindingIdentifier))
+    return false;
+  const propertyName = requireExactPropertyIdentity
+    ? getStaticKeyName(property.key)
+    : isNodeOfType(property.key, "Identifier")
+      ? property.key.name
+      : null;
+  if (propertyName === null) return false;
   const pattern = property.parent;
   if (!pattern || !isNodeOfType(pattern, "ObjectPattern")) return false;
   const typeAnnotation = pattern.typeAnnotation;
   if (!typeAnnotation || !isNodeOfType(typeAnnotation, "TSTypeAnnotation")) return false;
   return typeDeclaresStringProperty(
     typeAnnotation.typeAnnotation,
-    property.key.name,
+    propertyName,
     bindingIdentifier,
     0,
+    requireExactPropertyIdentity,
   );
 };
 
@@ -1980,6 +2026,131 @@ const getReportableIndexUse = (key: EsTreeNode, node: EsTreeNode): PositionalInd
   return indexUse;
 };
 
+// A single direct map read keeps the original slots private. An expression-body
+// callback then lets us verify that each result renders only its own slot.
+const hasStablePrivateArraySlots = (
+  attribute: EsTreeNodeOfType<"JSXAttribute">,
+  use: PositionalIndexUse,
+  context: RuleContext,
+): boolean => {
+  const call = use.binding.iteratorCall;
+  const callee = call?.callee;
+  const children = call?.parent;
+  const container = children?.parent;
+  if (
+    !isNodeOfType(children, "JSXExpressionContainer") ||
+    children.expression !== call ||
+    (!isNodeOfType(container, "JSXElement") && !isNodeOfType(container, "JSXFragment")) ||
+    !container.children.every(
+      (child) =>
+        child === children || (isNodeOfType(child, "JSXText") && child.value.trim() === ""),
+    ) ||
+    !call ||
+    call.optional ||
+    call.arguments.length !== 1 ||
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.optional ||
+    callee.computed ||
+    getStaticPropertyName(callee) !== "map" ||
+    !isNodeOfType(callee.object, "Identifier")
+  )
+    return false;
+
+  const callback = call.arguments[0];
+  const opening = attribute.parent;
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length !== 2 ||
+    !isNodeOfType(callback.params[0], "Identifier") ||
+    !isNodeOfType(callback.params[1], "Identifier") ||
+    !isNodeOfType(opening, "JSXOpeningElement") ||
+    !isNodeOfType(opening.parent, "JSXElement") ||
+    stripParenExpression(callback.body) !== opening.parent ||
+    !isNodeOfType(attribute.value, "JSXExpressionContainer") ||
+    stripParenExpression(attribute.value.expression) !== use.identifier
+  )
+    return false;
+
+  const scopes = context.scopes;
+  const receiver = scopes.symbolFor(callee.object);
+  const initializer = receiver?.initializer && stripParenExpression(receiver.initializer);
+  const program = scopes.rootScope.node;
+  if (
+    receiver?.kind !== "const" ||
+    receiver.scope !== scopes.rootScope ||
+    !isNodeOfType(receiver.declarationNode, "VariableDeclarator") ||
+    receiver.declarationNode.parent?.parent !== program ||
+    !isNodeOfType(program, "Program") ||
+    program.sourceType !== "module" ||
+    !isNodeOfType(initializer, "ArrayExpression") ||
+    !isSpreadFreeArrayLiteral(initializer) ||
+    !initializer.elements.every(
+      (element) =>
+        isNodeOfType(element, "Literal") ||
+        (isNodeOfType(element, "Identifier") && scopes.symbolFor(element)?.kind === "import"),
+    ) ||
+    receiver.references.length !== 1 ||
+    receiver.references[0]?.identifier !== callee.object ||
+    !hasCompleteSymbolReferences(receiver, program, scopes) ||
+    hasOpaqueArrayAccess(program)
+  )
+    return false;
+
+  const item = scopes.symbolFor(callback.params[0]);
+  if (!item) return false;
+  let hasDynamicContent = false;
+  walkAst(opening.parent, (node) => {
+    if (hasDynamicContent) return false;
+    if (isNodeOfType(node, "JSXOpeningElement")) {
+      const name = node.name;
+      hasDynamicContent =
+        !isNodeOfType(name, "JSXIdentifier") ||
+        (!/^[a-z]/.test(name.name) && scopes.symbolFor(name)?.kind !== "import");
+    } else if (isNodeOfType(node, "JSXExpressionContainer") && node !== attribute.value) {
+      const expression = stripParenExpression(node.expression);
+      hasDynamicContent =
+        !isNodeOfType(expression, "Literal") &&
+        !isNodeOfType(expression, "JSXEmptyExpression") &&
+        (!isNodeOfType(expression, "Identifier") || scopes.symbolFor(expression) !== item);
+    } else if (isNodeOfType(node, "JSXSpreadAttribute") || isNodeOfType(node, "JSXSpreadChild")) {
+      hasDynamicContent = true;
+    }
+  });
+  return !hasDynamicContent;
+};
+
+const opaqueArrayAccessByProgram = new WeakMap<EsTreeNode, boolean>();
+const ARRAY_INTRINSIC_NAMES = new Set([
+  "Array",
+  "Object",
+  "Reflect",
+  "Symbol",
+  "Function",
+  "eval",
+  "window",
+  "self",
+  "globalThis",
+  "global",
+]);
+const PROTOTYPE_PROPERTIES = new Set(["Array", "constructor", "prototype", "__proto__"]);
+
+const hasOpaqueArrayAccess = (program: EsTreeNode): boolean => {
+  const cached = opaqueArrayAccessByProgram.get(program);
+  if (cached !== undefined) return cached;
+  let found = false;
+  walkAst(program, (node) => {
+    if (found) return false;
+    found =
+      isNodeOfType(node, "WithStatement") ||
+      (isNodeOfType(node, "Identifier") && ARRAY_INTRINSIC_NAMES.has(node.name)) ||
+      (isNodeOfType(node, "MemberExpression") &&
+        (node.computed || PROTOTYPE_PROPERTIES.has(getStaticPropertyName(node) ?? "")));
+  });
+  opaqueArrayAccessByProgram.set(program, found);
+  return found;
+};
+
 export const noArrayIndexAsKey = defineRule({
   id: "no-array-index-as-key",
   title: "Array index used as a key",
@@ -2009,12 +2180,25 @@ export const noArrayIndexAsKey = defineRule({
         if (!isNodeOfType(node.name, "JSXIdentifier") || node.name.name !== "key") return;
         if (!node.value || !isNodeOfType(node.value, "JSXExpressionContainer")) return;
 
-        const indexUse = getReportableIndexUse(node.value.expression, node);
+        const originalIndexUse = getReportableIndexUse(node.value.expression, node);
+        if (!originalIndexUse) return;
+        const selectedKeyValue = getNonNullishGuardedKeyValue({
+          keyExpression: node.value.expression,
+          keyUse: node,
+          mapCallback: originalIndexUse.binding.bindingFunction,
+          iteratorCall: originalIndexUse.binding.iteratorCall,
+          scopes: context.scopes,
+        });
+        const indexUse = selectedKeyValue
+          ? getReportableIndexUse(selectedKeyValue, node)
+          : originalIndexUse;
         if (!indexUse) return;
+        if (hasStablePrivateArraySlots(node, indexUse, context)) return;
         if (
           indexUse.binding.iteratorCall &&
           (isPositionOnlyMap(indexUse.binding.iteratorCall, context.scopes) ||
             isCountBuiltPlaceholderArray(indexUse.binding.iteratorCall, context) ||
+            isMemoizedCountSlotMap(indexUse.binding.iteratorCall, context) ||
             isArrayApplyPlaceholderMap(indexUse.binding.iteratorCall, context.scopes) ||
             isPlaceholderIndexProjectionMap(indexUse.binding.iteratorCall, context.scopes))
         )
@@ -2072,6 +2256,18 @@ export const noArrayIndexAsKey = defineRule({
               const jsxElement = openingElement.parent;
               if (jsxElement && isNodeOfType(jsxElement, "JSXElement")) {
                 const isInlineTextRun = INLINE_TEXT_LEAF_TAGS.has(elementName.name);
+                if (
+                  isInlineTextRun &&
+                  indexUse.binding.iteratorCall &&
+                  isReactPropRegExpTextLeaf({
+                    jsxElement,
+                    iteratorCall: indexUse.binding.iteratorCall,
+                    indexIdentifier: indexUse.identifier,
+                    context,
+                  })
+                )
+                  return;
+
                 const allowLocalRecordString =
                   isInlineTextRun &&
                   openingElement.attributes.every(
@@ -2114,6 +2310,30 @@ export const noArrayIndexAsKey = defineRule({
                     keyTemplate,
                     itemNames,
                   );
+                const { iteratorCall, bindingFunction } = indexUse.binding;
+                if (
+                  primitiveItemNames.size === 0 &&
+                  isInlineTextRun &&
+                  iteratorCall &&
+                  bindingFunction &&
+                  iteratorCall.arguments[0] === bindingFunction &&
+                  getSingleReturnExpression(bindingFunction) === jsxElement &&
+                  openingElement.attributes.length === 1 &&
+                  jsxElement.children.length === 1 &&
+                  elementHasDirectItemChild(openingElement, itemNames)
+                ) {
+                  const memoSource = getClosedMemoArrayFromSource(iteratorCall, context.scopes);
+                  const memoSourceBinding =
+                    memoSource && context.scopes.symbolFor(memoSource)?.bindingIdentifier;
+                  if (
+                    isNodeOfType(memoSourceBinding, "Identifier") &&
+                    (isStringKeywordAnnotation(memoSourceBinding.typeAnnotation) ||
+                      isDestructuredFromStringTypedPattern(memoSourceBinding, true))
+                  ) {
+                    primitiveItemNames = itemNames;
+                  }
+                }
+
                 const selectedIteratorCall = indexUse.binding.iteratorCall;
                 const isStateful =
                   (hasDynamicReactChildren &&

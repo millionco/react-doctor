@@ -3,6 +3,9 @@ import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analy
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { findProgramRoot } from "../../utils/find-program-root.js";
+import { walkAst } from "../../utils/walk-ast.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getImportBindingForName } from "../../utils/find-import-source-for-name.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
@@ -59,6 +62,7 @@ import {
 } from "./utils/resolve-parent-callback-provenance.js";
 import { isCustomHookStateResultReference } from "./utils/is-custom-hook-state-result-reference.js";
 import { isComparisonMemoizerHookName } from "./utils/is-comparison-memoizer-hook-name.js";
+import { isImportedRecordMemberAlias } from "./utils/is-imported-record-member-alias.js";
 import { isProvenUnmodifiedBooleanCall } from "./utils/is-proven-unmodified-boolean-call.js";
 import { FIRST_ARGUMENT_INDEX, SINGLE_PAYLOAD_DEFINITION_COUNT } from "./utils/effect/constants.js";
 
@@ -1775,6 +1779,15 @@ export const noPassDataToParent = defineRule({
               isReactUseRefCall,
             );
             if (callbackPropName && COMMAND_PROP_NAME_PATTERN.test(callbackPropName)) {
+              continue;
+            }
+            if (
+              isImportedRecordMemberAlias({
+                analysis,
+                expression: calleeNode,
+                scopes: context.scopes,
+              })
+            ) {
               continue;
             }
             if (!isDirectParentCallbackRef(analysis, ref, context.scopes)) continue;

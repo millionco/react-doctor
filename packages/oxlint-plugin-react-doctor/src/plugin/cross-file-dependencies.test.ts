@@ -202,6 +202,18 @@ describe("no-hydration-branch-on-browser-global collector", () => {
   });
 });
 
+describe("effect-needs-cleanup provider dependency collection", () => {
+  it("refreshes DotLottie provider decisions when the focal file is cached", () => {
+    const consumer = writeFixtureFile(
+      "Playback.tsx",
+      'import { DotLottieReact } from "@lottiefiles/dotlottie-react";',
+    );
+    const unrelated = writeFixtureFile("Other.ts", "export const progress = 0;");
+    expect(collectFor(consumer, ["effect-needs-cleanup"])).toBeNull();
+    expect(collectFor(unrelated, ["effect-needs-cleanup"])).not.toBeNull();
+  });
+});
+
 describe("no-barrel-import collector", () => {
   const setupBarrelFixture = (): string => {
     writeFixtureFile("src/components/Button.tsx", "export const Button = () => null;\n");
@@ -337,6 +349,30 @@ describe("no-mutating-reducer-state collector", () => {
   });
 });
 
+it("tracks the imported handler provider and its unresolved React remap", () => {
+  const callerConfig = writeFixtureFile(
+    "tsconfig.json",
+    '{"compilerOptions":{"paths":{"~/*":["./hooks/*"]}}}',
+  );
+  const providerConfig = writeFixtureFile(
+    "hooks/tsconfig.json",
+    '{"compilerOptions":{"paths":{"react":["./local-react"]}}}',
+  );
+  const provider = writeFixtureFile("hooks/selection.ts", "export const useSelection = () => ({})");
+  const unrelated = writeFixtureFile("view/unused.ts", "export const unused = () => null;");
+  const consumer = writeFixtureFile(
+    "view/View.tsx",
+    'import { useSelection as useLocalSelection } from "~/selection"; import { unused } from "./unused";',
+  );
+  const trace = collectFor(consumer, ["advanced-event-handler-refs"]);
+
+  expect(trace?.contentPaths.has(callerConfig)).toBe(true);
+  expect(trace?.contentPaths.has(providerConfig)).toBe(true);
+  expect(trace?.contentPaths.has(provider)).toBe(true);
+  expect(trace?.existencePaths.has(fixturePath("hooks/local-react.ts"))).toBe(true);
+  expect(trace?.contentPaths.has(unrelated)).toBe(false);
+});
+
 describe("effect value helper collectors", () => {
   const affectedRuleIds = [
     "client-passive-event-listeners",
@@ -350,94 +386,96 @@ describe("effect value helper collectors", () => {
     "no-reset-all-state-on-prop-change",
   ];
 
-  it("records imported helper content for every affected rule and replays cached parse probes", () => {
-    writeFixtureFile(
-      "src/derive-visible.ts",
-      "export const deriveVisible = (items) => items.filter((item) => item.visible);\n",
-    );
-    const appPath = writeFixtureFile(
-      "src/App.tsx",
-      `import { deriveVisible as selectVisible } from "./derive-visible";
+  describe.each([
+    { label: "existing affected rules", ruleIds: affectedRuleIds },
+    { label: "no-chain-state-updates alone", ruleIds: ["no-chain-state-updates"] },
+  ])("$label", ({ ruleIds }) => {
+    it("records imported helper content for every affected rule and replays cached parse probes", () => {
+      writeFixtureFile(
+        "src/derive-visible.ts",
+        "export const deriveVisible = (items) => items.filter((item) => item.visible);\n",
+      );
+      const appPath = writeFixtureFile(
+        "src/App.tsx",
+        `import { deriveVisible as selectVisible } from "./derive-visible";
 export const App = ({ items }) => {
   const [visible, setVisible] = useState([]);
   useEffect(() => setVisible(selectVisible(items)), [items]);
   return visible.length;
 };\n`,
-    );
-    const firstTrace = collectFor(appPath, affectedRuleIds);
-    const repeatTrace = collectFor(appPath, affectedRuleIds);
-    for (const trace of [firstTrace, repeatTrace]) {
-      expect(trace?.contentPaths.has(fixturePath("src/derive-visible.ts"))).toBe(true);
-    }
-  });
+      );
+      const firstTrace = collectFor(appPath, ruleIds);
+      const repeatTrace = collectFor(appPath, ruleIds);
+      for (const trace of [firstTrace, repeatTrace]) {
+        expect(trace?.contentPaths.has(fixturePath("src/derive-visible.ts"))).toBe(true);
+      }
+    });
 
-  it("records alias manifests and every renamed re-export target on cached collections", () => {
-    writeFixtureFile("tsconfig.json", `{ "extends": "./tsconfig.base.json" }\n`);
-    writeFixtureFile(
-      "tsconfig.base.json",
-      `{ "compilerOptions": { "baseUrl": ".", "paths": { "@helpers": ["src/index"] } } }\n`,
-    );
-    writeFixtureFile(
-      "src/derive-visible.ts",
-      "export const internalVisible = (items) => items.filter((item) => item.visible);\n",
-    );
-    writeFixtureFile(
-      "src/index.ts",
-      `export { internalVisible as deriveVisible } from "./derive-visible";\n`,
-    );
-    const appPath = writeFixtureFile(
-      "src/App.tsx",
-      `import { deriveVisible } from "@helpers";
+    it("records alias manifests and every renamed re-export target on cached collections", () => {
+      writeFixtureFile("tsconfig.json", `{ "extends": "./tsconfig.base.json" }\n`);
+      writeFixtureFile(
+        "tsconfig.base.json",
+        `{ "compilerOptions": { "baseUrl": ".", "paths": { "@helpers": ["src/index"] } } }\n`,
+      );
+      writeFixtureFile(
+        "src/derive-visible.ts",
+        "export const internalVisible = (items) => items.filter((item) => item.visible);\n",
+      );
+      writeFixtureFile(
+        "src/index.ts",
+        `export { internalVisible as deriveVisible } from "./derive-visible";\n`,
+      );
+      const appPath = writeFixtureFile(
+        "src/App.tsx",
+        `import { deriveVisible } from "@helpers";
 export const App = ({ items }) => {
   const [visible, setVisible] = useState([]);
   useEffect(() => setVisible(deriveVisible(items)), [items]);
   return visible.length;
 };\n`,
-    );
-    const expectedContentPaths = [
-      fixturePath("tsconfig.json"),
-      fixturePath("tsconfig.base.json"),
-      fixturePath("src/index.ts"),
-      fixturePath("src/derive-visible.ts"),
-    ];
-    for (const trace of [
-      collectFor(appPath, affectedRuleIds),
-      collectFor(appPath, affectedRuleIds),
-    ]) {
-      for (const expectedPath of expectedContentPaths) {
-        expect(trace?.contentPaths.has(expectedPath)).toBe(true);
+      );
+      const expectedContentPaths = [
+        fixturePath("tsconfig.json"),
+        fixturePath("tsconfig.base.json"),
+        fixturePath("src/index.ts"),
+        fixturePath("src/derive-visible.ts"),
+      ];
+      for (const trace of [collectFor(appPath, ruleIds), collectFor(appPath, ruleIds)]) {
+        for (const expectedPath of expectedContentPaths) {
+          expect(trace?.contentPaths.has(expectedPath)).toBe(true);
+        }
       }
-    }
-  });
+    });
 
-  it("refreshes export resolutions after scan caches reset", () => {
-    writeFixtureFile("src/old.ts", "export const deriveVisible = (items) => items;\n");
-    writeFixtureFile("src/index.ts", `export { deriveVisible } from "./old";\n`);
-    const appPath = writeFixtureFile(
-      "src/App.tsx",
-      `import { deriveVisible } from "./index";
+    it("refreshes export resolutions after scan caches reset", () => {
+      writeFixtureFile("src/old.ts", "export const deriveVisible = (items) => items;\n");
+      writeFixtureFile("src/index.ts", `export { deriveVisible } from "./old";\n`);
+      const appPath = writeFixtureFile(
+        "src/App.tsx",
+        `import { deriveVisible } from "./index";
 export const App = ({ items }) => {
   useEffect(() => deriveVisible(items), [items]);
   return null;
 };\n`,
-    );
+      );
 
-    const firstTrace = collectFor(appPath, affectedRuleIds);
-    expect(firstTrace?.contentPaths.has(fixturePath("src/old.ts"))).toBe(true);
+      const firstTrace = collectFor(appPath, ruleIds);
+      expect(firstTrace?.contentPaths.has(fixturePath("src/old.ts"))).toBe(true);
 
-    writeFixtureFile(
-      "src/fresh-target.ts",
-      "export const deriveVisible = (items) => items.filter(Boolean);\n",
-    );
-    writeFixtureFile("src/index.ts", `export { deriveVisible } from "./fresh-target";\n`);
+      writeFixtureFile(
+        "src/fresh-target.ts",
+        "export const deriveVisible = (items) => items.filter(Boolean);\n",
+      );
+      writeFixtureFile("src/index.ts", `export { deriveVisible } from "./fresh-target";\n`);
 
-    const cachedTrace = collectFor(appPath, affectedRuleIds);
-    expect(cachedTrace).toEqual(firstTrace);
+      const cachedTrace = collectFor(appPath, ruleIds);
+      expect(cachedTrace).toEqual(firstTrace);
 
-    resetCrossFileExportCaches();
-    const refreshedTrace = collectFor(appPath, affectedRuleIds);
-    expect(refreshedTrace?.contentPaths.has(fixturePath("src/fresh-target.ts"))).toBe(true);
-    expect(refreshedTrace?.contentPaths.has(fixturePath("src/old.ts"))).toBe(false);
+      resetCrossFileExportCaches();
+      const refreshedTrace = collectFor(appPath, ruleIds);
+      expect(refreshedTrace?.contentPaths.has(fixturePath("src/fresh-target.ts"))).toBe(true);
+      expect(refreshedTrace?.contentPaths.has(fixturePath("src/old.ts"))).toBe(false);
+    });
   });
 });
 
@@ -791,8 +829,27 @@ export default function Page() {
       expect(trace).not.toBeNull();
       expect(trace?.contentPaths.has(fixturePath("package.json"))).toBe(true);
       expect(trace?.existencePaths.has(fixturePath("app/package.json"))).toBe(true);
+      expect(
+        Array.from(trace?.existencePaths ?? [], (probePath) => path.normalize(probePath)),
+      ).toContain(fixturePath("."));
     }
   });
+
+  it.each(["nextjs-missing-metadata", "nextjs-no-use-search-params-without-suspense"])(
+    "records the owning package location before resolving page dependencies for %s",
+    (ruleId) => {
+      writeFixtureFile("packages/example/package.json", '{"dependencies":{"react":"^19.0.0"}}');
+      const pagePath = writeFixtureFile(
+        "packages/example/app/page.tsx",
+        "export default () => <div />;",
+      );
+      const trace = collectFor(pagePath, [ruleId]);
+      expect(trace?.contentPaths.has(fixturePath("packages/example/package.json"))).toBe(true);
+      expect(
+        Array.from(trace?.existencePaths ?? [], (probePath) => path.normalize(probePath)),
+      ).toContain(fixturePath("packages/example"));
+    },
+  );
 
   it("records ancestor layout probes for a page file only", () => {
     writeFixtureFile("app/layout.tsx", "export default ({ children }) => children;\n");
@@ -1039,6 +1096,25 @@ it("records the API Platform provider manifest", () => {
   );
   const entry = writeFixtureFile("src/view.tsx", "export const View = () => null;");
   expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(manifest)).toBe(true);
+});
+
+describe("Splide event-vector dependencies", () => {
+  it("retains provider contents and negative resolution probes on cold and warm collection", () => {
+    const providerPath = writeFixtureFile(
+      "event-list.ts",
+      'export const subscriptions = [["ready", "onReady"]];',
+    );
+    const appPath = writeFixtureFile(
+      "GalleryView.tsx",
+      'import { subscriptions } from "./event-list"; export const value = subscriptions;',
+    );
+    const cold = collectFor(appPath, ["class-component-missing-component-will-unmount-teardown"]);
+    const warm = collectFor(appPath, ["class-component-missing-component-will-unmount-teardown"]);
+    expect(cold?.contentPaths.has(providerPath)).toBe(true);
+    expect(warm?.contentPaths).toEqual(cold?.contentPaths);
+    expect(warm?.existencePaths).toEqual(cold?.existencePaths);
+    expect(cold?.existencePaths.size).toBeGreaterThan(0);
+  });
 });
 
 it("records Next Pages package, routing configuration and root-pages probes", () => {

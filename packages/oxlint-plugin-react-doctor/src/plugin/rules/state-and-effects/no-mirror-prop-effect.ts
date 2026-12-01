@@ -2,7 +2,6 @@ import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
 import { areExpressionsStructurallyEqual } from "../../utils/are-expressions-structurally-equal.js";
 import { createComponentPropStackTracker } from "../../utils/create-component-prop-stack-tracker.js";
 import { defineRule } from "../../utils/define-rule.js";
-import { getCallbackStatements } from "../../utils/get-callback-statements.js";
 import { getEffectCallback } from "../../utils/get-effect-callback.js";
 import { getRootIdentifierName } from "../../utils/get-root-identifier-name.js";
 import { hasClosedReactHookProvider } from "../../utils/has-closed-react-hook-provider.js";
@@ -15,6 +14,7 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { unwrapDiscardedExpression } from "../../utils/unwrap-discarded-expression.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { getEffectStatementsWithoutEmptyCleanup } from "./utils/get-effect-statements-without-empty-cleanup.js";
 import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 
 // HACK: §1 of "You Might Not Need an Effect" — mirroring a prop into
@@ -167,7 +167,7 @@ export const noMirrorPropEffect = defineRule({
 
         const callback = getEffectCallback(effectCall);
         if (!callback) continue;
-        const bodyStatements = getCallbackStatements(callback);
+        const bodyStatements = getEffectStatementsWithoutEmptyCleanup(effectCall, callback);
         if (bodyStatements.length !== 1) continue;
         const onlyStatement = bodyStatements[0];
         const expressionNode =

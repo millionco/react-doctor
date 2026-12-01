@@ -11,6 +11,7 @@ import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { isBindingAssignmentTarget } from "../../utils/is-binding-assignment-target.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
+
 import { getRootIdentifier } from "../../utils/get-root-identifier.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";

@@ -19,6 +19,7 @@ import { resolveReactUseStatePair } from "../../../utils/resolve-react-use-state
 import type { RuleContext } from "../../../utils/rule-context.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { walkAst } from "../../../utils/walk-ast.js";
+import type { EffectStateWriteSite } from "./collect-effect-state-write-facts.js";
 
 interface RequestMapInsertion {
   node: EsTreeNode;
@@ -266,9 +267,11 @@ const hasAbortProviderMutation = (
   return false;
 };
 
-export const isOwnedRequestMapReset = (write: EsTreeNode, context: RuleContext): boolean => {
-  if (!isNodeOfType(write, "CallExpression")) return false;
-  const emptyState = write.arguments[0];
+export const isOwnedRequestMapReset = (
+  write: EffectStateWriteSite,
+  context: RuleContext,
+): boolean => {
+  const emptyState = write.value;
   const isRecordReset =
     isNodeOfType(emptyState, "ObjectExpression") && emptyState.properties.length === 0;
   if (
@@ -280,8 +283,8 @@ export const isOwnedRequestMapReset = (write: EsTreeNode, context: RuleContext):
       !isNativeGlobalReference(emptyState.callee, context))
   )
     return false;
-  const pair = resolveReactUseStatePair(write.callee, context.scopes);
-  const owner = findEnclosingFunction(write);
+  const pair = resolveReactUseStatePair(write.setter, context.scopes);
+  const owner = findEnclosingFunction(write.node);
   const component = pair ? findEnclosingFunction(pair.declarator) : null;
   if (!pair || !owner || !component) return false;
   if (isRecordReset) {
@@ -292,7 +295,7 @@ export const isOwnedRequestMapReset = (write: EsTreeNode, context: RuleContext):
         !isNodeOfType(node, "CallExpression") ||
         !isNodeOfType(node.callee, "MemberExpression") ||
         getStaticPropertyName(node.callee) !== "forEach" ||
-        !nodeDominatesNode(node, write, context)
+        !nodeDominatesNode(node, write.node, context)
       )
         return;
       const receiver = node.callee.object;
@@ -355,7 +358,7 @@ export const isOwnedRequestMapReset = (write: EsTreeNode, context: RuleContext):
             isNodeOfType(candidate.right, "ObjectExpression") &&
             candidate.right.properties.length === 0 &&
             nodeDominatesNode(node, candidate, context) &&
-            nodeDominatesNode(candidate, write, context)
+            nodeDominatesNode(candidate, write.node, context)
           )
             didClear = true;
           return;
@@ -452,7 +455,7 @@ export const isOwnedRequestMapReset = (write: EsTreeNode, context: RuleContext):
     for (const iteration of iterationsByCollection.get(collection) ?? []) {
       if (
         !isNodeOfType(iteration, "CallExpression") ||
-        !nodeDominatesNode(iteration, write, context)
+        !nodeDominatesNode(iteration, write.node, context)
       )
         continue;
       const callback = iteration.arguments[0];
@@ -484,7 +487,8 @@ export const isOwnedRequestMapReset = (write: EsTreeNode, context: RuleContext):
         continue;
       const didClear = (facts.clearsByCollection.get(collection) ?? []).some(
         (clear) =>
-          nodeDominatesNode(iteration, clear, context) && nodeDominatesNode(clear, write, context),
+          nodeDominatesNode(iteration, clear, context) &&
+          nodeDominatesNode(clear, write.node, context),
       );
       if (!didClear || hasAbortProviderMutation(release, owner, component, facts, context))
         continue;

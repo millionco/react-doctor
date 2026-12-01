@@ -114,6 +114,32 @@ export const Resize = () => {
     expect(hits).toHaveLength(0);
   });
 
+  it("clears native listener warnings only for replay of the same private entries", async () => {
+    const componentWithCleanup = (cleanupCollection: string) => `
+import { useEffect } from "react";
+
+export const Resize = () => {
+  useEffect(() => {
+    const resize = () => {};
+    const entries = Object.entries({ resize });
+    entries.forEach(([event, handler]) => window.addEventListener(event, handler));
+    return () =>
+      ${cleanupCollection}.forEach(([event, handler]) => window.removeEventListener(event, handler));
+  }, []);
+  return <span />;
+};
+`;
+    const projectDir = setupReactProject(tempRoot, "effect-needs-cleanup-entry-snapshot", {
+      files: {
+        "src/Replay.tsx": componentWithCleanup("entries"),
+        "src/Recreate.tsx": componentWithCleanup("Object.entries({ resize: () => {} })"),
+      },
+    });
+
+    const hits = await collectRuleHits(projectDir, "effect-needs-cleanup");
+    expect(hits.map((hit) => hit.filePath)).toEqual(["src/Recreate.tsx"]);
+  });
+
   it("does NOT flag React Native subscription objects cleaned up with `.remove()`", async () => {
     const projectDir = setupReactProject(tempRoot, "effect-needs-cleanup-rn-sub-remove", {
       packageJsonExtras: {
@@ -1007,6 +1033,36 @@ export function RenamedReceiver() {
       },
     });
 
+    const hits = await collectRuleHits(projectDir, "effect-needs-cleanup");
+    expect(hits).toHaveLength(0);
+  });
+
+  it("accepts the declared callable Navigation contract with either receiver name", async () => {
+    const projectDir = setupReactProject(tempRoot, "effect-needs-cleanup-declared-navigation", {
+      files: {
+        "src/DeclaredNavigation.tsx": `import { useEffect } from "react";
+interface Navigation {
+  addListener: (event: "transitionEnd", callback: () => void) => () => void;
+}
+declare function useNavigation(): Navigation;
+export const RenamedReceiver = () => {
+  const coveredNavigation = useNavigation();
+  useEffect(() => {
+    const stop = coveredNavigation.addListener("transitionEnd", () => {});
+    return () => stop();
+  }, [coveredNavigation]);
+  return null;
+};
+export const NavigationReceiver = () => {
+  const navigation = useNavigation();
+  useEffect(() => {
+    const stop = navigation.addListener("transitionEnd", () => {});
+    return () => stop();
+  }, [navigation]);
+  return null;
+};`,
+      },
+    });
     const hits = await collectRuleHits(projectDir, "effect-needs-cleanup");
     expect(hits).toHaveLength(0);
   });

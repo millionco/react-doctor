@@ -77,16 +77,20 @@ class SemanticRuleContext implements RuleContext {
     this.programRoot = baseContext.sourceCode?.ast ?? null;
   }
 
-  get sourceCode(): BaseRuleContext["sourceCode"] {
-    return this.baseContext.sourceCode;
-  }
-
   // Resolve from the host's modern `filename` property, falling back to
   // its deprecated `getFilename()` invoked ON the host (so a `this`-bound
   // class method keeps its binding — forwarding a bare reference dropped
   // `this` and returned `undefined` under ESLint 9, crashing rules).
   get filename(): string | undefined {
     return this.baseContext.filename ?? this.baseContext.getFilename?.();
+  }
+
+  get sourceCode(): BaseRuleContext["sourceCode"] {
+    return this.baseContext.sourceCode;
+  }
+
+  getSourceText(): string | undefined {
+    return this.baseContext.sourceCode?.getText?.();
   }
 
   get scopes(): ScopeAnalysis {
@@ -119,6 +123,11 @@ class SemanticRuleContext implements RuleContext {
     return resolvedControlFlow;
   }
 }
+
+export const getRuleSourceText = (context: RuleContext): string | undefined =>
+  context instanceof SemanticRuleContext
+    ? context.getSourceText()
+    : context.sourceCode?.getText?.();
 
 export const wrapWithSemanticContext = (rule: Rule): HostRule => ({
   ...rule,

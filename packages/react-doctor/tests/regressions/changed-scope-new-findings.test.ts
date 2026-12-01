@@ -5,6 +5,11 @@ import path from "node:path";
 import * as Schema from "effect/Schema";
 import { JsonReport } from "@react-doctor/core/schemas";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  CHANGED_SCOPE_COMPARISON_TIMEOUT_MS,
+  CHANGED_SCOPE_SCAN_TIMEOUT_MS,
+} from "../constants.js";
+
 import { CHANGED_SCOPE_COMPARISON_TEST_TIMEOUT_MS } from "../constants.js";
 import { commitAll, initGitRepo, writeFile, writeJson } from "./_helpers.js";
 
@@ -76,6 +81,7 @@ const scan = (directory: string, flags: string[] = [], respectInlineDisables = f
     ],
     {
       encoding: "utf-8",
+      timeout: CHANGED_SCOPE_SCAN_TIMEOUT_MS,
       env: { ...process.env, CI: "true", REACT_DOCTOR_NO_UPDATE_NOTIFIER: "1" },
     },
   );
@@ -93,6 +99,7 @@ interface ComparisonCase {
   headSource?: string;
   rename?: boolean;
   untracked?: boolean;
+  untrackedRename?: boolean;
   copy?: boolean;
   deleteFile?: boolean;
   expectedCount: number;
@@ -167,6 +174,12 @@ const CASES: ComparisonCase[] = [
   },
   { name: "rename unchanged content", baseSource: EFFECT, rename: true, expectedCount: 0 },
   {
+    name: "move a tracked file to an untracked path",
+    baseSource: EFFECT,
+    untrackedRename: true,
+    expectedCount: 0,
+  },
+  {
     name: "new untracked file",
     baseSource: EFFECT,
     untracked: true,
@@ -183,7 +196,7 @@ const CASES: ComparisonCase[] = [
   { name: "delete a file", baseSource: EFFECT, deleteFile: true, expectedCount: 0 },
 ];
 
-describe("changed scope compares findings through the CLI", () => {
+describe("changed scope CLI comparisons", { timeout: CHANGED_SCOPE_COMPARISON_TIMEOUT_MS }, () => {
   let directory: string;
   let reportFile: string;
 
@@ -218,7 +231,8 @@ describe("changed scope compares findings through the CLI", () => {
     if (testCase.untracked || testCase.copy) writeFile(path.join(directory, "src/new.tsx"), EFFECT);
     if (testCase.copy) execFileSync("git", ["add", "src/new.tsx"], { cwd: directory });
     if (testCase.deleteFile) fs.rmSync(sourcePath);
-    const flags = testCase.untracked ? ["--include-untracked"] : [];
+    if (testCase.untrackedRename) fs.renameSync(sourcePath, path.join(directory, "src/moved.tsx"));
+    const flags = testCase.untracked || testCase.untrackedRename ? ["--include-untracked"] : [];
     const gitResult = scan(directory, ["--scope", "changed", "--base", "HEAD", ...flags]);
     const savedResult = scan(directory, ["--scope", "changed", "--baseline", reportFile, ...flags]);
     for (const result of [gitResult, savedResult]) {
@@ -288,7 +302,9 @@ describe("changed scope compares findings through the CLI", () => {
     { ignore: { rules: ["react-hooks/exhaustive-deps"] } },
     { ignore: { tags: ["test-noise"] } },
     { rules: { "react-hooks/exhaustive-deps": "off" } },
-    { ignore: { overrides: [{ files: ["src/app.tsx"], rules: ["react-hooks/exhaustive-deps"] }] } },
+    {
+      ignore: { overrides: [{ files: ["src/app.tsx"], rules: ["react-hooks/exhaustive-deps"] }] },
+    },
   ])("applies current config to both sides of a saved comparison: %j", (config) => {
     const sourcePath = path.join(directory, "src/app.tsx");
     writeFile(sourcePath, EFFECT);
@@ -353,7 +369,9 @@ describe("changed scope compares findings through the CLI", () => {
       name: "native-fixture",
       dependencies: { react: "^19.0.0", "react-native": "0.76.0" },
     });
-    writeJson(path.join(directory, "doctor.config.json"), { rawTextWrapperComponents: ["Button"] });
+    writeJson(path.join(directory, "doctor.config.json"), {
+      rawTextWrapperComponents: ["Button"],
+    });
     const sourcePath = path.join(directory, "src/app.tsx");
     const nativeSource =
       'import { View } from "react-native";\nconst Button = ({ children }) => <View>{children}</View>;\nexport const App = () => <Button>Cancel</Button>;\n';

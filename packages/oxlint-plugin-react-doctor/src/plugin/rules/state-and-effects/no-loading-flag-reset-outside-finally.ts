@@ -1,3 +1,16 @@
+import * as path from "node:path";
+import { findNearestPackageDirectory } from "../../utils/read-nearest-package-manifest.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import {
+  hasStaticViteModuleResolution,
+  resolveUniqueViteRelativeModule,
+} from "../../utils/has-static-vite-module-resolution.js";
+import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
+import {
+  isGlobalNamespaceUnmodified,
+  isProvenUnmodifiedGlobalNamespaceReference,
+} from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { collectLoadingLifecycleResets } from "../../utils/collect-loading-lifecycle-resets.js";
 import { resolveConstIdentifierAlias } from "../../utils/resolve-const-identifier-alias.js";
 import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-path.js";
@@ -14,9 +27,15 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { getImportBindingForName } from "../../utils/find-import-source-for-name.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call.js";
+import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
+import { isTypeScriptTypePosition } from "../../utils/is-typescript-type-position.js";
+
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import {
   chainCarriesRejectionHandler,
@@ -29,8 +48,11 @@ import {
 } from "../../utils/is-never-rejecting-expression.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
+import { nodeDominatesNode } from "../../utils/node-dominates-node.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isProvenNonThrowingBuiltInCall } from "../../utils/is-proven-non-throwing-built-in-call.js";
+import { isProvenPromiseExpression } from "../../utils/is-proven-promise-expression.js";
+import { isClosedReactHookCall } from "../../utils/is-closed-react-hook-call.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookResultReference } from "../../utils/is-react-hook-result-reference.js";
 import type { ResolvedCrossFileExport } from "../../utils/resolve-cross-file-export.js";
@@ -45,6 +67,7 @@ import { subtreeCanThrowSynchronously } from "../../utils/subtree-can-throw-sync
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
 import { walkSynchronousCallbackFlow } from "../../utils/walk-synchronous-callback-flow.js";
+import { isMatchingSpinnerParameterReset } from "./utils/is-matching-spinner-parameter-reset.js";
 
 const MESSAGE =
   "This resets a loading/busy flag only on the success path: if the awaited call rejects the reset never runs and the flag stays stuck truthy (a spinner that never stops, a button disabled forever). Move the reset into a `finally` block, or mirror it on every catch, so it clears on rejection too.";
@@ -355,6 +378,149 @@ const isAllSettledArrayExpressionEvaluationSafe = (
     );
   });
 
+const PROMISE_ARRAY_INTRINSIC_ACCESS = new Set([
+  "Array",
+  "Object",
+  "Reflect",
+  "Symbol",
+  "globalThis",
+  "window",
+  "document",
+  "self",
+  "global",
+  "process",
+  "parent",
+  "top",
+  "frames",
+  "Function",
+  "eval",
+  "require",
+  "module",
+  "exports",
+]);
+const INTRINSIC_PROTOTYPE_PROPERTIES = new Set([
+  "prototype",
+  "__proto__",
+  "constructor",
+  "getPrototypeOf",
+]);
+const CLOSED_PROMISE_FACTORY_METHODS = new Set(["resolve", "reject", "allSettled"]);
+const closedPromiseArrayScope = new WeakMap<ScopeAnalysis, boolean>();
+
+const hasClosedPromiseArrayIntrinsics = (scopes: ScopeAnalysis): boolean => {
+  const cached = closedPromiseArrayScope.get(scopes);
+  if (cached !== undefined) return cached;
+  let closed = true;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (!closed) return false;
+    const dependency = getRuntimeStaticDependencySource(node);
+    if (
+      (dependency !== null && dependency !== "react") ||
+      isNodeOfType(node, "ThisExpression") ||
+      isNodeOfType(node, "ImportExpression") ||
+      (isNodeOfType(node, "TSImportEqualsDeclaration") && node.importKind !== "type")
+    ) {
+      closed = false;
+      return false;
+    }
+    if (isNodeOfType(node, "MemberExpression")) {
+      const name = getStaticPropertyName(node);
+      if (name === null || INTRINSIC_PROTOTYPE_PROPERTIES.has(name)) closed = false;
+    }
+    if (
+      isNodeOfType(node, "ObjectPattern") &&
+      node.properties.some((property) => {
+        if (!isNodeOfType(property, "Property")) return false;
+        const name = getStaticPropertyKeyName(property, { allowComputedString: true });
+        return name === null || INTRINSIC_PROTOTYPE_PROPERTIES.has(name);
+      })
+    )
+      closed = false;
+    if (!isNodeOfType(node, "Identifier") || !scopes.isGlobalReference(node)) return;
+    if (PROMISE_ARRAY_INTRINSIC_ACCESS.has(node.name)) closed = false;
+    if (node.name !== "Promise") return;
+    const member = node.parent;
+    if (
+      !isNodeOfType(member, "MemberExpression") ||
+      member.object !== node ||
+      member.optional ||
+      !CLOSED_PROMISE_FACTORY_METHODS.has(getStaticPropertyName(member) ?? "") ||
+      !isNodeOfType(member.parent, "CallExpression") ||
+      member.parent.callee !== member ||
+      member.parent.optional
+    ) {
+      closed = false;
+    }
+  });
+  closedPromiseArrayScope.set(scopes, closed);
+  return closed;
+};
+
+const isScalarConstant = (rawValue: EsTreeNode): boolean => {
+  const value = stripParenExpression(rawValue);
+  if (isNodeOfType(value, "TemplateLiteral")) return value.expressions.length === 0;
+  return (
+    isNodeOfType(value, "Literal") &&
+    !("regex" in value) &&
+    (value.value === null || typeof value.value !== "object")
+  );
+};
+
+const getInitializedConstTask = (
+  callee: EsTreeNodeOfType<"Identifier">,
+  invocation: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  const symbol = scopes.symbolFor(callee);
+  const initializer = symbol ? getDirectConstInitializer(symbol) : null;
+  const declaration = symbol?.declarationNode.parent;
+  const block = declaration?.parent;
+  if (
+    !initializer ||
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    !isNodeOfType(block, "BlockStatement") ||
+    findEnclosingFunction(declaration) !== findEnclosingFunction(invocation)
+  )
+    return null;
+  let useStatement: EsTreeNode = invocation;
+  while (useStatement.parent && useStatement.parent !== block) {
+    useStatement = useStatement.parent;
+  }
+  const declarationIndex = block.body.findIndex((statement) => statement === declaration);
+  const useIndex = block.body.findIndex((statement) => statement === useStatement);
+  return declarationIndex >= 0 && useIndex > declarationIndex
+    ? stripParenExpression(initializer)
+    : null;
+};
+
+const isEagerSafePromiseArrayElement = (element: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const call = stripParenExpression(element);
+  if (isScalarConstant(call)) return true;
+  if (!isNodeOfType(call, "CallExpression") || call.optional) return false;
+  const method = getPromiseCombinatorMethodName(call, scopes);
+  if (method === "resolve" || method === "reject") {
+    return (
+      call.arguments.length <= 1 &&
+      call.arguments.every(isScalarConstant) &&
+      isProvenPromiseExpression(call, scopes, { requireUnmodifiedGlobalPromise: true })
+    );
+  }
+  if (call.arguments.length !== 0) return false;
+  const callee = stripParenExpression(call.callee);
+  const task = isNodeOfType(callee, "Identifier")
+    ? getInitializedConstTask(callee, call, scopes)
+    : callee;
+  if (!isFunctionLike(task) || !task.async || task.generator || task.params.length !== 0)
+    return false;
+  if (!isNodeOfType(task.body, "BlockStatement")) return isScalarConstant(task.body);
+  if (task.body.body.length !== 1) return false;
+  const [completion] = task.body.body;
+  return (
+    (isNodeOfType(completion, "ReturnStatement") || isNodeOfType(completion, "ThrowStatement")) &&
+    (!completion.argument || isScalarConstant(completion.argument))
+  );
+};
+
 const isProvenLocalArrayBinding = (argument: EsTreeNode, scopes?: ScopeAnalysis): boolean => {
   if (!scopes || !isNodeOfType(argument, "Identifier")) return false;
   const symbol = scopes.symbolFor(argument);
@@ -436,7 +602,19 @@ const isNeverRejectingPromiseCombinatorCall = (
     const argument = callNode.arguments[0] ? stripParenExpression(callNode.arguments[0]) : null;
     if (!argument) return false;
     if (isNodeOfType(argument, "ArrayExpression")) {
-      return isAllSettledArrayExpressionEvaluationSafe(argument, scopes);
+      return (
+        isAllSettledArrayExpressionEvaluationSafe(argument, scopes) ||
+        Boolean(
+          scopes &&
+          !callNode.optional &&
+          callNode.arguments.length === 1 &&
+          argument.elements.every((element) =>
+            Boolean(element && isEagerSafePromiseArrayElement(element, scopes)),
+          ) &&
+          isProvenPromiseExpression(callNode, scopes, { requireUnmodifiedGlobalPromise: true }) &&
+          hasClosedPromiseArrayIntrinsics(scopes),
+        )
+      );
     }
     if (isProvenLocalArrayBinding(argument, scopes)) return true;
     if (isProvenNonThrowingArrayFactoryCall(argument, depth, scopes)) return true;
@@ -1119,13 +1297,254 @@ const isNeverRejectingExpression = (
   if (isNeverRejectingHelperCall(inner, scopes)) return true;
   return isNeverRejectingLocalAsyncHelperCall(inner, depth, scopes);
 };
+const promiseRealmIsUnmodifiedByScopes = new WeakMap<ScopeAnalysis, boolean>();
+const OPAQUE_REALM_GLOBAL_NAMES = new Set([
+  "Object",
+  "Reflect",
+  "Function",
+  "eval",
+  "setTimeout",
+  "setInterval",
+  "document",
+  "frames",
+]);
+const GLOBAL_REALM_RECEIVER_NAMES = new Set(["window", "self", "globalThis", "global"]);
+const isUnrestrictedRealmReceiver = (node: EsTreeNode): boolean => {
+  const reference = findTransparentExpressionRoot(node);
+  const member = reference.parent;
+  return !(
+    isNodeOfType(member, "MemberExpression") &&
+    member.object === reference &&
+    !member.computed &&
+    getStaticPropertyName(member) === "localStorage"
+  );
+};
+const PROMISE_METHOD_NAMES = new Set(["then", "catch", "finally"]);
+const PROTOTYPE_ESCAPE_PROPERTY_NAMES = new Set([
+  "constructor",
+  "prototype",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
+const isPromiseRealmUnmodified = (scopes: ScopeAnalysis): boolean => {
+  const cached = promiseRealmIsUnmodifiedByScopes.get(scopes);
+  if (cached !== undefined) return cached;
+  if (!isGlobalNamespaceUnmodified("Promise", scopes)) {
+    promiseRealmIsUnmodifiedByScopes.set(scopes, false);
+    return false;
+  }
+  let hasOpaquePrototypeMutation = false;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (hasOpaquePrototypeMutation) return false;
+    if (
+      isNodeOfType(node, "ThisExpression") ||
+      (isNodeOfType(node, "Identifier") &&
+        scopes.isGlobalReference(node) &&
+        (OPAQUE_REALM_GLOBAL_NAMES.has(node.name) ||
+          (GLOBAL_REALM_RECEIVER_NAMES.has(node.name) && isUnrestrictedRealmReceiver(node))))
+    ) {
+      hasOpaquePrototypeMutation = true;
+      return false;
+    }
+    if (isNodeOfType(node, "ObjectPattern")) {
+      if (
+        node.properties.some((property) => {
+          if (!isNodeOfType(property, "Property") || property.computed) return true;
+          const key = isNodeOfType(property.key, "Identifier")
+            ? property.key.name
+            : isNodeOfType(property.key, "Literal")
+              ? property.key.value
+              : null;
+          return (
+            typeof key !== "string" ||
+            PROTOTYPE_ESCAPE_PROPERTY_NAMES.has(key) ||
+            PROMISE_METHOD_NAMES.has(key)
+          );
+        })
+      ) {
+        hasOpaquePrototypeMutation = true;
+        return false;
+      }
+    }
+    if (!isNodeOfType(node, "MemberExpression")) return;
+    const property = getStaticPropertyName(node);
+    if (
+      property === null ||
+      PROTOTYPE_ESCAPE_PROPERTY_NAMES.has(property) ||
+      (PROMISE_METHOD_NAMES.has(property) && isWithinAssignmentTarget(node)) ||
+      isProvenGlobalNamespaceReference(node, "Reflect", scopes) ||
+      isProvenGlobalNamespaceReference(node, "Object", scopes)
+    ) {
+      hasOpaquePrototypeMutation = true;
+      return false;
+    }
+  });
+  if (hasOpaquePrototypeMutation) {
+    promiseRealmIsUnmodifiedByScopes.set(scopes, false);
+    return false;
+  }
+  promiseRealmIsUnmodifiedByScopes.set(scopes, true);
+  return true;
+};
+
+const isDefinitelyInitializedRead = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  if (isNodeOfType(node, "Literal")) return true;
+  if (!isNodeOfType(node, "Identifier")) return false;
+  const symbol = scopes.symbolFor(node);
+  if (!symbol) return false;
+  if (symbol.kind === "parameter") return true;
+  const declaration = symbol.declarationNode.parent;
+  const block = declaration?.parent;
+  const useStart = getNodeStart(node);
+  const declarationEnd = declaration ? getNodeEnd(declaration) : null;
+  return (
+    symbol.kind === "const" &&
+    isNodeOfType(symbol.declarationNode, "VariableDeclarator") &&
+    symbol.declarationNode.id === symbol.bindingIdentifier &&
+    isNodeOfType(declaration, "VariableDeclaration") &&
+    isNodeOfType(block, "BlockStatement") &&
+    findEnclosingFunction(node) === findEnclosingFunction(declaration) &&
+    isAstDescendant(node, block) &&
+    useStart !== null &&
+    declarationEnd !== null &&
+    declarationEnd < useStart
+  );
+};
+
+const isDirectAsyncPromiseProducer = (call: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  if (!isNodeOfType(call, "CallExpression") || call.optional) return false;
+  const callee = stripParenExpression(call.callee);
+  if (!isNodeOfType(callee, "Identifier") || !scopes.symbolFor(callee)) return false;
+  if (!call.arguments.every((argument) => isDefinitelyInitializedRead(argument, scopes)))
+    return false;
+  const local = resolveExactLocalFunction(callee, scopes);
+  if (local && isFunctionLike(local) && local.async) {
+    return (
+      !("generator" in local && local.generator) &&
+      (scopes.symbolFor(callee)?.kind === "function" || isDefinitelyInitializedRead(callee, scopes))
+    );
+  }
+  const symbol = scopes.symbolFor(callee);
+  if (
+    symbol?.kind !== "import" ||
+    !symbol.references.every((reference) => reference.flag === "read") ||
+    !hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes)
+  )
+    return false;
+  const binding = getImportBindingForName(callee, callee.name);
+  if (!binding?.source.startsWith(".") || binding.isNamespace || !binding.exportedName)
+    return false;
+  const resolved = resolveCrossFileExportWithinBudget(binding.source, binding.exportedName);
+  if (
+    !resolved ||
+    !currentLintedFilename ||
+    findNearestPackageDirectory(resolved.filePath) !==
+      findNearestPackageDirectory(path.resolve(currentLintedFilename)) ||
+    resolveUniqueViteRelativeModule(currentLintedFilename, binding.source) !== resolved.filePath ||
+    !isFunctionLike(resolved.node) ||
+    !resolved.node.async
+  )
+    return false;
+  if ("generator" in resolved.node && resolved.node.generator) return false;
+  const foreignScopes = analyzeScopes(resolved.programNode);
+  return (
+    isStableForeignHelper(resolved.node, foreignScopes) && isPromiseRealmUnmodified(foreignScopes)
+  );
+};
+
+const isLiteralStateNotification = (call: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  if (!isNodeOfType(call, "CallExpression") || call.optional || call.arguments.length !== 1)
+    return false;
+  const [argument] = call.arguments;
+  if (!isNodeOfType(argument, "Literal") || typeof argument.value !== "string") return false;
+  const callee = stripParenExpression(call.callee);
+  if (isNodeOfType(callee, "MemberExpression") && !callee.computed && !callee.optional) {
+    const receiver = stripParenExpression(callee.object);
+    return (
+      isProvenUnmodifiedGlobalNamespaceReference(receiver, "console", scopes, undefined, true) &&
+      isProvenNonThrowingBuiltInCall(call, scopes)
+    );
+  }
+  if (!isNodeOfType(callee, "Identifier")) return false;
+  const symbol = scopes.symbolFor(callee);
+  const declarator = symbol?.declarationNode;
+  if (symbol?.kind !== "const" || !isNodeOfType(declarator, "VariableDeclarator")) return false;
+  return (
+    isNodeOfType(declarator.id, "ArrayPattern") &&
+    declarator.id.elements[1] === symbol.bindingIdentifier &&
+    symbol.references.every((reference) => reference.flag === "read") &&
+    hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes) &&
+    isNodeOfType(declarator.init, "CallExpression") &&
+    isReactApiCall(declarator.init, "useState", scopes)
+  );
+};
+
+const hasTerminalStateNotificationCatch = (
+  expression: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(expression, "CallExpression") ||
+    expression.optional ||
+    expression.arguments.length !== 1
+  )
+    return false;
+  const catchMember = stripParenExpression(expression.callee);
+  if (
+    !isNodeOfType(catchMember, "MemberExpression") ||
+    catchMember.computed ||
+    catchMember.optional ||
+    getStaticPropertyName(catchMember) !== "catch"
+  )
+    return false;
+  const [onRejected] = expression.arguments;
+  if (
+    !isNodeOfType(onRejected, "ArrowFunctionExpression") ||
+    onRejected.async ||
+    onRejected.params.length !== 0 ||
+    !isNodeOfType(onRejected.body, "BlockStatement") ||
+    onRejected.body.body.length === 0 ||
+    !onRejected.body.body.every(
+      (statement) =>
+        isNodeOfType(statement, "ExpressionStatement") &&
+        isLiteralStateNotification(stripParenExpression(statement.expression), scopes),
+    )
+  )
+    return false;
+  const fulfilled = stripParenExpression(catchMember.object);
+  if (
+    !isNodeOfType(fulfilled, "CallExpression") ||
+    fulfilled.optional ||
+    fulfilled.arguments.length !== 1 ||
+    !isNodeOfType(fulfilled.arguments[0], "ArrowFunctionExpression")
+  )
+    return false;
+  const thenMember = stripParenExpression(fulfilled.callee);
+  return (
+    isNodeOfType(thenMember, "MemberExpression") &&
+    !thenMember.computed &&
+    !thenMember.optional &&
+    getStaticPropertyName(thenMember) === "then" &&
+    currentLintedFilename !== undefined &&
+    hasStaticViteModuleResolution(currentLintedFilename) &&
+    isPromiseRealmUnmodified(scopes) &&
+    isDirectAsyncPromiseProducer(stripParenExpression(thenMember.object), scopes)
+  );
+};
+
 const isNeverRejectingAwaitedExpression = (
   awaitNode: EsTreeNodeOfType<"AwaitExpression">,
   scopes: ScopeAnalysis,
 ): boolean => {
   const awaited = awaitNode.argument;
   if (!awaited) return false;
-  return isNeverRejectingExpression(awaited, NEVER_REJECTING_ANALYSIS_MAX_DEPTH, scopes);
+  return (
+    hasTerminalStateNotificationCatch(stripParenExpression(awaited), scopes) ||
+    isNeverRejectingExpression(awaited, NEVER_REJECTING_ANALYSIS_MAX_DEPTH, scopes)
+  );
 };
 
 const CANCELLATION_GUARD_TEST_PATTERN =
@@ -2261,6 +2680,7 @@ const isCleanupInvalidationPairedWithRestart = (
   writeNode: EsTreeNode,
   functionNode: EsTreeNode,
   truthySets: ReadonlyArray<SetterCall>,
+  resetNode: EsTreeNode,
   context: RuleContext,
 ): boolean => {
   const cleanup = findEnclosingFunction(writeNode);
@@ -2283,7 +2703,307 @@ const isCleanupInvalidationPairedWithRestart = (
     );
   });
   if (hasStableDependencies) return true;
-  return doesEffectRestartLoadingRequest(effect, functionNode, truthySets, context);
+  return doesEffectRestartLoadingRequest(effect, functionNode, truthySets, context, {
+    cleanup,
+    invalidation: writeNode,
+    resetNode,
+  });
+};
+
+const resolveDirectStateSetter = (setter: EsTreeNode, context: RuleContext) => {
+  const symbol = context.scopes.symbolFor(setter);
+  const declaration = symbol?.declarationNode;
+  const initializer = symbol?.initializer && stripParenExpression(symbol.initializer);
+  return symbol?.kind === "const" &&
+    isNodeOfType(declaration, "VariableDeclarator") &&
+    isNodeOfType(declaration.id, "ArrayPattern") &&
+    declaration.id.elements[1] === symbol.bindingIdentifier &&
+    isNodeOfType(initializer, "CallExpression") &&
+    isClosedReactHookCall(initializer, "useState", context.scopes)
+    ? symbol
+    : null;
+};
+
+const isClosedResetPairedWithRestart = (
+  effect: EsTreeNode,
+  cleanup: EsTreeNode,
+  invalidation: EsTreeNode,
+  functionNode: EsTreeNode,
+  truthyCall: EsTreeNodeOfType<"CallExpression">,
+  resetNode: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(effect, "ArrowFunctionExpression") ||
+    effect.async ||
+    !isNodeOfType(effect.body, "BlockStatement") ||
+    !isNodeOfType(cleanup, "ArrowFunctionExpression") ||
+    cleanup.async ||
+    !isNodeOfType(cleanup.body, "BlockStatement") ||
+    cleanup.body.body.length !== 1 ||
+    !isNodeOfType(invalidation, "AssignmentExpression") ||
+    invalidation.operator !== "+=" ||
+    !isNodeOfType(invalidation.right, "Literal") ||
+    invalidation.right.value !== 1 ||
+    cleanup.body.body[0] !== invalidation.parent
+  )
+    return false;
+  const [gate, launch, returned] = effect.body.body;
+  if (
+    effect.body.body.length !== 3 ||
+    !isNodeOfType(gate, "IfStatement") ||
+    gate.alternate ||
+    !isNodeOfType(gate.consequent, "BlockStatement") ||
+    gate.consequent.body.length !== 1 ||
+    !isNodeOfType(gate.consequent.body[0], "ReturnStatement") ||
+    gate.consequent.body[0].argument ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    returned.argument !== cleanup ||
+    !isNodeOfType(launch, "ExpressionStatement")
+  )
+    return false;
+  const invocation =
+    isNodeOfType(launch.expression, "UnaryExpression") && launch.expression.operator === "void"
+      ? launch.expression.argument
+      : launch.expression;
+  if (
+    !isNodeOfType(invocation, "CallExpression") ||
+    invocation.optional ||
+    invocation.arguments.length !== 0 ||
+    resolveSameFileHelperFunction(invocation, context.scopes) !== functionNode
+  )
+    return false;
+
+  const test = stripParenExpression(gate.test);
+  if (!isNodeOfType(test, "UnaryExpression") || test.operator !== "!") return false;
+  const gateValue = stripParenExpression(test.argument);
+  if (!isNodeOfType(gateValue, "Identifier")) return false;
+  const gateSymbol = context.scopes.symbolFor(gateValue);
+  const owner = getOwningFunction(functionNode);
+  if (
+    !gateSymbol ||
+    gateSymbol.kind !== "parameter" ||
+    findEnclosingFunction(gateSymbol.bindingIdentifier) !== owner ||
+    gateSymbol.references.some((reference) => reference.flag !== "read")
+  )
+    return false;
+  const effectCall = findTransparentExpressionRoot(effect).parent;
+  const hasGateDependency = (call: EsTreeNode | null | undefined): boolean => {
+    if (
+      !isNodeOfType(call, "CallExpression") ||
+      !isClosedReactHookCall(call, "useEffect", context.scopes) ||
+      findEnclosingFunction(call) !== owner ||
+      !context.cfg.isUnconditionalFromEntry(call)
+    )
+      return false;
+    const dependencies = call.arguments[1];
+    return (
+      isNodeOfType(dependencies, "ArrayExpression") &&
+      dependencies.elements.some(
+        (value) =>
+          isNodeOfType(value, "Identifier") && context.scopes.symbolFor(value) === gateSymbol,
+      )
+    );
+  };
+  if (!hasGateDependency(effectCall) || !isNodeOfType(effectCall, "CallExpression")) return false;
+  const restartDependencies = effectCall.arguments[1];
+  const callbackSymbol = isNodeOfType(invocation.callee, "Identifier")
+    ? context.scopes.symbolFor(invocation.callee)
+    : null;
+  const callbackInitializer =
+    callbackSymbol?.initializer && stripParenExpression(callbackSymbol.initializer);
+  if (
+    callbackSymbol?.kind !== "const" ||
+    !isNodeOfType(callbackInitializer, "CallExpression") ||
+    !isClosedReactHookCall(callbackInitializer, "useCallback", context.scopes) ||
+    !isNodeOfType(restartDependencies, "ArrayExpression") ||
+    !restartDependencies.elements.some(
+      (element) =>
+        isNodeOfType(element, "Identifier") && context.scopes.symbolFor(element) === callbackSymbol,
+    )
+  )
+    return false;
+
+  let hasDirectEval = false;
+  walkAst(owner, (node) => {
+    if (
+      isNodeOfType(node, "CallExpression") &&
+      isNodeOfType(node.callee, "Identifier") &&
+      node.callee.name === "eval" &&
+      context.scopes.isGlobalReference(node.callee)
+    ) {
+      hasDirectEval = true;
+      return false;
+    }
+  });
+  if (hasDirectEval) return false;
+
+  const holder = getReactRefCurrent(invalidation.left, context);
+  const holderSymbol = holder && context.scopes.symbolFor(holder.object);
+  const hook = holderSymbol?.initializer && stripParenExpression(holderSymbol.initializer);
+  const seed = isNodeOfType(hook, "CallExpression") ? hook.arguments[0] : null;
+  if (
+    !holderSymbol ||
+    holderSymbol.kind !== "const" ||
+    !isNodeOfType(hook, "CallExpression") ||
+    !isClosedReactHookCall(hook, "useRef", context.scopes) ||
+    hook.arguments.length !== 1 ||
+    !isNodeOfType(seed, "Literal") ||
+    seed.value !== 0
+  )
+    return false;
+  let acquisition: EsTreeNode | null = null;
+  const comparisons: EsTreeNodeOfType<"BinaryExpression">[] = [];
+  for (const reference of holderSymbol.references) {
+    const member = reference.identifier.parent;
+    if (
+      reference.flag !== "read" ||
+      !isNodeOfType(member, "MemberExpression") ||
+      member.object !== reference.identifier ||
+      getStaticPropertyName(member) !== "current"
+    )
+      return false;
+    const use = member.parent;
+    if (member === holder && use === invalidation) continue;
+    if (
+      isNodeOfType(use, "UpdateExpression") &&
+      use.operator === "++" &&
+      use.prefix &&
+      use.argument === member &&
+      findEnclosingFunction(use) === functionNode &&
+      !acquisition
+    ) {
+      acquisition = use;
+    } else if (
+      isNodeOfType(use, "BinaryExpression") &&
+      (use.operator === "===" || use.operator === "!==") &&
+      findEnclosingFunction(use) === functionNode
+    ) {
+      comparisons.push(use);
+    } else {
+      return false;
+    }
+  }
+  const claimDeclaration = acquisition?.parent;
+  if (
+    !isNodeOfType(claimDeclaration, "VariableDeclarator") ||
+    !isNodeOfType(claimDeclaration.id, "Identifier")
+  )
+    return false;
+  const claimStatement = claimDeclaration.parent;
+  if (
+    !isNodeOfType(functionNode, "ArrowFunctionExpression") ||
+    !functionNode.async ||
+    functionNode.params.length !== 0 ||
+    !isNodeOfType(functionNode.body, "BlockStatement") ||
+    functionNode.body.body[0] !== claimStatement ||
+    !isNodeOfType(claimStatement, "VariableDeclaration") ||
+    claimStatement.declarations.length !== 1
+  )
+    return false;
+  const token = context.scopes.symbolFor(claimDeclaration.id);
+  if (
+    !token ||
+    token.kind !== "const" ||
+    token.references.some((reference) => reference.flag !== "read") ||
+    comparisons.some(
+      (comparison) =>
+        context.scopes.symbolFor(comparison.left) !== token &&
+        context.scopes.symbolFor(comparison.right) !== token,
+    )
+  )
+    return false;
+
+  const loadingSetter = truthyCall.callee;
+  const setterSymbol = resolveDirectStateSetter(loadingSetter, context);
+  if (!setterSymbol || !isNodeOfType(resetNode, "CallExpression")) return false;
+
+  const { protectingTry } = getExceptionalResetProtection(resetNode, functionNode, context);
+  const truthyEntry = getDirectBlockEntry(truthyCall, functionNode);
+  const tryEntry = protectingTry && getDirectBlockEntry(protectingTry, functionNode);
+  if (
+    !protectingTry ||
+    !isInsideTryFinalizer(resetNode, protectingTry) ||
+    !truthyEntry ||
+    truthyEntry.block !== functionNode.body ||
+    !isNodeOfType(truthyEntry.entry, "ExpressionStatement") ||
+    truthyEntry.entry.expression !== truthyCall ||
+    !tryEntry ||
+    tryEntry.block !== truthyEntry.block ||
+    tryEntry.entry !== protectingTry
+  )
+    return false;
+  const statements = truthyEntry.block.body;
+  const truthyIndex = statements.findIndex((statement) => statement === truthyEntry.entry);
+  const tryIndex = statements.findIndex((statement) => statement === protectingTry);
+  if (
+    truthyIndex === -1 ||
+    tryIndex <= truthyIndex ||
+    !statements.slice(truthyIndex + 1, tryIndex).every((statement) => {
+      const call = isNodeOfType(statement, "ExpressionStatement") ? statement.expression : null;
+      return (
+        isNodeOfType(call, "CallExpression") &&
+        !call.optional &&
+        call.arguments.length === 1 &&
+        isNodeOfType(call.arguments[0], "Literal") &&
+        Boolean(resolveDirectStateSetter(call.callee, context))
+      );
+    })
+  )
+    return false;
+
+  const coveredEntries: EsTreeNode[] = [protectingTry];
+  const hasReset = collectLoadingLifecycleResets(owner, loadingSetter, context).some((reset) => {
+    if (
+      reset.onlyInactive ||
+      !isNodeOfType(reset.value, "Literal") ||
+      reset.value.value !== false ||
+      !isNodeOfType(reset.boundary, "ArrowFunctionExpression") ||
+      !hasGateDependency(findTransparentExpressionRoot(reset.boundary).parent)
+    )
+      return false;
+    const resetCall = reset.value.parent;
+    if (!isNodeOfType(resetCall, "CallExpression") || resetCall.arguments.length !== 1)
+      return false;
+    const resetEntry = getDirectBlockEntry(resetCall, reset.boundary);
+    if (
+      !resetEntry ||
+      resetEntry.block !== reset.boundary.body ||
+      !isNodeOfType(resetEntry.entry, "ExpressionStatement") ||
+      resetEntry.entry.expression !== resetCall
+    )
+      return false;
+    const resetIndex = resetEntry.block.body.findIndex(
+      (statement) => statement === resetEntry.entry,
+    );
+    if (
+      resetIndex === -1 ||
+      resetEntry.block.body
+        .slice(0, resetIndex)
+        .some((statement) =>
+          subtreeHasAbruptSynchronousOperation(statement, reset.boundary, context),
+        )
+    )
+      return false;
+    return setterSymbol.references.every((reference) => {
+      if (reference.flag !== "read") return false;
+      const call = reference.identifier.parent;
+      if (
+        !isNodeOfType(call, "CallExpression") ||
+        call.optional ||
+        call.callee !== reference.identifier ||
+        call.arguments.length !== 1 ||
+        !isNodeOfType(call.arguments[0], "Literal")
+      )
+        return false;
+      if (call === resetCall || call === truthyCall) return true;
+      if (findEnclosingFunction(call) !== functionNode || call.arguments[0].value !== false)
+        return false;
+      coveredEntries.push(call);
+      return true;
+    });
+  });
+  return hasReset && doNodesCoverEveryPathFromFunctionEntry(functionNode, coveredEntries, context);
 };
 
 const doesEffectRestartLoadingRequest = (
@@ -2291,6 +3011,7 @@ const doesEffectRestartLoadingRequest = (
   functionNode: EsTreeNode,
   truthySets: ReadonlyArray<SetterCall>,
   context: RuleContext,
+  cleanupInvalidation?: { cleanup: EsTreeNode; invalidation: EsTreeNode; resetNode: EsTreeNode },
 ): boolean => {
   const truthyCall = truthySets[0]?.node;
   if (!isNodeOfType(truthyCall, "CallExpression")) return false;
@@ -2327,9 +3048,24 @@ const doesEffectRestartLoadingRequest = (
     const guardKey = serializeReferenceKey({ node: test.argument, scopes: context.scopes });
     if (guardKey && resetValues.has(guardKey)) coveredNodes.push(candidate.consequent);
   });
-  return doNodesCoverEveryPathFromFunctionEntry(effect, coveredNodes, context, {
-    ignoreThrowEdges: true,
-  });
+  return (
+    doNodesCoverEveryPathFromFunctionEntry(effect, coveredNodes, context, {
+      ignoreThrowEdges: true,
+    }) ||
+    Boolean(
+      cleanupInvalidation &&
+      truthySets.length === 1 &&
+      isClosedResetPairedWithRestart(
+        effect,
+        cleanupInvalidation.cleanup,
+        cleanupInvalidation.invalidation,
+        functionNode,
+        truthyCall,
+        cleanupInvalidation.resetNode,
+        context,
+      ),
+    )
+  );
 };
 
 const hasLoadingRequestRestartOnKeys = (
@@ -2559,7 +3295,13 @@ const findOwnershipClaim = (
           !isEffectInvalidationPairedWithReset(candidate, truthySets, context) &&
           !isInactiveResetBackedInvalidation(candidate, functionNode, truthySets, context) &&
           !isLifecycleResetPairedInvalidation(candidate, functionNode, truthySets, context) &&
-          !isCleanupInvalidationPairedWithRestart(candidate, functionNode, truthySets, context)
+          !isCleanupInvalidationPairedWithRestart(
+            candidate,
+            functionNode,
+            truthySets,
+            resetNode,
+            context,
+          )
         ) {
           didFindOtherGenerationWrite = true;
         }
@@ -2598,7 +3340,13 @@ const findOwnershipClaim = (
       !isEffectInvalidationPairedWithReset(candidate, truthySets, context) &&
       !isInactiveResetBackedInvalidation(candidate, functionNode, truthySets, context) &&
       !isLifecycleResetPairedInvalidation(candidate, functionNode, truthySets, context) &&
-      !isCleanupInvalidationPairedWithRestart(candidate, functionNode, truthySets, context)
+      !isCleanupInvalidationPairedWithRestart(
+        candidate,
+        functionNode,
+        truthySets,
+        resetNode,
+        context,
+      )
     ) {
       didFindOtherWrite = true;
     }
@@ -2658,6 +3406,7 @@ const collectCleanupBackedLifecycleAssignments = (
   effectCallback: EsTreeNode,
   guardKey: string,
   context: RuleContext,
+  initiallyActive = true,
 ): ReadonlySet<EsTreeNode> | null => {
   const acceptedAssignments = new Set<EsTreeNode>();
   for (const cleanupFunction of collectReturnedCleanupFunctions(effectCallback, context.scopes)) {
@@ -2669,7 +3418,7 @@ const collectCleanupBackedLifecycleAssignments = (
         !isNodeOfType(cleanupNode, "AssignmentExpression") ||
         cleanupNode.operator !== "=" ||
         !isNodeOfType(assignedValue, "Literal") ||
-        assignedValue.value !== false ||
+        assignedValue.value !== !initiallyActive ||
         serializeReferenceKey({ node: cleanupNode.left, scopes: context.scopes }) !== guardKey ||
         !isUnconditionallyExecutedWithinFunction(cleanupNode, cleanupFunction, context)
       ) {
@@ -2687,7 +3436,7 @@ const collectCleanupBackedLifecycleAssignments = (
       isNodeOfType(effectNode, "AssignmentExpression") &&
       effectNode.operator === "=" &&
       isNodeOfType(assignedValue, "Literal") &&
-      assignedValue.value === true &&
+      assignedValue.value === initiallyActive &&
       serializeReferenceKey({ node: effectNode.left, scopes: context.scopes }) === guardKey &&
       isUnconditionallyExecutedWithinFunction(effectNode, effectCallback, context)
     ) {
@@ -2752,6 +3501,256 @@ const isCleanupBackedLifecycleGuard = (
     acceptedAssignments.size > 0 &&
     !hasLifecycleGuardWriteOutsideCleanup(ownerFunction, guardKey, acceptedAssignments, context),
   );
+};
+
+const isNamedReactRequestHook = (
+  call: EsTreeNode,
+  name: "useEffect" | "useState",
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    !isNodeOfType(call.callee, "Identifier")
+  )
+    return false;
+  const specifier = scopes.symbolFor(call.callee)?.declarationNode;
+  const declaration = specifier?.parent;
+  return (
+    isNodeOfType(specifier, "ImportSpecifier") &&
+    specifier.importKind !== "type" &&
+    isNodeOfType(declaration, "ImportDeclaration") &&
+    declaration.importKind !== "type" &&
+    declaration.source.value === "react" &&
+    getImportedName(specifier) === name
+  );
+};
+
+const hasClosedEffectRequest = (
+  effect: EsTreeNode,
+  request: EsTreeNode,
+  reset: EsTreeNode,
+  truthySets: ReadonlyArray<SetterCall>,
+  awaitSite: AwaitSite,
+  context: RuleContext,
+): boolean => {
+  const scopes = context.scopes;
+  const effectRoot = findTransparentExpressionRoot(effect);
+  const effectCall = effectRoot.parent;
+  if (
+    !isNodeOfType(effectCall, "CallExpression") ||
+    !isNamedReactRequestHook(effectCall, "useEffect", scopes) ||
+    effectCall.arguments.length !== 2 ||
+    effectCall.arguments[0] !== effectRoot ||
+    !isNodeOfType(effectCall.arguments[1], "ArrayExpression") ||
+    effectCall.arguments[1].elements.length !== 0 ||
+    !isNodeOfType(effect, "ArrowFunctionExpression") ||
+    effect.async ||
+    effect.params.length !== 0 ||
+    !isNodeOfType(effect.body, "BlockStatement") ||
+    !isNodeOfType(request, "ArrowFunctionExpression") ||
+    !request.async ||
+    request.params.length !== 0 ||
+    !isNodeOfType(request.body, "BlockStatement")
+  )
+    return false;
+
+  const [initial, declaration, invocation, returned] = effect.body.body;
+  if (
+    effect.body.body.length !== 4 ||
+    !isNodeOfType(initial, "VariableDeclaration") ||
+    initial.kind !== "let" ||
+    initial.declarations.length !== 1 ||
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.kind !== "const" ||
+    declaration.declarations.length !== 1 ||
+    !isNodeOfType(invocation, "ExpressionStatement") ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    !isNodeOfType(returned.argument, "ArrowFunctionExpression") ||
+    returned.argument.async ||
+    returned.argument.params.length !== 0
+  )
+    return false;
+  const cleanupBody = returned.argument.body;
+  const cleanupExpression = isNodeOfType(cleanupBody, "BlockStatement")
+    ? cleanupBody.body.length === 1 &&
+      isNodeOfType(cleanupBody.body[0], "ExpressionStatement") &&
+      cleanupBody.body[0].expression
+    : cleanupBody;
+  if (!cleanupExpression || !isNodeOfType(cleanupExpression, "AssignmentExpression")) return false;
+  const requestDeclaration = declaration.declarations[0];
+  const namedRequest =
+    requestDeclaration && isNodeOfType(requestDeclaration.id, "Identifier")
+      ? scopes.symbolFor(requestDeclaration.id)
+      : null;
+  const launchExpression = stripParenExpression(invocation.expression);
+  const launch =
+    isNodeOfType(launchExpression, "UnaryExpression") && launchExpression.operator === "void"
+      ? stripParenExpression(launchExpression.argument)
+      : launchExpression;
+  if (
+    !namedRequest ||
+    namedRequest.initializer !== request ||
+    namedRequest.references.length !== 1 ||
+    !hasCompleteSymbolReferences(namedRequest, scopes.rootScope.node, scopes) ||
+    !isNodeOfType(launch, "CallExpression") ||
+    launch.optional ||
+    launch.arguments.length !== 0 ||
+    launch.callee !== namedRequest.references[0].identifier
+  )
+    return false;
+
+  const [start, protectedRequest] = request.body.body;
+  if (
+    request.body.body.length !== 2 ||
+    !isNodeOfType(start, "ExpressionStatement") ||
+    truthySets.length !== 1 ||
+    start.expression !== truthySets[0].node ||
+    !isNodeOfType(start.expression, "CallExpression") ||
+    start.expression.optional ||
+    start.expression.arguments.length !== 1 ||
+    !isNodeOfType(start.expression.callee, "Identifier") ||
+    !isNodeOfType(reset, "CallExpression") ||
+    reset.optional ||
+    reset.arguments.length !== 1 ||
+    !isNodeOfType(reset.callee, "Identifier") ||
+    !isNodeOfType(protectedRequest, "TryStatement") ||
+    !isAwaitInsideProtectedTry(awaitSite.node, protectedRequest) ||
+    !isNodeOfType(protectedRequest.finalizer, "BlockStatement") ||
+    protectedRequest.finalizer.body.length !== 1
+  )
+    return false;
+  const finalizerGuard = protectedRequest.finalizer.body[0];
+  if (!isNodeOfType(finalizerGuard, "IfStatement") || finalizerGuard.alternate) return false;
+  const resetStatement = isNodeOfType(finalizerGuard.consequent, "BlockStatement")
+    ? finalizerGuard.consequent.body.length === 1 && finalizerGuard.consequent.body[0]
+    : finalizerGuard.consequent;
+  if (
+    !resetStatement ||
+    !isNodeOfType(resetStatement, "ExpressionStatement") ||
+    resetStatement.expression !== reset
+  )
+    return false;
+  const resetCallee = reset.callee;
+  const startCallee = start.expression.callee;
+  const setter = scopes.symbolFor(resetCallee);
+  const stateInit =
+    setter && isNodeOfType(setter.declarationNode, "VariableDeclarator")
+      ? setter.declarationNode.init
+      : null;
+  return Boolean(
+    setter &&
+    setter.kind === "const" &&
+    setter === scopes.symbolFor(startCallee) &&
+    setter.references.length === 2 &&
+    setter.references.every(
+      ({ identifier, flag }) =>
+        flag === "read" && (identifier === startCallee || identifier === resetCallee),
+    ) &&
+    hasCompleteSymbolReferences(setter, scopes.rootScope.node, scopes) &&
+    stateInit &&
+    isNamedReactRequestHook(stateInit, "useState", scopes),
+  );
+};
+
+const isLocalNegatedCleanupBackedLifecycleGuard = (
+  guard: EsTreeNode,
+  reset: EsTreeNode,
+  functionNode: EsTreeNode,
+  truthySets: ReadonlyArray<SetterCall>,
+  awaitSite: AwaitSite,
+  context: RuleContext,
+): boolean => {
+  const reference = stripParenExpression(guard);
+  if (!isNodeOfType(reference, "Identifier")) return false;
+  const symbol = context.scopes.symbolFor(reference);
+  const literal = symbol?.initializer && stripParenExpression(symbol.initializer);
+  if (
+    symbol?.kind !== "let" ||
+    !isNodeOfType(literal, "Literal") ||
+    literal.value !== false ||
+    !hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes)
+  )
+    return false;
+  const effect = findEnclosingFunction(functionNode);
+  if (
+    !effect ||
+    context.scopes.ownScopeFor(effect) !== symbol.scope ||
+    !hasClosedEffectRequest(effect, functionNode, reset, truthySets, awaitSite, context)
+  )
+    return false;
+  const guardKey = serializeReferenceKey({ node: reference, scopes: context.scopes });
+  if (!guardKey) return false;
+  const assignments = collectCleanupBackedLifecycleAssignments(effect, guardKey, context, false);
+  if (
+    assignments?.size !== 1 ||
+    hasLifecycleGuardWriteOutsideCleanup(effect, guardKey, assignments, context)
+  )
+    return false;
+  const [assignment] = assignments;
+  const writes = symbol.references.filter(
+    ({ identifier, flag }) => flag !== "read" || isWithinAssignmentTarget(identifier),
+  );
+  if (
+    !isNodeOfType(assignment, "AssignmentExpression") ||
+    writes.length !== 1 ||
+    writes[0].identifier !== stripParenExpression(assignment.left)
+  )
+    return false;
+
+  const program = context.scopes.rootScope.node;
+  if (!isNodeOfType(program, "Program")) return false;
+  const reactExportObjects = new Map<string, EsTreeNode>();
+  for (const statement of program.body) {
+    if (
+      !isNodeOfType(statement, "ImportDeclaration") ||
+      statement.source.value !== "react" ||
+      statement.importKind === "type"
+    )
+      continue;
+    for (const specifier of statement.specifiers) {
+      if (isNodeOfType(specifier, "ImportSpecifier") && specifier.importKind === "type") continue;
+      if (!isNodeOfType(specifier, "ImportSpecifier") || getImportedName(specifier) === "default")
+        reactExportObjects.set(specifier.local.name, specifier.local);
+    }
+  }
+  // CommonJS interop can expose the React export object behind named imports.
+  let hasDynamicScopeOrProvider = false;
+  walkAst(program, (node) => {
+    if (hasDynamicScopeOrProvider) return false;
+    if (isNodeOfType(node, "Identifier") || isNodeOfType(node, "JSXIdentifier")) {
+      const binding = reactExportObjects.get(node.name);
+      if (binding && node !== binding && !isTypeScriptTypePosition(node)) {
+        hasDynamicScopeOrProvider = true;
+        return false;
+      }
+    }
+    if (
+      isNodeOfType(node, "WithStatement") ||
+      isNodeOfType(node, "ImportExpression") ||
+      isNodeOfType(node, "TSImportEqualsDeclaration") ||
+      (isNodeOfType(node, "ImportDeclaration") &&
+        node.importKind !== "type" &&
+        (node.source.value === "node:module" || node.source.value === "module")) ||
+      (isNodeOfType(node, "Identifier") &&
+        (node.name === "require" || node.name === "module") &&
+        context.scopes.referenceFor(node))
+    ) {
+      hasDynamicScopeOrProvider = true;
+      return false;
+    }
+    if (isNodeOfType(node, "MemberExpression")) {
+      const property = getStaticPropertyName(node);
+      if (property === "require" || property === "createRequire" || property === "getBuiltinModule")
+        hasDynamicScopeOrProvider = true;
+    }
+    if (isNodeOfType(node, "CallExpression") && !node.optional) {
+      const callee = stripParenExpression(node.callee);
+      if (isNodeOfType(callee, "Identifier") && callee.name === "eval")
+        hasDynamicScopeOrProvider = true;
+    }
+  });
+  return !hasDynamicScopeOrProvider;
 };
 
 interface FinalizerGuardExpressions {
@@ -3024,6 +4023,14 @@ const isNegativeFinalizerGuard = (
     );
   }
   return (
+    isLocalNegatedCleanupBackedLifecycleGuard(
+      stripped,
+      resetNode,
+      functionNode,
+      truthySets,
+      firstRiskyAwait,
+      context,
+    ) ||
     isClaimedOwnershipComparison(
       stripped,
       "lost",
@@ -3032,7 +4039,8 @@ const isNegativeFinalizerGuard = (
       firstRiskyAwait,
       resetNode,
       context,
-    ) || isStableAsyncOwnershipGuard(stripped, "lost", functionNode, context)
+    ) ||
+    isStableAsyncOwnershipGuard(stripped, "lost", functionNode, context)
   );
 };
 
@@ -3044,6 +4052,17 @@ const isFinalizerResetProvablyGuarded = (
   firstRiskyAwait: AwaitSite,
   context: RuleContext,
 ): boolean => {
+  if (
+    truthySets.length === 1 &&
+    isMatchingSpinnerParameterReset(
+      truthySets[0].node,
+      resetNode,
+      protectingTry,
+      functionNode,
+      context.scopes,
+    )
+  )
+    return true;
   const guards = collectFinalizerGuardExpressions(resetNode, protectingTry, context);
   return Boolean(
     guards &&
@@ -3123,6 +4142,150 @@ const findFirstAwaitAfter = (awaitSites: ReadonlyArray<AwaitSite>, start: number
     else high = middle;
   }
   return low;
+};
+
+const getLiteralBooleanSetterArgument = (node: EsTreeNode): boolean | null => {
+  if (!isNodeOfType(node, "CallExpression") || node.optional || node.arguments.length !== 1)
+    return null;
+  const argument = stripParenExpression(node.arguments[0]);
+  return isNodeOfType(argument, "Literal") && typeof argument.value === "boolean"
+    ? argument.value
+    : null;
+};
+
+const isClosedReactStateSetter = (
+  callee: EsTreeNode,
+  owner: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (!isNodeOfType(callee, "Identifier")) return false;
+  const setter = context.scopes.symbolFor(callee);
+  const declarator = setter?.declarationNode;
+  if (
+    setter?.kind !== "const" ||
+    !isNodeOfType(declarator, "VariableDeclarator") ||
+    !isNodeOfType(declarator.id, "ArrayPattern") ||
+    declarator.id.elements[1] !== setter.bindingIdentifier ||
+    !declarator.init
+  )
+    return false;
+  const initializer = stripParenExpression(declarator.init);
+  if (
+    !isNodeOfType(initializer, "CallExpression") ||
+    initializer.optional ||
+    !isNodeOfType(initializer.callee, "Identifier") ||
+    resolveConstIdentifierAlias(initializer.callee, context.scopes)?.kind !== "import" ||
+    !isReactApiCall(initializer, "useState", context.scopes, { resolveNamedAliases: true }) ||
+    !hasCompleteSymbolReferences(setter, context.scopes.rootScope.node, context.scopes)
+  )
+    return false;
+  return setter.references.every((reference) => {
+    const identifier = findTransparentExpressionRoot(reference.identifier);
+    const call = identifier.parent;
+    return (
+      reference.flag === "read" &&
+      isNodeOfType(call, "CallExpression") &&
+      call.callee === identifier &&
+      findEnclosingFunction(call) === owner &&
+      isNodeOfType(findTransparentExpressionRoot(call).parent, "ExpressionStatement") &&
+      getLiteralBooleanSetterArgument(call) !== null
+    );
+  });
+};
+
+const isTopLevelLoadingClear = (
+  call: SetterCall,
+  body: EsTreeNode,
+  callee: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(call.node, "CallExpression") ||
+    !isNodeOfType(call.node.callee, "Identifier") ||
+    context.scopes.symbolFor(call.node.callee) !== context.scopes.symbolFor(callee) ||
+    getLiteralBooleanSetterArgument(call.node) !== false
+  )
+    return false;
+  const expression = findTransparentExpressionRoot(call.node);
+  const statement = expression.parent;
+  if (!isNodeOfType(statement, "ExpressionStatement") || statement.expression !== expression)
+    return false;
+  const block = statement.parent;
+  if (block === body) return true;
+  const parent = block?.parent;
+  return (
+    isNodeOfType(block, "BlockStatement") &&
+    block.body.length === 1 &&
+    isNodeOfType(parent, "TryStatement") &&
+    parent.finalizer === block &&
+    parent.parent === body
+  );
+};
+
+const isTopLevelAwait = (node: EsTreeNode, body: EsTreeNode): boolean => {
+  const expression = findTransparentExpressionRoot(node);
+  const owner = expression.parent;
+  if (isNodeOfType(owner, "ExpressionStatement")) return owner.parent === body;
+  return (
+    isNodeOfType(owner, "VariableDeclarator") &&
+    owner.init === expression &&
+    isNodeOfType(owner.parent, "VariableDeclaration") &&
+    owner.parent.parent === body
+  );
+};
+
+const dynamicLoadingScopeByAnalysis = new WeakMap<ScopeAnalysis, boolean>();
+
+const hasDynamicLoadingScope = (scopes: ScopeAnalysis): boolean => {
+  const cached = dynamicLoadingScopeByAnalysis.get(scopes);
+  if (cached !== undefined) return cached;
+  let hasDynamicLookup = false;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (hasDynamicLookup) return false;
+    if (!isNodeOfType(node, "CallExpression")) return;
+    const callee = stripParenExpression(node.callee);
+    if (isNodeOfType(callee, "Identifier") && callee.name === "eval") hasDynamicLookup = true;
+  });
+  dynamicLoadingScopeByAnalysis.set(scopes, hasDynamicLookup);
+  return hasDynamicLookup;
+};
+
+const collectAwaitsAfterCompletedLoadingClear = (
+  functionNode: EsTreeNode,
+  calls: readonly SetterCall[],
+  riskyAwaits: readonly AwaitSite[],
+  context: RuleContext,
+): ReadonlySet<EsTreeNode> => {
+  const clearedAwaits = new Set<EsTreeNode>();
+  if (!isFunctionLike(functionNode) || !isNodeOfType(functionNode.body, "BlockStatement"))
+    return clearedAwaits;
+  const body = functionNode.body;
+  const initialActivation = calls.find((call) => call.value)?.node;
+  if (!isNodeOfType(initialActivation, "CallExpression")) return clearedAwaits;
+  const callee = initialActivation.callee;
+  const clears = calls.filter(
+    (call) => !call.value && isTopLevelLoadingClear(call, body, callee, context),
+  );
+  if (clears.length === 0 || !isClosedReactStateSetter(callee, functionNode, context))
+    return clearedAwaits;
+
+  if (hasDynamicLoadingScope(context.scopes)) return clearedAwaits;
+
+  for (const awaitSite of riskyAwaits) {
+    const awaitEnd = getNodeEnd(awaitSite.node);
+    if (awaitEnd === null || !isTopLevelAwait(awaitSite.node, body)) continue;
+    if (
+      clears.some(
+        (clear) =>
+          clear.start < awaitSite.start &&
+          !calls.some((call) => call.value && clear.start < call.start && call.start < awaitEnd) &&
+          nodeDominatesNode(clear.node, awaitSite.node, context),
+      )
+    ) {
+      clearedAwaits.add(awaitSite.node);
+    }
+  }
+  return clearedAwaits;
 };
 
 const analyzeFunction = (functionNode: EsTreeNode, context: RuleContext): void => {
@@ -3253,6 +4416,14 @@ const analyzeFunction = (functionNode: EsTreeNode, context: RuleContext): void =
     }
     const plainResets = calls.filter((call) => !call.value && call.context === "plain");
 
+    if (plainResets.length === 0) continue;
+    const clearedAwaits = collectAwaitsAfterCompletedLoadingClear(
+      functionNode,
+      calls,
+      riskyAwaitsWithTruthySet,
+      context,
+    );
+
     for (const reset of plainResets) {
       for (let truthyIndex = truthySets.length - 1; truthyIndex >= 0; truthyIndex -= 1) {
         const truthySet = truthySets[truthyIndex];
@@ -3267,6 +4438,7 @@ const analyzeFunction = (functionNode: EsTreeNode, context: RuleContext): void =
             areOnExclusiveBranches(awaitSite.node, reset.node, functionNode) ||
             !rejectingAwaitNodes.has(awaitSite.node) ||
             exceptionallyProtectedAwaits.has(awaitSite.node) ||
+            clearedAwaits.has(awaitSite.node) ||
             isRejectionSwallowedBeforeReset(
               awaitSite.node,
               functionNode,

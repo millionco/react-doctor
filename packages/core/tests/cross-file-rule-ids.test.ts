@@ -142,6 +142,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
 
   it("contains the verified set and nothing the analysis can't justify", () => {
     expect([...CROSS_FILE_RULE_IDS].sort()).toEqual([
+      "advanced-event-handler-refs",
       "anchor-target-exists",
       "class-component-missing-component-will-unmount-teardown",
       "client-passive-event-listeners",
@@ -149,6 +150,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "effect-needs-cleanup",
       "effect-observer-needs-disconnect",
       "exhaustive-deps",
+      "forwarded-set-state-in-effect",
       "hook-use-state",
       "ink-ctrl-c-handler-requires-exit-option",
       "ink-newline-inside-text",
@@ -179,6 +181,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-adjust-state-on-prop-change",
       "no-array-index-as-key",
       "no-barrel-import",
+      "no-chain-state-updates",
       "no-create-ref-in-function-component",
       "no-derived-state",
       "no-derived-state-effect",
@@ -198,7 +201,9 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-promise-then-side-effect-in-effect-without-catch",
       "no-ref-current-in-render",
       "no-reset-all-state-on-prop-change",
+      "no-set-state-after-await-in-effect",
       "no-side-effect-in-state-updater-function",
+      "no-spread-accumulator-in-reduce",
       "no-unguarded-browser-global-at-module-scope",
       "no-unguarded-browser-global-in-render-or-hook-init",
       "only-export-components",

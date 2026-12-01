@@ -266,7 +266,7 @@ Object.assign(globalThis, { Map: WrongMap });
     );
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
-      'Storing "copy" in state when you can derive it from other values costs an extra render.',
+      '"copy" receives a value copied from an effect.',
     ]);
   });
 

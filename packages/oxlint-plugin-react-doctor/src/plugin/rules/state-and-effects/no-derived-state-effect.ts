@@ -6,6 +6,7 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import { collectEffectStateWriteFacts } from "./utils/collect-effect-state-write-facts.js";
 import { hasAdjacentImperativeRefCommand } from "./utils/has-adjacent-imperative-ref-command.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
+import { isDirectNumericStateAccumulation } from "./utils/is-direct-numeric-state-accumulation.js";
 import { isCachedAsyncResultIdentityStamp } from "./utils/is-cached-async-result-identity-stamp.js";
 import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-repair.js";
 import { hasUserInputSetterWriter } from "./utils/has-user-input-setter-writer.js";
@@ -29,7 +30,8 @@ export const noDerivedStateEffect = defineRule({
         (fact) =>
           ((fact.isRenderKnownCopy &&
             !fact.resetsSourceState &&
-            !fact.hasConsumedStateAccumulator) ||
+            !fact.hasConsumedStateAccumulator &&
+            !isDirectNumericStateAccumulation(context, node, fact)) ||
             isRenderKnownSelectionRepair(analysis, node, fact)) &&
           !hasAdjacentImperativeRefCommand(analysis, context, node, fact.callExpression) &&
           !isCachedAsyncResultIdentityStamp(

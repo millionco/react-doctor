@@ -1031,12 +1031,14 @@ describe("accumulator fact cache isolation", () => {
               "sourceReferences",
               "hasIndependentWriter",
               "isDeferred",
+              "isForwardedWrite",
               "isRenderKnownCopy",
               "isSynchronousRenderValue",
               "matchesStateInitializer",
               "readsWrittenState",
               "resetsSourceState",
               "writtenIndexedMemberRootReference",
+              "writeSite",
               "writesPropDerivedMemberValue",
             ];
             for (const fact of baselineFacts)
@@ -1170,7 +1172,9 @@ describe("derived consumers share only the opted-in view", () => {
       expect(result.parseErrors).toEqual([]);
       expect(result.diagnostics).toHaveLength(2);
       expect(
-        result.diagnostics.filter((diagnostic) => diagnostic.message.startsWith("Storing")),
+        result.diagnostics.filter((diagnostic) =>
+          diagnostic.message.includes("receives a value copied from an effect"),
+        ),
       ).toHaveLength(1);
       expect(
         result.diagnostics.filter((diagnostic) => diagnostic.message.startsWith("You pay")),

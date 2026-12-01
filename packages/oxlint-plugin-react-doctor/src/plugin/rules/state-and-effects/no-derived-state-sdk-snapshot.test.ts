@@ -66,8 +66,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -79,8 +78,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -92,8 +90,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -105,8 +102,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -118,8 +114,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -131,8 +126,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -144,8 +138,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -157,8 +150,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -170,8 +162,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -183,8 +174,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "alternateScore" in state when you can derive it from other values costs an extra render.',
+        message: '"alternateScore" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -196,8 +186,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -209,8 +198,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -222,8 +210,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -235,8 +222,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -248,8 +234,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -261,8 +246,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -274,15 +258,13 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "text" in state when you can derive it from other values costs an extra render.',
+        message: '"text" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
       {
         column: 4,
         line: 9,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -294,8 +276,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 20,
         line: 12,
-        message:
-          'Storing "text" in state when you can derive it from other values costs an extra render.',
+        message: '"text" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -312,8 +293,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 9,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -325,8 +305,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -338,8 +317,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 9,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -351,8 +329,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 10,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -364,8 +341,7 @@ const sdkSnapshotCases: SdkSnapshotCase[] = [
       {
         column: 4,
         line: 10,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -450,8 +426,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -473,8 +448,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -496,8 +470,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -519,8 +492,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -542,8 +514,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -567,8 +538,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -592,8 +562,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -617,8 +586,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -641,8 +609,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -664,8 +631,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -702,8 +668,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 8,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],
@@ -726,8 +691,7 @@ const sdkVersionBoundaryCases: SdkVersionBoundaryCase[] = [
       {
         column: 4,
         line: 7,
-        message:
-          'Storing "score" in state when you can derive it from other values costs an extra render.',
+        message: '"score" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ],

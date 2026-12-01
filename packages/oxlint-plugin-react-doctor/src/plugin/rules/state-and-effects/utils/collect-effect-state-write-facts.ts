@@ -1,24 +1,30 @@
 import type { Reference, Variable } from "eslint-scope";
+import { REDUCER_HOOK_NAMES } from "../../../constants/react.js";
 import { collectEffectInvokedFunctions } from "../../../utils/collect-effect-invoked-functions.js";
 import { collectPatternNames } from "../../../utils/collect-pattern-names.js";
 import { collectPossibleAssignedExpressions } from "../../../utils/collect-possible-assigned-expressions.js";
 import type { EsTreeNode } from "../../../utils/es-tree-node.js";
+import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
 import { getCallbackStatements } from "../../../utils/get-callback-statements.js";
 import { functionReturnsMatchingExpression } from "../../../utils/function-returns-matching-expression.js";
 import { resolveImportedExportName } from "../../../utils/find-exported-function-body.js";
 import { hasPossibleStaticPropertyWriteBefore } from "../../../utils/has-static-property-write-before.js";
+import { isRetainedOptionalStringProp } from "./is-retained-optional-string-prop.js";
 import { isAstDescendant } from "../../../utils/is-ast-descendant.js";
 import { isEarlyExitIfStatement } from "../../../utils/is-early-exit-if-statement.js";
 import { isFunctionLike } from "../../../utils/is-function-like.js";
+import { isRetainedEffectInput } from "./is-retained-effect-input.js";
 import { isNodeReachableWithinFunction } from "../../../utils/is-node-reachable-within-function.js";
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { isReactHookCall } from "../../../utils/is-react-hook-call.js";
+import { isReactHookResultReference } from "../../../utils/is-react-hook-result-reference.js";
 import { isSynchronousIteratorCall } from "../../../utils/is-synchronous-iterator-callback.js";
 import { readsPostMountValue } from "../../../utils/reads-post-mount-value.js";
 import type { RuleContext } from "../../../utils/rule-context.js";
 import { resolveCrossFileFunctionExport } from "../../../utils/resolve-cross-file-function-export.js";
 import { resolveExactLocalFunction } from "../../../utils/resolve-exact-local-function.js";
+import { resolveConstIdentifierAlias } from "../../../utils/resolve-const-identifier-alias.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { unwrapDiscardedExpression } from "../../../utils/unwrap-discarded-expression.js";
 import { walkAst } from "../../../utils/walk-ast.js";
@@ -89,8 +95,30 @@ interface CollectedEffectStateWriteFact extends EffectStateWriteFact {
   executionFrame: EffectExecutionFrame;
 }
 
+interface EffectStateSetterCall {
+  callExpression: EsTreeNodeOfType<"CallExpression">;
+  setterReference: Reference;
+}
+
+export interface EffectStateWriteSite {
+  node: EsTreeNode;
+  setter: EsTreeNode;
+  value: EsTreeNode | undefined;
+}
+
+export interface StateWriteSiteOptions {
+  acceptsReducerDispatch?: boolean;
+}
+
+export interface ResolvedStateWriteSite extends EffectStateWriteSite {
+  setterReference: Reference;
+  isForwardedWrite: boolean;
+}
+
 export interface EffectStateWriteFact {
   callExpression: EsTreeNode;
+  writeSite: EffectStateWriteSite;
+  isForwardedWrite: boolean;
   setterReference: Reference;
   stateDeclarator: EsTreeNode;
   sourceReferences: ReadonlyArray<Reference>;
@@ -1590,6 +1618,7 @@ const findStateSetterReference = (
   context: RuleContext,
   frame: EffectExecutionFrame,
   callExpression: EsTreeNode,
+  options: StateWriteSiteOptions = {},
 ): Reference | null => {
   if (!isNodeOfType(callExpression, "CallExpression")) return null;
   const callee = stripParenExpression(callExpression.callee);
@@ -1608,6 +1637,19 @@ const findStateSetterReference = (
     }
     if (invocation.arguments.some((argument) => isNodeOfType(argument, "SpreadElement")))
       return null;
+    const invocationCallee = stripParenExpression(invocation.callee);
+    if (isNodeOfType(invocationCallee, "Identifier")) {
+      const helperSymbol = resolveConstIdentifierAlias(invocationCallee, context.scopes);
+      const initializer =
+        helperSymbol?.initializer && stripParenExpression(helperSymbol.initializer);
+      if (
+        initializer !== frame.functionNode &&
+        helperSymbol?.declarationNode !== frame.functionNode
+      )
+        return null;
+    } else if (invocationCallee !== frame.functionNode) {
+      return null;
+    }
     if (resolveExactLocalFunction(invocation.callee, context.scopes) !== frame.functionNode)
       return null;
     if (isAsyncOrGeneratorFunction(frame.functionNode)) return null;
@@ -1617,7 +1659,6 @@ const findStateSetterReference = (
       )
     )
       return null;
-    const invocationCallee = stripParenExpression(invocation.callee);
     const invocationReference = isNodeOfType(invocationCallee, "Identifier")
       ? getRef(analysis, invocationCallee)
       : null;
@@ -1650,6 +1691,21 @@ const findStateSetterReference = (
     if (!isNodeOfType(argument, "Identifier")) return null;
     const argumentReference = getRef(analysis, argument);
     if (!argumentReference) return null;
+    if (
+      options.acceptsReducerDispatch &&
+      isReactHookResultReference(argument, REDUCER_HOOK_NAMES, 1, context.scopes)
+    ) {
+      const dispatchSymbol = resolveConstIdentifierAlias(argument, context.scopes, true);
+      if (
+        !dispatchSymbol ||
+        dispatchSymbol.references.some((candidate) => candidate.flag !== "read") ||
+        argumentReference.resolved?.references.some(
+          (candidate) => candidate.isWrite() && !candidate.init,
+        )
+      )
+        return null;
+      return argumentReference;
+    }
     const setterReference = resolveStateSetterReference(analysis, argumentReference);
     if (!setterReference) return null;
     if (
@@ -1877,8 +1933,8 @@ const collectFrameSetterCalls = (
   analysis: ProgramAnalysis,
   context: RuleContext,
   frame: EffectExecutionFrame,
-): ReadonlyArray<{ callExpression: EsTreeNode; setterReference: Reference }> => {
-  const calls: Array<{ callExpression: EsTreeNode; setterReference: Reference }> = [];
+): ReadonlyArray<EffectStateSetterCall> => {
+  const calls: EffectStateSetterCall[] = [];
   walkAst(frame.functionNode, (child: EsTreeNode): boolean | void => {
     if (child !== frame.functionNode && isFunctionLike(child)) return false;
     if (!isNodeOfType(child, "CallExpression")) return;
@@ -1886,6 +1942,130 @@ const collectFrameSetterCalls = (
     if (setterReference) calls.push({ callExpression: child, setterReference });
   });
   return calls;
+};
+
+const getFrameStateWriteSite = (
+  analysis: ProgramAnalysis,
+  frame: EffectExecutionFrame,
+  callExpression: EsTreeNodeOfType<"CallExpression">,
+): EffectStateWriteSite => {
+  const setterSubstitution = frame.substitutions.get(
+    getIdentifierBindingIdentity(analysis, stripParenExpression(callExpression.callee)),
+  );
+  const writtenArgument = callExpression.arguments?.[0];
+  const valueSubstitution = writtenArgument
+    ? frame.substitutions.get(
+        getIdentifierBindingIdentity(analysis, stripParenExpression(writtenArgument)),
+      )
+    : undefined;
+  if (setterSubstitution && frame.invocation) {
+    return {
+      node: frame.invocation,
+      setter: stripParenExpression(setterSubstitution.expression),
+      value: valueSubstitution?.expression ?? writtenArgument,
+    };
+  }
+  return {
+    node: callExpression,
+    setter: stripParenExpression(callExpression.callee),
+    value: writtenArgument,
+  };
+};
+
+const stateWriteSitesByAnalysis = new WeakMap<
+  ProgramAnalysis,
+  WeakMap<EsTreeNode, ResolvedStateWriteSite | null>
+>();
+const dispatchWriteSitesByAnalysis = new WeakMap<
+  ProgramAnalysis,
+  WeakMap<EsTreeNode, ResolvedStateWriteSite | null>
+>();
+const forwardedSetterCallsByFunction = new WeakMap<
+  EsTreeNode,
+  EsTreeNodeOfType<"CallExpression"> | null
+>();
+
+export const resolveStateWriteSite = (
+  analysis: ProgramAnalysis,
+  context: RuleContext,
+  invocation: EsTreeNode,
+  options: StateWriteSiteOptions = {},
+): ResolvedStateWriteSite | null => {
+  if (!isNodeOfType(invocation, "CallExpression")) return null;
+  const writeSiteCache = options.acceptsReducerDispatch
+    ? dispatchWriteSitesByAnalysis
+    : stateWriteSitesByAnalysis;
+  let writeSitesByInvocation = writeSiteCache.get(analysis);
+  if (!writeSitesByInvocation) {
+    writeSitesByInvocation = new WeakMap();
+    writeSiteCache.set(analysis, writeSitesByInvocation);
+  }
+  if (writeSitesByInvocation.has(invocation)) return writeSitesByInvocation.get(invocation) ?? null;
+  writeSitesByInvocation.set(invocation, null);
+  const invocationOwner = findEnclosingFunction(invocation);
+  if (!invocationOwner) return null;
+  const rootFrame: EffectExecutionFrame = {
+    functionNode: invocationOwner,
+    invocation: null,
+    isDeferred: false,
+    introducedBindings: new Set(),
+    substitutions: new Map(),
+  };
+  const directSetterReference = findStateSetterReference(
+    analysis,
+    context,
+    rootFrame,
+    invocation,
+    options,
+  );
+  if (directSetterReference) {
+    const writeSite = {
+      ...getFrameStateWriteSite(analysis, rootFrame, invocation),
+      setterReference: directSetterReference,
+      isForwardedWrite: false,
+    };
+    writeSitesByInvocation.set(invocation, writeSite);
+    return writeSite;
+  }
+  const helperFunction = resolveExactLocalFunction(invocation.callee, context.scopes);
+  if (!helperFunction) return null;
+  let forwardedCall = forwardedSetterCallsByFunction.get(helperFunction);
+  if (forwardedCall === undefined) {
+    const statements = getCallbackStatements(helperFunction);
+    const statement = statements[0];
+    const expression = isNodeOfType(statement, "ReturnStatement") ? statement.argument : statement;
+    const candidate = expression ? unwrapDiscardedExpression(expression) : null;
+    forwardedCall =
+      statements.length === 1 &&
+      isNodeOfType(candidate, "CallExpression") &&
+      candidate.arguments.length <= 1
+        ? candidate
+        : null;
+    forwardedSetterCallsByFunction.set(helperFunction, forwardedCall);
+  }
+  if (!forwardedCall) return null;
+  const helperFrame: EffectExecutionFrame = {
+    ...rootFrame,
+    functionNode: helperFunction,
+    invocation,
+    substitutions: buildSubstitutions(analysis, helperFunction, invocation.arguments, rootFrame),
+  };
+  const setterReference = findStateSetterReference(
+    analysis,
+    context,
+    helperFrame,
+    forwardedCall,
+    options,
+  );
+  if (!setterReference) return null;
+  const writeSite = {
+    ...getFrameStateWriteSite(analysis, helperFrame, forwardedCall),
+    setterReference,
+    isForwardedWrite: true,
+  };
+  if (writeSite.node !== invocation) return null;
+  writeSitesByInvocation.set(invocation, writeSite);
+  return writeSite;
 };
 
 const expressionReadsStateDeclarator = (
@@ -2085,11 +2265,9 @@ const expressionReadsStateDeclarator = (
 
 const functionalUpdaterReadsCurrentState = (
   analysis: ProgramAnalysis,
-  callExpression: EsTreeNode,
+  updater: EsTreeNode,
 ): boolean => {
-  if (!isNodeOfType(callExpression, "CallExpression")) return false;
-  const updater = callExpression.arguments?.[0] as EsTreeNode | undefined;
-  if (!updater || !isFunctionLike(updater)) return false;
+  if (!isFunctionLike(updater)) return false;
   const currentStateParameter = getFunctionParameters(updater)[0];
   if (!currentStateParameter || !isNodeOfType(currentStateParameter, "Identifier")) return false;
   let readsCurrentState = false;
@@ -2181,9 +2359,10 @@ const isWriteControlledByState = (
   frameByFunctionNode: ReadonlyMap<EsTreeNode, EffectExecutionFrame>,
   frame: EffectExecutionFrame,
   callExpression: EsTreeNode,
+  writtenValue: EsTreeNode,
   stateDeclarator: EsTreeNode,
 ): boolean => {
-  if (functionalUpdaterReadsCurrentState(analysis, callExpression)) return true;
+  if (functionalUpdaterReadsCurrentState(analysis, writtenValue)) return true;
   let currentFrame: EffectExecutionFrame | undefined = frame;
   let executionNode = callExpression;
   const visitedFrames = new Set<EffectExecutionFrame>();
@@ -2237,6 +2416,7 @@ interface EffectStateWriteFactBundle {
 
 export interface EffectStateWriteFactOptions {
   includeConsumedStateAccumulator?: boolean;
+  evaluatesForwardedWritesAtCallSite?: boolean;
 }
 
 const effectStateWriteFactsByNode = new WeakMap<EsTreeNode, EffectStateWriteFactBundle>();
@@ -2261,23 +2441,18 @@ const getFactView = (
   });
   return bundle.enrichedFacts;
 };
+const callSiteEffectStateWriteFactsByNode = new WeakMap<EsTreeNode, EffectStateWriteFactBundle>();
+const effectNodesWithForwardedWrites = new WeakSet<EsTreeNode>();
 
-export const collectEffectStateWriteFacts = (
+const computeEffectStateWriteFacts = (
   analysis: ProgramAnalysis,
   context: RuleContext,
   effectNode: EsTreeNode,
-  currentFilename?: string,
-  options?: EffectStateWriteFactOptions,
-): ReadonlyArray<EffectStateWriteFact> => {
-  const cachedFacts = effectStateWriteFactsByNode.get(effectNode);
-  if (cachedFacts) return getFactView(cachedFacts, analysis, context, effectNode, options);
+  currentFilename: string | undefined,
+  evaluatesForwardedWritesAtCallSite: boolean,
+): EffectStateWriteFactBundle => {
   const frames = collectBoundedEffectExecutionFrames(analysis, effectNode, currentFilename);
-  if (frames.length === 0) {
-    const emptyFacts: ReadonlyArray<EffectStateWriteFact> = [];
-    const bundle = { baselineFacts: emptyFacts, framesByFact: new Map() };
-    effectStateWriteFactsByNode.set(effectNode, bundle);
-    return getFactView(bundle, analysis, context, effectNode, options);
-  }
+  if (frames.length === 0) return { baselineFacts: [], framesByFact: new Map() };
   const frameByFunctionNode = new Map<EsTreeNode, EffectExecutionFrame>();
   for (const frame of frames) {
     if (!frameByFunctionNode.has(frame.functionNode)) {
@@ -2296,8 +2471,8 @@ export const collectEffectStateWriteFacts = (
     )) {
       if (!isNodeOfType(callExpression, "CallExpression")) continue;
       if ((callExpression.arguments ?? []).length !== 1) continue;
-      const writtenValue = callExpression.arguments?.[0] as EsTreeNode | undefined;
-      if (!writtenValue) continue;
+      const writtenArgument = callExpression.arguments?.[0] as EsTreeNode | undefined;
+      if (!writtenArgument) continue;
       const stateDeclarator = getUseStateDecl(analysis, setterReference);
       if (!stateDeclarator) continue;
       const setterAliasEvidence = getEffectSetterAliasEvidence({
@@ -2310,12 +2485,29 @@ export const collectEffectStateWriteFacts = (
         effectFunction: frames[0].functionNode,
         writeFunction: frame.functionNode,
       });
-      const callee = stripParenExpression(callExpression.callee);
-      const usesForwardedSetter = frame.substitutions.has(
-        getIdentifierBindingIdentity(analysis, callee),
+      const setterSubstitution = frame.substitutions.get(
+        getIdentifierBindingIdentity(analysis, stripParenExpression(callExpression.callee)),
       );
-      if (usesForwardedSetter && !setterAliasEvidence.isComplete) continue;
-      const remainingValueCallFrames = frame === frames[0] ? 1 : 0;
+      const forwardingInvocation = setterSubstitution ? frame.invocation : null;
+      if (forwardingInvocation) effectNodesWithForwardedWrites.add(effectNode);
+      if (
+        forwardingInvocation &&
+        !evaluatesForwardedWritesAtCallSite &&
+        !setterAliasEvidence.isComplete
+      ) {
+        continue;
+      }
+      const valueSubstitution = forwardingInvocation
+        ? frame.substitutions.get(
+            getIdentifierBindingIdentity(analysis, stripParenExpression(writtenArgument)),
+          )
+        : undefined;
+      const evaluatedValueSubstitution = evaluatesForwardedWritesAtCallSite
+        ? valueSubstitution
+        : undefined;
+      const writtenValue = evaluatedValueSubstitution?.expression ?? writtenArgument;
+      const valueFrame = evaluatedValueSubstitution?.frame ?? frame;
+      const remainingValueCallFrames = valueFrame === frames[0] ? 1 : 0;
       let valueEvidence: EffectValueEvidence;
       if (isFunctionLike(writtenValue)) {
         const updaterFrame: EffectExecutionFrame = {
@@ -2344,7 +2536,7 @@ export const collectEffectStateWriteFacts = (
         valueEvidence = collectValueEvidence(
           analysis,
           writtenValue,
-          frame,
+          valueFrame,
           remainingValueCallFrames,
         );
       }
@@ -2393,9 +2585,12 @@ export const collectEffectStateWriteFacts = (
         !valueEvidence.hasDeferredIntroducedValue &&
         !valueEvidence.readsExternalValue &&
         !readsExternalControl &&
-        !hasIndependentWriter;
+        !hasIndependentWriter &&
+        !isRetainedOptionalStringProp(effectNode, callExpression, context);
       facts.push({
         callExpression,
+        writeSite: getFrameStateWriteSite(analysis, frame, callExpression),
+        isForwardedWrite: Boolean(forwardingInvocation),
         executionNode: frame.invocation ?? callExpression,
         executionFrame: frame,
         setterReference,
@@ -2417,13 +2612,23 @@ export const collectEffectStateWriteFacts = (
           frameByFunctionNode,
           frame,
           callExpression,
+          writtenValue,
           stateDeclarator,
         ),
         resetsSourceState: false,
         writtenIndexedMemberRootReference: isFunctionLike(writtenValue)
-          ? getFunctionalUpdaterIndexedMemberRootReference(analysis, context, writtenValue, frame)
-          : getWrittenIndexedMemberRootReference(analysis, writtenValue, frame),
-        writesPropDerivedMemberValue: writesPropDerivedMemberValue(analysis, writtenValue, frame),
+          ? getFunctionalUpdaterIndexedMemberRootReference(
+              analysis,
+              context,
+              writtenValue,
+              valueFrame,
+            )
+          : getWrittenIndexedMemberRootReference(analysis, writtenValue, valueFrame),
+        writesPropDerivedMemberValue: writesPropDerivedMemberValue(
+          analysis,
+          writtenValue,
+          valueFrame,
+        ),
       });
     }
   }
@@ -2449,12 +2654,43 @@ export const collectEffectStateWriteFacts = (
       isRenderKnownCopy:
         fact.isRenderKnownCopy &&
         !cleanupManagedStateDeclarators.has(fact.stateDeclarator) &&
-        !resetsSourceState,
+        !resetsSourceState &&
+        !isRetainedEffectInput(effectNode, fact.callExpression, context),
     };
     framesByFact.set(baselineFact, executionFrame);
     return baselineFact;
   });
-  const bundle = { baselineFacts: collectedFacts, framesByFact };
-  effectStateWriteFactsByNode.set(effectNode, bundle);
-  return getFactView(bundle, analysis, context, effectNode, options);
+  return { baselineFacts: collectedFacts, framesByFact };
+};
+
+export const collectEffectStateWriteFacts = (
+  analysis: ProgramAnalysis,
+  context: RuleContext,
+  effectNode: EsTreeNode,
+  currentFilename?: string,
+  options?: EffectStateWriteFactOptions,
+): ReadonlyArray<EffectStateWriteFact> => {
+  let facts = effectStateWriteFactsByNode.get(effectNode);
+  if (!facts) {
+    facts = computeEffectStateWriteFacts(analysis, context, effectNode, currentFilename, false);
+    effectStateWriteFactsByNode.set(effectNode, facts);
+  }
+  if (
+    !options?.evaluatesForwardedWritesAtCallSite ||
+    !effectNodesWithForwardedWrites.has(effectNode)
+  ) {
+    return getFactView(facts, analysis, context, effectNode, options);
+  }
+  let callSiteFacts = callSiteEffectStateWriteFactsByNode.get(effectNode);
+  if (!callSiteFacts) {
+    callSiteFacts = computeEffectStateWriteFacts(
+      analysis,
+      context,
+      effectNode,
+      currentFilename,
+      true,
+    );
+    callSiteEffectStateWriteFactsByNode.set(effectNode, callSiteFacts);
+  }
+  return getFactView(callSiteFacts, analysis, context, effectNode, options);
 };

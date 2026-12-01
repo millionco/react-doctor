@@ -15,6 +15,7 @@ import { resolveModulePath } from "../../../utils/resolve-module-path.js";
 import type { RuleContext } from "../../../utils/rule-context.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { walkAst } from "../../../utils/walk-ast.js";
+import { hasOnlyClosedStyledDeclarations } from "./has-only-closed-styled-declarations.js";
 import { hasReservedStyledScreenBox } from "./has-reserved-styled-screen-box.js";
 import type { StyledScreenBoxFragment } from "./has-reserved-styled-screen-box.js";
 
@@ -264,6 +265,9 @@ const isThemeColorInterpolation = (expression: EsTreeNode, scopes: ScopeAnalysis
 export const hasReservedStyledParentImageBox = (
   node: EsTreeNodeOfType<"JSXOpeningElement">,
   context: RuleContext,
+  resolveTheme: (
+    image: EsTreeNodeOfType<"JSXOpeningElement">,
+  ) => ReadonlyMap<string, string> | null,
 ): boolean => {
   if (
     node.attributes.some(
@@ -302,6 +306,47 @@ export const hasReservedStyledParentImageBox = (
   )
     return false;
   if (initializer.quasi.expressions.length > STYLED_SCREEN_BOX_MAX_MEDIA_QUERY_COUNT) return false;
+  const factory = stripParenExpression(initializer.tag);
+  if (
+    !isNodeOfType(factory, "MemberExpression") ||
+    factory.computed ||
+    factory.optional ||
+    !isNodeOfType(factory.object, "Identifier") ||
+    getStaticPropertyName(factory) !== "div" ||
+    hasPossibleStaticPropertyMutationOrEscapeBefore(
+      factory.object,
+      "div",
+      initializer,
+      context.scopes,
+    )
+  )
+    return false;
+  const factorySymbol = context.scopes.symbolFor(factory.object);
+  const factoryImport = factorySymbol?.declarationNode.parent;
+  if (
+    factorySymbol?.kind !== "import" ||
+    !isNodeOfType(factoryImport, "ImportDeclaration") ||
+    factoryImport.importKind === "type" ||
+    (isNodeOfType(factorySymbol.declarationNode, "ImportSpecifier") &&
+      factorySymbol.declarationNode.importKind === "type")
+  )
+    return false;
+  const fragments: StyledScreenBoxFragment[] = [];
+  for (let index = 0; index < initializer.quasi.quasis.length; index += 1) {
+    const quasi = initializer.quasi.quasis[index];
+    if (!quasi || quasi.value.cooked !== quasi.value.raw) return false;
+    if (index > 0 && quasi.value.raw.replace(/&\s+img\s*\{[^{}]*\}/g, "").trim()) return false;
+    fragments.push({ source: quasi.value.raw, minWidthPx: 0, maxWidthPx: Infinity });
+    const expression = initializer.quasi.expressions[index];
+    if (!expression) continue;
+    if (!isNodeOfType(expression, "TaggedTemplateExpression")) return false;
+    const bounds = getMediaBounds(expression, context, initializer);
+    const source = getTemplateText(expression.quasi);
+    if (!bounds || source === null) return false;
+    fragments.push({ source, ...bounds });
+  }
+  if (!hasReservedStyledScreenBox(fragments)) return false;
+  let themeColors: ReadonlyMap<string, string> | null | undefined;
   let hasCompetingStyles = false;
   const ancestorTemplates = new Set<EsTreeNode>();
   for (let ancestor = parent.parent; ancestor; ancestor = ancestor.parent) {
@@ -398,7 +443,9 @@ export const hasReservedStyledParentImageBox = (
           (quasi) =>
             quasi.value.cooked !== quasi.value.raw ||
             !hasOnlyNonSizingNestedBorders(quasi.value.raw),
-        ))
+        )) &&
+      ((themeColors ??= resolveTheme(node)) === null ||
+        !hasOnlyClosedStyledDeclarations(candidate.quasi, context.scopes, themeColors))
     )
       hasCompetingStyles = true;
     if (
@@ -430,45 +477,5 @@ export const hasReservedStyledParentImageBox = (
       hasCompetingStyles = true;
     return !hasCompetingStyles;
   });
-  if (hasCompetingStyles) return false;
-  const factory = stripParenExpression(initializer.tag);
-  if (
-    !isNodeOfType(factory, "MemberExpression") ||
-    factory.computed ||
-    factory.optional ||
-    !isNodeOfType(factory.object, "Identifier") ||
-    getStaticPropertyName(factory) !== "div" ||
-    hasPossibleStaticPropertyMutationOrEscapeBefore(
-      factory.object,
-      "div",
-      initializer,
-      context.scopes,
-    )
-  )
-    return false;
-  const factorySymbol = context.scopes.symbolFor(factory.object);
-  const factoryImport = factorySymbol?.declarationNode.parent;
-  if (
-    factorySymbol?.kind !== "import" ||
-    !isNodeOfType(factoryImport, "ImportDeclaration") ||
-    factoryImport.importKind === "type" ||
-    (isNodeOfType(factorySymbol.declarationNode, "ImportSpecifier") &&
-      factorySymbol.declarationNode.importKind === "type")
-  )
-    return false;
-  const fragments: StyledScreenBoxFragment[] = [];
-  for (let index = 0; index < initializer.quasi.quasis.length; index += 1) {
-    const quasi = initializer.quasi.quasis[index];
-    if (!quasi || quasi.value.cooked !== quasi.value.raw) return false;
-    if (index > 0 && quasi.value.raw.replace(/&\s+img\s*\{[^{}]*\}/g, "").trim()) return false;
-    fragments.push({ source: quasi.value.raw, minWidthPx: 0, maxWidthPx: Infinity });
-    const expression = initializer.quasi.expressions[index];
-    if (!expression) continue;
-    if (!isNodeOfType(expression, "TaggedTemplateExpression")) return false;
-    const bounds = getMediaBounds(expression, context, initializer);
-    const source = getTemplateText(expression.quasi);
-    if (!bounds || source === null) return false;
-    fragments.push({ source, ...bounds });
-  }
-  return hasReservedStyledScreenBox(fragments);
+  return !hasCompetingStyles;
 };

@@ -134,3 +134,94 @@ describe("no-effect-event-in-deps — regressions: same-named non-React useEffec
     expect(result.diagnostics).toEqual([]);
   });
 });
+
+describe("no-effect-event-in-deps binding identity", () => {
+  it("allows a shadowed callback in an unconditional block", () => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent } from "react";
+      function Panel({ onSelection }) {
+        const onCommit = useEffectEvent(() => recordSelection());
+        useEffect(() => onCommit(), []);
+        {
+          const onCommit = onSelection;
+          useEffect(() => onCommit(), [onCommit]);
+        }
+        return null;
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("reports the captured Effect Event and accepts a nested prop of the same name", () => {
+    const result = runRule(
+      noEffectEventInDeps,
+      `
+      import { useEffect, useEffectEvent } from "react";
+      function Panel() {
+        const onCommit = useEffectEvent(() => recordSelection());
+        function CapturingPanel() {
+          useEffect(() => onCommit(), [onCommit]);
+          return null;
+        }
+        function PropPanel({ onCommit }) {
+          useEffect(() => onCommit(), [onCommit]);
+          return null;
+        }
+        return null;
+      }
+    `,
+      { filename: "fixture.tsx", includeLocations: true },
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map(({ line }) => line)).toEqual([6]);
+  });
+
+  it("retains warnings for distinct nested Effect Events of the same name", () => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent } from "react";
+      function Panel() {
+        const onCommit = useEffectEvent(() => recordSelection());
+        useEffect(() => onCommit(), [onCommit]);
+        function Child() {
+          const onCommit = useEffectEvent(() => recordChildSelection());
+          useEffect(() => onCommit(), [onCommit]);
+          return null;
+        }
+        return null;
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(2);
+  });
+
+  it("keeps the warning when TypeScript shares a name with the runtime binding", () => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent } from "react";
+      function Panel() {
+        const onCommit = useEffectEvent(() => recordSelection());
+        type onCommit = () => void;
+        useEffect(() => onCommit(), [onCommit]);
+        return null;
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("resolves repeated var declarations to the same runtime binding", () => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent } from "react";
+      function Panel() {
+        var onCommit = useEffectEvent(() => recordSelection());
+        {
+          var onCommit;
+        }
+        useEffect(() => onCommit(), [onCommit]);
+        return null;
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});

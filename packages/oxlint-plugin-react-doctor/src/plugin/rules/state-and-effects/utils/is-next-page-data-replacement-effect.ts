@@ -217,11 +217,24 @@ export const isNextPageDataReplacementEffect = (
     callback.async ||
     callback.generator ||
     callback.params.length > 0 ||
-    !isNodeOfType(callback.body, "BlockStatement") ||
-    callback.body.body.length !== NEXT_PAGE_REDIRECT_SINGLE_ITEM_COUNT
+    !isNodeOfType(callback.body, "BlockStatement")
   )
     return false;
-  const condition = callback.body.body[0];
+  const [condition, cleanup, ...extraStatements] = callback.body.body;
+  if (extraStatements.length > 0) return false;
+  if (cleanup) {
+    if (!isNodeOfType(cleanup, "ReturnStatement") || !cleanup.argument) return false;
+    const cleanupFunction = stripParenExpression(cleanup.argument);
+    if (
+      !isFunctionLike(cleanupFunction) ||
+      cleanupFunction.async ||
+      cleanupFunction.generator ||
+      cleanupFunction.params.length > 0 ||
+      !isNodeOfType(cleanupFunction.body, "BlockStatement") ||
+      cleanupFunction.body.body.length > 0
+    )
+      return false;
+  }
   if (!isNodeOfType(condition, "IfStatement") || condition.alternate) return false;
   const consequent = isNodeOfType(condition.consequent, "BlockStatement")
     ? condition.consequent.body

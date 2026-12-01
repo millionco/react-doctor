@@ -42,7 +42,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -68,7 +68,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -114,7 +114,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -140,7 +140,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -166,7 +166,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -192,7 +192,7 @@ export const Example = (props, document) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -218,7 +218,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -244,7 +244,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -270,7 +270,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -297,7 +297,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -323,7 +323,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -350,7 +350,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -376,7 +376,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -402,7 +402,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -429,7 +429,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -456,7 +456,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -484,7 +484,7 @@ export const Example = (props) => {
         column: 26,
         line: 13,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -511,7 +511,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -537,7 +537,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -563,7 +563,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -588,7 +588,7 @@ export const Example = (props) => {
         column: 26,
         line: 10,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -614,7 +614,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -640,7 +640,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -703,7 +703,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -729,7 +729,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -755,7 +755,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -781,7 +781,7 @@ export const Example = (props, document) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -807,7 +807,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -833,7 +833,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -859,7 +859,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -886,7 +886,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -912,7 +912,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -939,7 +939,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -965,7 +965,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -991,7 +991,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1018,7 +1018,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1045,7 +1045,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1073,7 +1073,7 @@ export const Example = (props) => {
         column: 26,
         line: 13,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1100,7 +1100,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1126,7 +1126,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1152,7 +1152,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1177,7 +1177,7 @@ export const Example = (props) => {
         column: 26,
         line: 10,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1203,7 +1203,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1229,7 +1229,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1255,7 +1255,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1281,7 +1281,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1308,7 +1308,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1336,7 +1336,7 @@ export const Example = (props) => {
         column: 26,
         line: 13,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1363,7 +1363,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1390,7 +1390,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1417,7 +1417,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1445,7 +1445,7 @@ export const Example = (props) => {
         column: 26,
         line: 13,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1473,7 +1473,7 @@ export const Example = (props) => {
         column: 26,
         line: 13,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1500,7 +1500,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1527,7 +1527,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1553,7 +1553,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1581,7 +1581,7 @@ export const Example = (props) => {
         column: 26,
         line: 13,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1607,7 +1607,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1633,7 +1633,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1659,7 +1659,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1685,7 +1685,7 @@ export const Example = (props) => {
         column: 26,
         line: 11,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1715,7 +1715,7 @@ export const Example = (props) => {
         column: 26,
         line: 15,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1745,7 +1745,7 @@ export const Example = (props) => {
         column: 26,
         line: 15,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1774,7 +1774,7 @@ export const Example = (props) => {
         column: 26,
         line: 14,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],
@@ -1797,7 +1797,7 @@ export const Example = (props) => {
         column: 26,
         line: 12,
         message:
-          'Your parent re-renders on every local state change because this useEffect calls the prop "onChange" just to stay in sync.',
+          'This effect calls the callback prop "onChange". If it updates parent state to mirror local state, that can add a render pass.',
         nodeType: "CallExpression",
       },
     ],

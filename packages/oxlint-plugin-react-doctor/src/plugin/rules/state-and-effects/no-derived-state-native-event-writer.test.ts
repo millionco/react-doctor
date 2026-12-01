@@ -590,8 +590,7 @@ describe.each([
       testCase.reportsPropReseed
         ? [
             {
-              message:
-                'Storing "value" in state when you can derive it from other values costs an extra render.',
+              message: '"value" receives a value copied from an effect.',
               nodeType: "CallExpression",
             },
           ]
@@ -611,8 +610,7 @@ it("retains the custom JSX runtime fence through the semantic wrapper", () => {
   expect(result.parseErrors).toEqual([]);
   expect(result.diagnostics).toEqual([
     {
-      message:
-        'Storing "value" in state when you can derive it from other values costs an extra render.',
+      message: '"value" receives a value copied from an effect.',
       nodeType: "CallExpression",
     },
   ]);
@@ -712,7 +710,7 @@ describe("no-derived-state correlated native event boundaries", () => {
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toEqual([
       {
-        message: `Storing "${testCase.stateName}" in state when you can derive it from other values costs an extra render.`,
+        message: `"${testCase.stateName}" receives a value copied from an effect.`,
         nodeType: "CallExpression",
       },
     ]);
@@ -768,8 +766,7 @@ describe("no-derived-state null context host reachability", () => {
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toEqual([
       {
-        message:
-          'Storing "value" in state when you can derive it from other values costs an extra render.',
+        message: '"value" receives a value copied from an effect.',
         nodeType: "CallExpression",
       },
     ]);

@@ -5,7 +5,10 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { getImportedNameFromModule } from "../../utils/find-import-source-for-name.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getReadonlyFinderStringPredicateMatch } from "../../utils/get-readonly-finder-string-predicate-match.js";
 import { findProgramRoot } from "../../utils/find-program-root.js";
 import { isAlwaysMatchingRegexPattern } from "../../utils/is-always-matching-regex-pattern.js";
 import { isAlwaysMatchingLiteralStarRegexCall } from "./utils/is-always-matching-literal-star-regex-call.js";
@@ -16,8 +19,10 @@ import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isObjectOfMemberAccess } from "../../utils/is-object-of-member-access.js";
 import { isPresenceProvenBeforeNode } from "../../utils/is-presence-proven-before-node.js";
 import { isTestlikeFilename } from "../../utils/is-testlike-filename.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { singleExpressionPredicateBody } from "../../utils/single-expression-predicate-body.js";
+import { someAst } from "../../utils/some-ast.js";
 import {
   stripParenExpression,
   TRANSPARENT_EXPRESSION_WRAPPER_TYPES,
@@ -478,6 +483,113 @@ const getAssertedResultAccess = (
     : null;
 };
 
+const ANCHORED_REQUIRED_ASCII_CAPTURE =
+  /^\^([A-Za-z0-9_-]*)\((\\w\+|\[\\w-\]\+|[A-Za-z0-9_-]+)\)([A-Za-z0-9_-]*)\$$/;
+const NON_ASCII_WORD_CHARACTER = /[^A-Za-z0-9_]/;
+const NON_ASCII_WORD_OR_HYPHEN_CHARACTER = /[^A-Za-z0-9_-]/;
+const MATCH_PROTOTYPE_GLOBALS = new Set([
+  "Function",
+  "Object",
+  "Reflect",
+  "RegExp",
+  "String",
+  "eval",
+  "global",
+  "globalThis",
+  "process",
+  "require",
+  "self",
+  "window",
+]);
+const MATCH_PROTOTYPE_PROPERTIES = new Set([
+  ...MATCH_PROTOTYPE_GLOBALS,
+  "__proto__",
+  "constructor",
+  "getPrototypeOf",
+  "prototype",
+  "setPrototypeOf",
+]);
+
+const hasMatchPrototypeExposure = (context: RuleContext): boolean =>
+  someAst(context.scopes.rootScope.node, (candidate) => {
+    if (isNodeOfType(candidate, "Identifier")) {
+      return (
+        MATCH_PROTOTYPE_GLOBALS.has(candidate.name) &&
+        context.scopes.referenceFor(candidate) !== null
+      );
+    }
+    if (
+      isNodeOfType(candidate, "MemberExpression") ||
+      (isNodeOfType(candidate, "Property") && isNodeOfType(candidate.parent, "ObjectPattern"))
+    ) {
+      const property = getStaticPropertyKeyName(candidate, {
+        allowComputedString: true,
+        stringifyNonStringLiterals: true,
+      });
+      return (
+        property === null ||
+        MATCH_PROTOTYPE_PROPERTIES.has(property) ||
+        ((property === "match" || property === "exec") && isWithinAssignmentTarget(candidate))
+      );
+    }
+    return isNodeOfType(candidate, "WithStatement");
+  });
+
+const isProvenLiteralMatchCapture = (
+  assertion: EsTreeNode,
+  call: EsTreeNodeOfType<"CallExpression">,
+): boolean => {
+  if (
+    call.optional ||
+    call.arguments.length !== 1 ||
+    !isNodeOfType(call.callee, "MemberExpression") ||
+    call.callee.optional
+  ) {
+    return false;
+  }
+  const receiver = stripParenExpression(call.callee.object);
+  const pattern = stripParenExpression(call.arguments[0]);
+  if (
+    !isNodeOfType(receiver, "Literal") ||
+    typeof receiver.value !== "string" ||
+    !isNodeOfType(pattern, "Literal") ||
+    !("regex" in pattern) ||
+    !pattern.regex ||
+    pattern.regex.flags !== ""
+  ) {
+    return false;
+  }
+
+  const resultAccess = getAssertedResultAccess(assertion);
+  if (
+    !resultAccess?.computed ||
+    !isNodeOfType(resultAccess.property, "Literal") ||
+    (resultAccess.property.value !== 0 && resultAccess.property.value !== 1)
+  ) {
+    return false;
+  }
+
+  // Recognize the grammar and compare the text directly. Never execute an
+  // application-provided regular expression during linting.
+  const components = ANCHORED_REQUIRED_ASCII_CAPTURE.exec(pattern.regex.pattern);
+  if (!components) return false;
+  const [, prefix, capturePattern, suffix] = components;
+  const text = receiver.value;
+  if (
+    text.length <= prefix.length + suffix.length ||
+    !text.startsWith(prefix) ||
+    !text.endsWith(suffix)
+  ) {
+    return false;
+  }
+  const capture = text.slice(prefix.length, text.length - suffix.length);
+  return capturePattern === "\\w+"
+    ? !NON_ASCII_WORD_CHARACTER.test(capture)
+    : capturePattern === "[\\w-]+"
+      ? !NON_ASCII_WORD_OR_HYPHEN_CHARACTER.test(capture)
+      : capture === capturePattern;
+};
+
 const isDirectCharacterMatchStatement = (assertion: EsTreeNode): boolean => {
   const resultAccess = getAssertedResultAccess(assertion);
   const resultConsumer = resultAccess?.parent;
@@ -620,14 +732,15 @@ const areRegexPatternsEquivalent = (
 const doesPredicateTruthRequireMatch = (
   matchCall: EsTreeNode,
   predicateFunction: EsTreeNode,
+  prefixDeclaration?: EsTreeNodeOfType<"VariableDeclaration">,
 ): boolean => {
   if (!isFunctionLike(predicateFunction)) return false;
-  if (
-    isNodeOfType(predicateFunction.body, "BlockStatement") &&
-    (predicateFunction.body.body.length !== 1 ||
-      !isNodeOfType(predicateFunction.body.body[0], "ReturnStatement"))
-  ) {
-    return false;
+  if (isNodeOfType(predicateFunction.body, "BlockStatement")) {
+    if (prefixDeclaration && predicateFunction.body.body[0] !== prefixDeclaration) return false;
+    const statements = prefixDeclaration
+      ? predicateFunction.body.body.slice(1)
+      : predicateFunction.body.body;
+    if (statements.length !== 1 || !isNodeOfType(statements[0], "ReturnStatement")) return false;
   }
   let isNegated = false;
   let child = matchCall;
@@ -745,8 +858,28 @@ const isImmediatelyGuardedFinderResult = (
     (statement) => statement === declaration,
   );
   const guardingStatement = declarationBlock.body[declarationIndex + 1];
+  if (declarationIndex < 0) return false;
+  if (isNodeOfType(guardingStatement, "VariableDeclaration")) {
+    const guardedDeclarator = guardingStatement.declarations[0];
+    if (
+      guardingStatement.kind !== "const" ||
+      guardingStatement.declarations.length !== 1 ||
+      !guardedDeclarator ||
+      !isNodeOfType(guardedDeclarator.id, "Identifier") ||
+      !guardedDeclarator.init
+    ) {
+      return false;
+    }
+    const conditional = stripParenExpression(guardedDeclarator.init);
+    if (!isNodeOfType(conditional, "ConditionalExpression")) return false;
+    const guardedResult = stripParenExpression(conditional.test);
+    return (
+      isNodeOfType(guardedResult, "Identifier") &&
+      context.scopes.symbolFor(guardedResult) === resultSymbol &&
+      conditional.consequent === getAssertedResultAccess(assertion)
+    );
+  }
   if (
-    declarationIndex < 0 ||
     !isNodeOfType(guardingStatement, "IfStatement") ||
     !isFirstStatementOnBranch(assertion, guardingStatement.consequent)
   ) {
@@ -762,11 +895,12 @@ const isImmediatelyGuardedFinderResult = (
   );
 };
 
-const isDirectFinderMatchReturn = (assertion: EsTreeNode): boolean => {
+const isDirectFinderMatchConsumer = (assertion: EsTreeNode): boolean => {
   const resultAccess = getAssertedResultAccess(assertion);
   if (!resultAccess) return false;
   const consumer = resultAccess.parent;
   if (isNodeOfType(consumer, "ReturnStatement")) return consumer.argument === resultAccess;
+  if (isNodeOfType(consumer, "ConditionalExpression")) return consumer.consequent === resultAccess;
   return Boolean(
     consumer &&
     isNodeOfType(consumer, "LogicalExpression") &&
@@ -850,7 +984,7 @@ const isMatchProvenByFindUpUntilPredicate = (
   const resultPath = receiverPathKey(matchReceiver);
   if (!resultIdentifier || !resultPath) return false;
   const isOptionalResultPath = pathUsesOptionalAccess(matchReceiver);
-  if (!isDirectFinderMatchReturn(assertion) && !isOptionalResultPath) return false;
+  if (!isDirectFinderMatchConsumer(assertion) && !isOptionalResultPath) return false;
   const resultSymbol = context.scopes.symbolFor(resultIdentifier);
   const initializer = resultSymbol?.initializer
     ? stripParenExpression(resultSymbol.initializer)
@@ -913,12 +1047,61 @@ const isMatchProvenByFindUpUntilPredicate = (
       !isNodeOfType(callee, "MemberExpression") ||
       getStaticPropertyName(callee) !== "match" ||
       !child.arguments[0] ||
-      !areRegexPatternsEquivalent(child.arguments[0] as EsTreeNode, assertedPattern, context) ||
-      !doesPredicateTruthRequireMatch(child, predicateFunction)
+      !areRegexPatternsEquivalent(child.arguments[0] as EsTreeNode, assertedPattern, context)
     ) {
       return;
     }
-    const predicateReceiver = stripParenExpression(callee.object as EsTreeNode);
+    let predicateReceiver = stripParenExpression(callee.object as EsTreeNode);
+    if (!doesPredicateTruthRequireMatch(child, predicateFunction)) {
+      const directResultInitializer = getDirectConstInitializer(resultSymbol);
+      const predicatePattern = stripParenExpression(child.arguments[0] as EsTreeNode);
+      const consumerPattern = stripParenExpression(assertedPattern);
+      const assertedCall = isNodeOfType(assertion, "TSNonNullExpression")
+        ? stripParenExpression(assertion.expression)
+        : null;
+      const predicateBinding = stripParenExpression(predicateArgument as EsTreeNode);
+      const predicateSymbol = isNodeOfType(predicateBinding, "Identifier")
+        ? context.scopes.symbolFor(predicateBinding)
+        : null;
+      if (
+        isOptionalResultPath ||
+        !directResultInitializer ||
+        stripParenExpression(directResultInitializer) !== initializer ||
+        !isNodeOfType(predicatePattern, "Literal") ||
+        !("regex" in predicatePattern) ||
+        !predicatePattern.regex ||
+        !isNodeOfType(consumerPattern, "Literal") ||
+        !("regex" in consumerPattern) ||
+        !consumerPattern.regex ||
+        !isNodeOfType(assertedCall, "CallExpression") ||
+        assertedCall.optional ||
+        assertedCall.arguments.length !== 1 ||
+        isNodeOfType(assertedCall.arguments[0], "SpreadElement") ||
+        !isNodeOfType(assertedCall.callee, "MemberExpression") ||
+        assertedCall.callee.optional ||
+        assertedCall.callee.computed ||
+        context.scopes.symbolFor(finderCallee)?.kind !== "import" ||
+        (predicateBinding !== predicateFunction &&
+          (predicateSymbol?.kind !== "const" ||
+            predicateSymbol.initializer !== predicateFunction ||
+            predicateSymbol.references.some((reference) => reference.flag !== "read")))
+      ) {
+        return;
+      }
+      const aliasMatch = getReadonlyFinderStringPredicateMatch(
+        child,
+        predicateFunction,
+        context.scopes,
+      );
+      if (
+        !aliasMatch ||
+        !isStringTypeofGuardForPath(aliasMatch.stringGuard, aliasMatch.aliasName) ||
+        !doesPredicateTruthRequireMatch(child, predicateFunction, aliasMatch.declaration)
+      ) {
+        return;
+      }
+      predicateReceiver = aliasMatch.receiver;
+    }
     const predicateRoot = getRootIdentifier(predicateReceiver);
     const predicatePath = receiverPathKey(predicateReceiver);
     if (
@@ -1850,6 +2033,7 @@ export const noNonNullAssertionOnMaybeUndefinedResult = defineRule({
     "Drop the `!` on `.find`/`.match`/`.get` results and handle the miss (optional chaining, a guard, or a fallback). These built-ins return `undefined`/`null` when nothing matches, so the assertion just moves the crash one line later.",
   create: (context: RuleContext) => {
     const skipTestlikeFile = isTestlikeFilename(context.filename);
+    let matchPrototypeExposure: boolean | undefined;
     return {
       TSNonNullExpression(node: EsTreeNodeOfType<"TSNonNullExpression">) {
         if (skipTestlikeFile) return;
@@ -1886,6 +2070,11 @@ export const noNonNullAssertionOnMaybeUndefinedResult = defineRule({
           if (predicate && isEnsureThenFind(node as EsTreeNode, findReceiver, predicate)) return;
         }
         if (methodName === "match") {
+          if (isProvenLiteralMatchCapture(node, inner)) {
+            matchPrototypeExposure ??= hasMatchPrototypeExposure(context);
+            if (!matchPrototypeExposure) return;
+          }
+
           if (isAlwaysMatchingLiteralStarRegexCall(inner, context)) return;
           const matchReceiver = callee.object as EsTreeNode;
           const pattern = args[0] ? stripParenExpression(args[0]) : null;

@@ -75,14 +75,14 @@ const nativeRefInitializerCases: ReadonlyArray<NativeRefInitializerCase> = [
     expectedCount: 0,
   },
   {
-    name: "namespace-deferred-first-profile",
+    name: "react-namespace-hook-remains-render-bound",
     code: "import React from 'react'; function Panel(){ const slots={primary:React.useRef(null)}; return <List values={slots}/>; }",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "selected-binding-pattern-write",
     code: "import { useRef as makeRef } from 'react'; [makeRef]=[makeStatic]; function Panel(){ const slots={primary:makeRef(null)}; return <List values={slots}/>; }",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "visible-provider-replacement",
@@ -152,22 +152,22 @@ const nativeRefInitializerCases: ReadonlyArray<NativeRefInitializerCase> = [
   {
     name: "selected-ordinary-write",
     code: "import { useRef } from 'react'; useRef=makeStatic; function Panel(){ const slots={primary:useRef(null)}; return <div ref={slots.primary}/>; }",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "selected-object-pattern-write",
     code: "import { useRef } from 'react'; ({useRef}=replacement); function Panel(){ const slots={primary:useRef(null)}; return <div ref={slots.primary}/>; }",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "selected-loop-target-write",
     code: "import { useRef } from 'react'; for(useRef of replacements){} function Panel(){ const slots={primary:useRef(null)}; return <div ref={slots.primary}/>; }",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "selected-nested-write",
     code: "import { useRef } from 'react'; const replace=()=>{useRef=makeStatic}; function Panel(){ const slots={primary:useRef(null)}; return <div ref={slots.primary}/>; }",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "selected-provider-escape",
@@ -211,9 +211,9 @@ const nativeRefInitializerCases: ReadonlyArray<NativeRefInitializerCase> = [
     expectedNativeRefInitializer: false,
   },
   {
-    name: "optional-hook-call-deferred",
+    name: "optional-react-hook-remains-render-bound",
     code: "import { useRef } from 'react'; function Panel(){const slots={primary:useRef?.(null)}; return <List values={slots}/>;}",
-    expectedCount: 1,
+    expectedCount: 0,
   },
   {
     name: "transparent-hook-callee",

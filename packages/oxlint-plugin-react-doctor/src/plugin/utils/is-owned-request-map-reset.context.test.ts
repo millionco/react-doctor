@@ -4,7 +4,7 @@ import { attachParentReferences } from "../../test-utils/attach-parent-reference
 import { analyzeScopes } from "../semantic/scope-analysis.js";
 import { analyzeControlFlow } from "../semantic/control-flow-graph.js";
 import { walkAst } from "./walk-ast.js";
-import type { EsTreeNode } from "./es-tree-node.js";
+import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { isOwnedRequestMapReset } from "../rules/state-and-effects/utils/is-owned-request-map-reset.js";
 import { runRule } from "../../test-utils/run-rule.js";
 import { noAdjustStateOnPropChange } from "../rules/state-and-effects/no-adjust-state-on-prop-change.js";
@@ -18,7 +18,7 @@ const REQUEST_MAP_CONTEXT_CASES = [
       {
         column: 12,
         line: 15,
-        message: "Adjusting state in an effect after a prop changes costs an extra render.",
+        message: "Adjusting state in an effect after a prop changes can trigger another render.",
         nodeType: "CallExpression",
       },
     ],
@@ -31,7 +31,7 @@ const REQUEST_MAP_CONTEXT_CASES = [
       {
         column: 12,
         line: 18,
-        message: "Adjusting state in an effect after a prop changes costs an extra render.",
+        message: "Adjusting state in an effect after a prop changes can trigger another render.",
         nodeType: "CallExpression",
       },
     ],
@@ -42,7 +42,7 @@ describe("request-map reset context", () => {
   it.each(REQUEST_MAP_CONTEXT_CASES)("$name", ({ code, expected, diagnostics }) => {
     const parsed = parseFixture(code);
     attachParentReferences(parsed.program);
-    const writes: EsTreeNode[] = [];
+    const writes: EsTreeNodeOfType<"CallExpression">[] = [];
     walkAst(parsed.program, (node) => {
       if (
         node.type === "CallExpression" &&
@@ -69,7 +69,12 @@ describe("request-map reset context", () => {
       for (const selected of [...order, ...order, ...order.toReversed()]) {
         const write = writes[selected];
         if (!write) throw Error("Expected reset");
-        expect(isOwnedRequestMapReset(write, context)).toBe(expected[selected]);
+        expect(
+          isOwnedRequestMapReset(
+            { node: write, setter: write.callee, value: write.arguments[0] },
+            context,
+          ),
+        ).toBe(expected[selected]);
       }
     }
     const actual = runRule(noAdjustStateOnPropChange, code, { includeLocations: true });

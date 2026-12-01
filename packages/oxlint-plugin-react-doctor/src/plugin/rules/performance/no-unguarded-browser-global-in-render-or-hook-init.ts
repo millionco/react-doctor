@@ -18,6 +18,7 @@ import { isGatedByFalsyInitialState } from "../../utils/is-gated-by-falsy-initia
 import { isGatedByFalsyServerSnapshot } from "../../utils/is-gated-by-falsy-server-snapshot.js";
 import { isGeneratedImageRenderContext } from "../../utils/is-generated-image-render-context.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isSwitchCaseGuardedByBrowserAvailability } from "../../utils/is-switch-case-guarded-by-browser-availability.js";
 import { classifyReactNativeFileTarget } from "../../utils/is-react-native-file.js";
 import { isTestlikeFilename } from "../../utils/is-testlike-filename.js";
 import { readBrowserGlobalAvailability } from "../../utils/read-browser-global-availability.js";
@@ -28,6 +29,8 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import type { RuleVisitors } from "../../utils/rule-visitors.js";
 import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
+import { isClosedNativeClickHandler } from "./utils/is-closed-native-click-handler.js";
+import { isPrivateChildBehindMountGate } from "./utils/is-private-child-behind-mount-gate.js";
 
 const BROWSER_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "window",
@@ -83,6 +86,12 @@ const isInsideAvailabilityGuard = (
       ) {
         return true;
       }
+    }
+    if (
+      isNodeOfType(parentNode, "SwitchCase") &&
+      isSwitchCaseGuardedByBrowserAvailability(parentNode, currentNode, browserGlobalName, context)
+    ) {
+      return true;
     }
     currentNode = parentNode;
     parentNode = currentNode.parent;
@@ -285,11 +294,19 @@ export const noUnguardedBrowserGlobalInRenderOrHookInit = defineRule({
     let moduleExitsOnServer = false;
     let clientOnlyDynamicTargets: ReadonlySet<EsTreeNode> = new Set();
     const reportedNodes = new Set<EsTreeNode>();
+    const nativeClickOwners = new WeakMap<EsTreeNode, boolean>();
+    const privateMountGateByComponent = new WeakMap<EsTreeNode, boolean>();
 
     const reportBrowserRead = (node: EsTreeNode, browserGlobalName: string): void => {
       if (reportedNodes.has(node) || isTypeofProbe(node)) return;
       const componentOrHookNode = findRenderPhaseComponentOrHook(node, context.scopes);
       if (!componentOrHookNode) return;
+      let isNativeClickOwner = nativeClickOwners.get(componentOrHookNode);
+      if (isNativeClickOwner === undefined) {
+        isNativeClickOwner = isClosedNativeClickHandler(componentOrHookNode, context);
+        nativeClickOwners.set(componentOrHookNode, isNativeClickOwner);
+      }
+      if (isNativeClickOwner) return;
       let enclosingFunction: EsTreeNode | null = componentOrHookNode;
       while (enclosingFunction) {
         if (isEffectCallbackReference(enclosingFunction, context.scopes)) return;
@@ -316,6 +333,12 @@ export const noUnguardedBrowserGlobalInRenderOrHookInit = defineRule({
       if (isInsideAvailabilityGuard(node, browserGlobalName, context)) return;
       if (isAfterAvailabilityEarlyExit(node, componentOrHookNode, browserGlobalName, context))
         return;
+      let isMountGated = privateMountGateByComponent.get(componentOrHookNode);
+      if (isMountGated === undefined) {
+        isMountGated = isPrivateChildBehindMountGate(componentOrHookNode, context.scopes);
+        privateMountGateByComponent.set(componentOrHookNode, isMountGated);
+      }
+      if (isMountGated) return;
       reportedNodes.add(node);
       context.report({
         node,

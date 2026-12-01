@@ -1,3 +1,5 @@
+export const LOCAL_FORMATTER_ARGUMENT_COUNT = 1;
+
 export const GUARDED_MAP_GET_ARGUMENT_COUNT = 1;
 export const GUARDED_MAP_SET_ARGUMENT_COUNT = 2;
 export const GUARDED_MAP_CALLBACK_PARAMETER_LIMIT = 2;
@@ -16,7 +18,6 @@ export const GUARDED_MAP_ERASED_PROVIDER_NAMES = new Set([
   "self",
   "global",
 ]);
-export const LOCAL_FORMATTER_ARGUMENT_COUNT = 1;
 
 export const STRING_STATE_TUPLE_LENGTH = 2;
 export const STRING_STATE_TUPLE_PROVIDER_NAMES = ["Array", "Symbol", "Object", "Reflect"];

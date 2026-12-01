@@ -10,6 +10,30 @@
 // Effects — listener pairs (matched and mismatched), observers, rAF loops,
 // timers, async IIFEs with and without cancellation, body mutations.
 export const EFFECT_SNIPPET_POOL = [
+  `const [helperSyncSelection, setHelperSyncSelection] = useState(0); const [helperSyncShown, setHelperSyncShown] = useState(true); const resetHelperSyncSelection = () => { setHelperSyncSelection(-1); setHelperSyncShown(false); }; useEffect(() => { if (helperSyncSelection > 0) resetHelperSyncSelection(); }, [helperSyncSelection]); const helperSyncTrigger = <button onClick={() => setHelperSyncSelection(1)}>{String(helperSyncShown)}</button>;`,
+  `{ function createFuzzNavigationDisposer() { return () => {}; } createFuzzNavigationDisposer = () => ({ remove() {} }); const navigation = { addListener: () => createFuzzNavigationDisposer() }; useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return () => unsubscribe(); }, [navigation]); }`,
+  `{ const navigation = { addListener: (_event, _callback) => () => {} }; useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return () => unsubscribe(); }, [navigation]); }`,
+  `{ const navigation = { addListener: (_event, _callback) => () => {} }; useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return unsubscribe; }, [navigation]); }`,
+  `{ const navigation = { addListener: (_event, _callback) => () => {} }; try { throw {}; } catch ({ ignored = Object.assign(navigation, { addListener: () => ({ remove() {} }) }) }) {} useEffect(() => { const unsubscribe = navigation.addListener("event", handle); return () => unsubscribe(); }, [navigation]); }`,
+  `const useFuzzReadonlyRequestSnapshot = (requestId, task) => { const [error, setError] = useState(null); const requestRef = useRef(requestId); requestRef.current = requestId; const send = async () => { const selected = requestId; const result = await task(); if (requestRef.current !== selected) return false; if (result.ok) { setError(null); return true; } setError({ reason: "not-ready" }); return false; }; return { error, send }; };`,
+  `const FuzzRefNotice = () => {
+ interface useCallback {}
+ const [phase,setPhase]=useState("idle");
+ const latest=useRef("idle");
+ useLayoutEffect(()=>{if(latest.current!==phase)setPhase(latest.current);},[phase]);
+ const activate=useCallback(()=>{latest.current="busy";setPhase("busy");},[]);
+ return <button onClick={activate}>{latest.current}</button>;
+};`,
+  `const FuzzPassiveRefNotice = () => {
+ interface Object {}
+ Object.keys({});
+ const [phase,setPhase]=useState("idle");
+ const latest=useRef("idle");
+ useLayoutEffect(()=>{if(latest.current!==phase)setPhase(latest.current);},[phase]);
+ const activate=useCallback(()=>{latest.current="busy";setPhase("busy");},[]);
+ return <button onClick={activate}>{latest.current}</button>;
+};`,
+  'const fuzzStaticHtml = <div dangerouslySetInnerHTML={{ __html: "Ready" }} />; const fuzzLaterHtml = <div dangerouslySetInnerHTML={{ __html: JSON.stringify(value) }} />;',
   `const FuzzFiniteCharacterMapStatusGetter = ({ getLabel }) => {
  const translateStatus = value => String(value).replace(/[ab]/g, character => ({"a":"alpha","b":"beta"})[character]);
  const [selection, setSelection] = useState("a");
@@ -109,6 +133,7 @@ export const EFFECT_SNIPPET_POOL = [
   `useEffect(() => { const loop = () => { handle(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }, []);`,
   `const fuzzListenerTimerRef = useRef(null); useEffect(() => { const handleFuzzResizeTimer = () => { if (fuzzListenerTimerRef.current) clearTimeout(fuzzListenerTimerRef.current); fuzzListenerTimerRef.current = setTimeout(handle, 100); }; window.addEventListener("resize", handleFuzzResizeTimer); return () => { window.removeEventListener("resize", handleFuzzResizeTimer); clearTimeout(fuzzListenerTimerRef.current); }; }, []);`,
   `const fuzzHelperTimerRef = useRef(null); useEffect(() => { const clearFuzzHelperTimer = () => clearTimeout(fuzzHelperTimerRef.current); const handleFuzzHelperTimer = () => { clearFuzzHelperTimer(); fuzzHelperTimerRef.current = setTimeout(handle, 100); }; window.addEventListener("scroll", handleFuzzHelperTimer); return () => { window.removeEventListener("scroll", handleFuzzHelperTimer); clearFuzzHelperTimer(); }; }, []);`,
+  `const fuzzTimerHandle = useRef(null); const stopFuzzInterval = useCallback(() => { if (fuzzTimerHandle.current) { clearInterval(fuzzTimerHandle.current); fuzzTimerHandle.current = null; } }, []); const fuzzStopIntervalRef = useRef(stopFuzzInterval); fuzzStopIntervalRef.current = stopFuzzInterval; useEffect(() => { if (!condition) return; fuzzTimerHandle.current = setInterval(handle, 100); return () => { fuzzStopIntervalRef.current(); }; }, [condition]);`,
   `useEffect(() => { const fuzzOwnedTimers = []; const handleFuzzOwnedTimers = () => { fuzzOwnedTimers.push(setTimeout(handle, 100)); fuzzOwnedTimers.push(setTimeout(handle, 200)); }; window.addEventListener("resize", handleFuzzOwnedTimers); return () => { window.removeEventListener("resize", handleFuzzOwnedTimers); fuzzOwnedTimers.forEach(clearTimeout); }; }, []);`,
   `useEffect(() => { let fuzzRecursiveTimer = null; const scheduleFuzzRecursiveTimer = () => { fuzzRecursiveTimer = setTimeout(scheduleFuzzRecursiveTimer, 100); }; scheduleFuzzRecursiveTimer(); return () => clearTimeout(fuzzRecursiveTimer); }, []);`,
   `useEffect(() => { const id = setInterval(() => setState((prev) => prev + 1), 1000); return () => clearInterval(id); }, []);`,
@@ -351,6 +376,8 @@ export const HANDLER_SNIPPET_POOL = [
 // Guards / nullability — find/match/get derefs, optional chains, splits,
 // alias-then-guard, canUseDOM aliases, JSON.parse.
 export const GUARD_SNIPPET_POOL = [
+  `const fuzzFormatQuantity = (value) => value < 0 ? undefined : value; const FuzzNumericQuantity = () => { const itemCount = fuzzFormatQuantity(count); return <div>{itemCount && <span>Ready</span>}</div>; }; const fuzzNumericQuantity = <FuzzNumericQuantity />;`,
+  `const fuzzLabelQuantity = (value) => { if (value < 0) return undefined; return value + " pieces"; }; const FuzzLabeledQuantity = () => { const itemCount = fuzzLabelQuantity(count); return <div>{itemCount && <span>Ready</span>}</div>; }; const fuzzLabeledQuantity = <FuzzLabeledQuantity />;`,
   `const fuzzGuardedMap = new Map(); const fuzzMapKey = "group"; const fuzzGuardedMapValue = fuzzGuardedMap.get(fuzzMapKey) ? fuzzGuardedMap.get(fuzzMapKey)!.value : null; const fuzzUnprotectedMapValue = fuzzGuardedMap.get("other")!.value;`,
   `const fuzzFormatQuantity = (value) => value < 0 ? undefined : value; const FuzzNumericQuantity = () => { const itemCount = fuzzFormatQuantity(count); return <div>{itemCount && <span>Ready</span>}</div>; }; const fuzzNumericQuantity = <FuzzNumericQuantity />;`,
   `const fuzzLabelQuantity = (value) => { if (value < 0) return undefined; return value + " pieces"; }; const FuzzLabeledQuantity = () => { const itemCount = fuzzLabelQuantity(count); return <div>{itemCount && <span>Ready</span>}</div>; }; const fuzzLabeledQuantity = <FuzzLabeledQuantity />;`,
@@ -415,6 +442,12 @@ export const LIBRARY_SNIPPET_POOL = [
 
 // Module scope — SSR hazards, guard aliases, contexts, caches, styled.
 export const MODULE_SCOPE_SNIPPET_POOL = [
+  `class FuzzTypedStateDeclaration extends React.Component { state: { ready: boolean }; constructor(props) { super(props); this.state = { ready: false }; } }`,
+  `class FuzzExplicitStateInitializer extends React.Component { state: undefined = undefined; }`,
+  `import { Dimensions as FuzzViewportDimensions, View as FuzzViewportView } from "react-native"; const fuzzViewportSubscription = FuzzViewportDimensions.addEventListener("change", () => {}); const stopFuzzViewportSubscription = () => fuzzViewportSubscription.remove(); const FuzzViewportPanel = () => <FuzzViewportView style={{ width: FuzzViewportDimensions.get("window").width }} />;`,
+  `import { Image as FuzzNativeArtwork } from "react-native"; export const FuzzRemoteArtwork = () => <FuzzNativeArtwork source={{ uri: "https://invalid.example/synthetic.png" }} />;`,
+  `import { useEffect as useFuzzErasedSetterEffect, useState as useFuzzErasedSetterState } from "react"; export const FuzzErasedStableSetter = () => { const [fuzzCount, setFuzzCount] = useFuzzErasedSetterState(0); interface setFuzzCount {} useFuzzErasedSetterEffect(() => { setFuzzCount(1); }, []); return <output>{fuzzCount}</output>; };`,
+  `import { useEffect as useFuzzSleepEffect, useState as useFuzzSleepState } from "react"; interface Promise {} const fuzzNativeSleep = (delayMs: number) => new Promise<void>((resolve) => setTimeout(resolve, delayMs)); export const FuzzClosedNativeSleepLoop = ({ revision }: { revision: number }) => { const [phase, setPhase] = useFuzzSleepState("idle"); useFuzzSleepEffect(() => { let cancelled = false; const run = async () => { while (!cancelled) { await fuzzNativeSleep(1); if (cancelled) return; setPhase("ready"); } }; run(); return () => { cancelled = true; }; }, [revision]); return <output>{phase}</output>; };`,
   `import { createFileRoute as createFuzzPrototypeRoute } from "@tanstack/react-router"; import { useState as useFuzzPrototypeState } from "react"; export const FuzzPrototypeFileRoute = createFuzzPrototypeRoute("/prototype-counter")({ __proto__: { get id() { this.component(); return undefined; } }, component: () => { const [fuzzPrototypeCount] = useFuzzPrototypeState(0); return <output>{fuzzPrototypeCount}</output>; } });`,
   `import { createFileRoute as createFuzzFileRoute } from "@tanstack/react-router"; import { useState as useFuzzRouteState } from "react"; export const FuzzFileRoute = createFuzzFileRoute("/counter")({ component: () => { const [fuzzRouteCount] = useFuzzRouteState(0); return <output>{fuzzRouteCount}</output>; } }); export const FuzzNestedFileRoute = createFuzzFileRoute("/nested-counter")({ component: () => [0].map(() => { const [fuzzNestedRouteCount] = useFuzzRouteState(0); return <output>{fuzzNestedRouteCount}</output>; }) });`,
   `import { useEffect as useOwnedAbortEffect, useState as useOwnedAbortState } from "react";
@@ -697,6 +730,8 @@ export const useFuzzSdkSnapshot = (remote: FuzzSdkParticipant) => {
 ] as const;
 
 export const SERVER_MODULE_PROGRAM_POOL = [
+  'import { shopifyApi } from "@shopify/shopify-api";\nimport "@shopify/shopify-api/adapters/node";\nconst client = shopifyApi({ apiKey: process.env.SYNTHETIC_API_KEY, apiSecretKey: process.env.SYNTHETIC_API_SECRET, scopes: ["read_products"], hostName: "synthetic.invalid", apiVersion: "2025-01", isEmbeddedApp: true });\nconst webhookHandler = async (request, response) => {\n  try {\n    const outcome = await client.webhooks.validate({ rawBody: request.body, rawRequest: request, rawResponse: response });\n    if (outcome.valid) {} else { return response.status(400).send("rejected"); }\n    await applyPayload(outcome.topic, request.body);\n    return response.status(200).send("done");\n  } catch (failure) {\n    return response.status(500).send("failed");\n  }\n};\nexport default webhookHandler;\n',
+  'import { shopifyApi } from "@shopify/shopify-api";\nimport "@shopify/shopify-api/adapters/node";\nconst client = shopifyApi({ apiKey: process.env.SYNTHETIC_API_KEY, apiSecretKey: process.env.SYNTHETIC_API_SECRET, scopes: ["read_products"], hostName: "synthetic.invalid", apiVersion: "2025-01", isEmbeddedApp: true });\nconst webhookHandler = async (request, response) => {\n  try {\n    const outcome = await client.webhooks.validate({ rawBody: request.body, rawRequest: request, rawResponse: response });\n    if (outcome.valid) {} else { return response.status(400).send("rejected"); }\n    request.body = "changed";\n    await applyPayload(outcome.topic, request.body);\n    return response.status(200).send("done");\n  } catch (failure) {\n    return response.status(500).send("failed");\n  }\n};\nexport default webhookHandler;\n',
   'import { useEffect } from "react";\nimport { useRouter } from "next/router";\nexport const getServerSideProps = async () => ({ props: { nextPath: "/library", item: null } });\nconst LibraryPage = ({ nextPath, item }) => {\n  const router = useRouter();\n  useEffect(() => {\n    if (nextPath && !item) {\n      router.replace(nextPath);\n    }\n  }, [nextPath, item]);\n  return null;\n};\nexport default LibraryPage;\n',
   'import { useEffect } from "react";\nimport { useRouter } from "next/router";\nexport const getServerSideProps = async () => ({ props: { nextPath: "/library", item: null } });\nconst LibraryPage = ({ nextPath, item }) => {\n  const router = useRouter();\n  useEffect(() => {\n    if (nextPath && !item) {\n      router.replace(nextPath);\n      toast("Moving");\n    }\n  }, [nextPath, item]);\n  return null;\n};\nexport default LibraryPage;\n',
   'import { shopifyApi } from "@shopify/shopify-api";\nimport "@shopify/shopify-api/adapters/node";\nconst client = shopifyApi({ apiKey: process.env.SYNTHETIC_API_KEY, apiSecretKey: process.env.SYNTHETIC_API_SECRET, scopes: ["read_products"], hostName: "synthetic.invalid", apiVersion: "2025-01", isEmbeddedApp: true });\nconst webhookHandler = async (request, response) => {\n  try {\n    const outcome = await client.webhooks.validate({ rawBody: request.body, rawRequest: request, rawResponse: response });\n    if (outcome.valid) {} else { return response.status(400).send("rejected"); }\n    await applyPayload(outcome.topic, request.body);\n    return response.status(200).send("done");\n  } catch (failure) {\n    return response.status(500).send("failed");\n  }\n};\nexport default webhookHandler;\n',
@@ -883,6 +918,8 @@ export const JSX_ATTRIBUTE_POOL = [
 // JSX leaves — conditional renders (incl. the leaked-0 shape), controlled
 // inputs, radios, providers, portals, list keys.
 export const JSX_LEAF_POOL = [
+  `<section style={{ height: 96 }}>{condition ? <img src="/sample.png" alt="Sample" /> : null}</section>`,
+  `<section>{condition ? <img src="/sample.png" alt="Sample" /> : null}</section>`,
   `{[{ text: "A A" }].map((record) => record.text.split(" ").map((part, index) => <span key={index}>{part}</span>))}`,
   `<section style={{ height: 96 }}>{condition ? <img src="/sample.png" alt="Sample" /> : null}</section>`,
   `<section>{condition ? <img src="/sample.png" alt="Sample" /> : null}</section>`,

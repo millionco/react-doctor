@@ -82,6 +82,35 @@ const resolveFunctionExpressions = (
   return resolveFunctionExpressions(initializer, scopes, new Set([...visitedSymbolIds, symbol.id]));
 };
 
+const isStaticallyUnreachableReturn = (
+  statement: EsTreeNode,
+  functionNode: EsTreeNode,
+): boolean => {
+  let child = statement;
+  let parent = child.parent;
+  while (parent && parent !== functionNode) {
+    if (isNodeOfType(parent, "IfStatement")) {
+      const test = stripParenExpression(parent.test);
+      if (
+        isNodeOfType(test, "Literal") &&
+        ((test.value === false && child === parent.consequent) ||
+          (test.value === true && child === parent.alternate))
+      )
+        return true;
+    }
+    if (isNodeOfType(parent, "BlockStatement")) {
+      for (const sibling of parent.body) {
+        if (sibling === child) break;
+        if (isNodeOfType(sibling, "ReturnStatement") || isNodeOfType(sibling, "ThrowStatement"))
+          return true;
+      }
+    }
+    child = parent;
+    parent = child.parent;
+  }
+  return false;
+};
+
 const functionReturnsCleanupFunction = (
   functionExpression: EsTreeNode,
   scopes: ScopeAnalysis,
@@ -93,6 +122,7 @@ const functionReturnsCleanupFunction = (
   return collectFunctionReturnStatements(functionExpression).some((returnStatement) =>
     Boolean(
       returnStatement.argument &&
+      !isStaticallyUnreachableReturn(returnStatement, functionExpression) &&
       resolveFunctionExpressions(returnStatement.argument, scopes).length > 0,
     ),
   );
@@ -111,7 +141,7 @@ export const noRefCallbackCleanupBeforeReact19 = defineRule({
   disabledWhen: ["react:19"],
   severity: "warn",
   recommendation:
-    "React 18 ignores functions returned from ref callbacks. Handle cleanup when React calls the ref with `null`, or require React 19 before returning a cleanup function.",
+    "Handle detachment when the ref receives `null` and omit the cleanup return if you support React 18. Returning a cleanup function requires React 19.",
   create: (context) => ({
     JSXAttribute(node: EsTreeNodeOfType<"JSXAttribute">) {
       if (getJsxAttributeName(node.name) !== "ref") return;
@@ -124,7 +154,7 @@ export const noRefCallbackCleanupBeforeReact19 = defineRule({
       context.report({
         node,
         message:
-          "This ref callback returns a cleanup function, but React 18 ignores ref cleanup returns, so the cleanup never runs. Handle detachment when React calls the ref with `null`, or require React 19.",
+          "React 18 ignores the cleanup function returned by this ref callback. To support React 18, handle detachment when the ref receives `null` and omit the cleanup return.",
       });
     },
   }),

@@ -43,6 +43,59 @@ describe("no-direct-state-mutation — regressions", () => {
     expect(result.diagnostics[0].message).toContain("items");
   });
 
+  it.each([
+    ["a read-only const selector named push", 'const push = "slice";', "items[push](1);"],
+    [
+      "a read-only nested alias",
+      'const sort = "slice"; const reverse = sort;',
+      "items[reverse](1);",
+    ],
+    [
+      "a read-only shadowed selector",
+      'const push = "push";',
+      '{ const push = "slice"; items[push](1); }',
+    ],
+  ])("keeps %s quiet", (_name, declaration, call) => {
+    const result = runRule(
+      noDirectStateMutation,
+      `function List() {
+        const [items, setItems] = useState([1, 2]);
+        ${declaration}
+        const update = () => { ${call} };
+        return <button onClick={update}>{items.length}</button>;
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["a quoted key", "", 'items["push"](1);'],
+    ["a template key", "", "items[`push`](1);"],
+    ["a wrapped key", "", 'items[("push" as const)](1);'],
+    ["a const alias", 'const key = "push"; const append = key;', "items[append](1);"],
+    ["a const template key", "const append = `push`;", "items?.[append](1);"],
+    ["an unresolved runtime key named push", "const push = chooseMethod();", "items[push](1);"],
+    [
+      "an unresolved destructured key named push",
+      "const { push } = getMethods();",
+      "items[push](1);",
+    ],
+  ])("flags mutation through %s", (_name, declaration, call) => {
+    const result = runRule(
+      noDirectStateMutation,
+      `function List() {
+        const [items, setItems] = useState([1, 2]);
+        ${declaration}
+        const update = () => { ${call} };
+        return <button onClick={update}>{items.length}</button>;
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0].message).toContain(".push()");
+  });
+
   // Bugbot: a lazy initializer returning an object/array literal is the same
   // render-owned state as the direct form, so its mutations must still flag.
   it("flags mutation of state from a lazy array initializer", () => {

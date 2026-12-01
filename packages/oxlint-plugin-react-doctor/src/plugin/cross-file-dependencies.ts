@@ -47,6 +47,7 @@ import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout
 import { getRuntimeStaticDependencySource } from "./utils/get-runtime-static-dependency-source.js";
 import { getStaticPropertyName } from "./utils/get-static-property-name.js";
 import { isBarrelIndexModule } from "./utils/is-barrel-index-module.js";
+import { isCommonJsStringUtilityCall } from "./utils/is-common-js-string-utility-call.js";
 import { isLegacyArchReactNativeFile } from "./utils/is-legacy-arch-react-native-file.js";
 import { isFunctionLike } from "./utils/is-function-like.js";
 import { resolveInkVersion } from "./utils/resolve-ink-version.js";
@@ -115,6 +116,7 @@ interface CrossFileDependencyCollectorInput {
   readonly staticImports: ReadonlyArray<StaticImport>;
   /** Lazily materialized program (no parent references attached). */
   readonly getProgram: () => EsTreeNode;
+  readonly markUncacheable: () => void;
 }
 
 type CrossFileDependencyCollector = (input: CrossFileDependencyCollectorInput) => void;
@@ -304,6 +306,7 @@ const collectNativeIframeReadinessDependencies: CrossFileDependencyCollector = (
 const collectImportedHookDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   getProgram,
+  markUncacheable,
 }) => {
   if (normalizeFilename(absoluteFilePath).endsWith("/browser.api.js")) {
     readNearestPackageManifest(absoluteFilePath);
@@ -322,6 +325,7 @@ const collectImportedHookDependencies: CrossFileDependencyCollector = ({
     }
 
     isImportedSupabaseServerClientFactory(node, { filename: absoluteFilePath, scopes });
+    isCommonJsStringUtilityCall(absoluteFilePath, node, scopes, markUncacheable);
     const imported = resolveImportedApiReference(node.callee, scopes);
     if (!imported?.importedName || !imported.source.startsWith(".")) return;
     resolveCrossFileFunctionExport(absoluteFilePath, imported.source, imported.importedName);
@@ -848,7 +852,8 @@ export const UNBOUNDED_CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
  *
  * Returns `null` (caller must treat the file as unfingerprintable and always
  * re-lint it) when the file has a fatal parse error — an execution the
- * collectors cannot mirror — or when a requested rule has no collector.
+ * collectors cannot mirror — or when a requested rule has no collector or
+ * consults filesystem identity beyond the supported sidecar probes.
  */
 export const collectCrossFileDependencyProbes = (input: {
   absoluteFilePath: string;
@@ -887,13 +892,18 @@ export const collectCrossFileDependencyProbes = (input: {
     return null;
   }
 
+  let canCache = true;
   const collectorInput: CrossFileDependencyCollectorInput = {
     absoluteFilePath,
     sourceText: input.sourceText,
     staticImports,
     getProgram,
+    markUncacheable: () => {
+      canCache = false;
+    },
   };
-  return collectCrossFileProbes(() => {
+  const trace = collectCrossFileProbes(() => {
     for (const collector of collectors) collector(collectorInput);
   });
+  return canCache ? trace : null;
 };

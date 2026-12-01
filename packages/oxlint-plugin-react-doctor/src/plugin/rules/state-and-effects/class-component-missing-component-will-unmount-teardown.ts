@@ -21,6 +21,7 @@ import { getDirectConstInitializer } from "../../utils/get-direct-const-initiali
 import { getClosedGlobalTimerCall } from "../../utils/get-closed-global-timer-call.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getSymbolMutationInspector } from "../../utils/get-symbol-mutation-inspector.js";
 import { hasPossibleStaticPropertyWriteBefore } from "../../utils/has-static-property-write-before.js";
 import { hasSymbolWriteBefore } from "../../utils/has-symbol-write-before.js";
 import { isComponentFunction } from "../../utils/is-component-function.js";
@@ -48,6 +49,7 @@ import { resolveStableOptionsObject } from "../../utils/resolve-stable-options-o
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import type { BasicBlock } from "../../semantic/control-flow-graph.js";
 import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
+import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 
 const MESSAGE =
   "This class registers a listener or timer during mount without a matching teardown on every unmount path, so it can keep firing after the component unmounts; release it in `componentWillUnmount`.";
@@ -2468,7 +2470,7 @@ const getMemberFunctionBody = (member: EsTreeNode): EsTreeNode | null => {
   return memberFunction && isFunctionLike(memberFunction) ? (memberFunction.body ?? null) : null;
 };
 
-const readPlainMethodExpression = (member: EsTreeNode): EsTreeNode | null => {
+const readPlainMethodStatement = (member: EsTreeNode): EsTreeNode | null => {
   if (
     !isNodeOfType(member, "MethodDefinition") ||
     member.kind !== "method" ||
@@ -2483,7 +2485,11 @@ const readPlainMethodExpression = (member: EsTreeNode): EsTreeNode | null => {
   ) {
     return null;
   }
-  const statement = member.value.body.body[0];
+  return member.value.body.body[0];
+};
+
+const readPlainMethodExpression = (member: EsTreeNode): EsTreeNode | null => {
+  const statement = readPlainMethodStatement(member);
   return isNodeOfType(statement, "ExpressionStatement") ? statement.expression : null;
 };
 
@@ -2496,7 +2502,7 @@ const getPrivateThisProperty = (node: EsTreeNode): EsTreeNodeOfType<"PrivateIden
     ? node.property
     : null;
 
-const isReturnedTimerComponentUse = (
+const isReturnedClassComponentUse = (
   identifier: EsTreeNode,
   scopes: ScopeAnalysis,
   seenOwnerIds: ReadonlySet<number> = new Set(),
@@ -2536,11 +2542,11 @@ const isReturnedTimerComponentUse = (
     return false;
   const nextOwners = new Set(seenOwnerIds).add(binding.id);
   return binding.references.every(({ identifier: reference }) =>
-    isReturnedTimerComponentUse(reference, scopes, nextOwners),
+    isReturnedClassComponentUse(reference, scopes, nextOwners),
   );
 };
 
-const hasOwnedLocalTimerComponent = (
+const hasOwnedLocalReactComponent = (
   classBody: EsTreeNodeOfType<"ClassBody">,
   scopes: ScopeAnalysis,
 ): boolean => {
@@ -2562,7 +2568,7 @@ const hasOwnedLocalTimerComponent = (
     isSymbolReadOnly(binding) &&
     hasCompleteSymbolReferences(binding, component.parent, scopes) &&
     binding.references.every(({ identifier }) => {
-      if (!isReturnedTimerComponentUse(identifier, scopes)) return false;
+      if (!isReturnedClassComponentUse(identifier, scopes)) return false;
       const jsx = identifier.parent;
       return (
         isNodeOfType(jsx, "JSXClosingElement") ||
@@ -2577,6 +2583,23 @@ const hasOwnedLocalTimerComponent = (
     }),
   );
 };
+
+const hasPlainClassLifecycle = (
+  classBody: EsTreeNodeOfType<"ClassBody">,
+  mountMember: EsTreeNode,
+  unmountMember: EsTreeNode,
+): boolean =>
+  !classBody.body.some(
+    (member) =>
+      isNodeOfType(member, "StaticBlock") ||
+      ((isNodeOfType(member, "MethodDefinition") || isNodeOfType(member, "PropertyDefinition")) &&
+        (member.static ||
+          member.computed ||
+          member.decorators?.length ||
+          getClassMemberName(member) === "constructor" ||
+          (member !== mountMember && getClassMemberName(member) === "componentDidMount") ||
+          (member !== unmountMember && getClassMemberName(member) === "componentWillUnmount"))),
+  );
 
 const hasPrivateIntervalRelease = (
   acquireCall: EsTreeNodeOfType<"CallExpression">,
@@ -2638,21 +2661,8 @@ const hasPrivateIntervalRelease = (
   ) {
     return false;
   }
-  if (!hasOwnedLocalTimerComponent(classBody, scopes)) return false;
-  if (
-    classBody.body.some(
-      (member) =>
-        isNodeOfType(member, "StaticBlock") ||
-        ((isNodeOfType(member, "MethodDefinition") || isNodeOfType(member, "PropertyDefinition")) &&
-          (member.static ||
-            member.computed ||
-            member.decorators?.length ||
-            getClassMemberName(member) === "constructor" ||
-            (member !== mountMember && getClassMemberName(member) === "componentDidMount") ||
-            (member !== unmountMember && getClassMemberName(member) === "componentWillUnmount"))),
-    )
-  )
-    return false;
+  if (!hasOwnedLocalReactComponent(classBody, scopes)) return false;
+  if (!hasPlainClassLifecycle(classBody, mountMember, unmountMember)) return false;
   const releaseSlot = getPrivateThisProperty(release.arguments[0]);
   if (!releaseSlot || releaseSlot.name !== slot.name) return false;
 
@@ -2684,6 +2694,350 @@ const hasPrivateIntervalRelease = (
     }
   });
   return !hasUnexpectedAccess;
+};
+
+interface PrivateDomListenerCall {
+  call: EsTreeNodeOfType<"CallExpression">;
+  callee: EsTreeNodeOfType<"MemberExpression">;
+  receiver: EsTreeNode;
+  handler: EsTreeNode;
+  guard: EsTreeNodeOfType<"PrivateIdentifier"> | null;
+  event: string;
+  capture: boolean;
+}
+
+const DOM_LISTENER_HOST_NAMES = new Set([
+  ...GLOBAL_OBJECT_NAMES,
+  "document",
+  "Window",
+  "Document",
+  "HTMLDocument",
+  "Node",
+  "Element",
+  "HTMLElement",
+  "HTMLBodyElement",
+  "HTMLHtmlElement",
+  "EventTarget",
+  "eval",
+  "Function",
+]);
+
+const DOM_LISTENER_METHODS = new Set(["addEventListener", "removeEventListener"]);
+
+const readDomListenerCapture = (options: EsTreeNode | undefined): boolean | null => {
+  const value = options && stripParenExpression(options);
+  if (isNodeOfType(value, "ObjectExpression")) {
+    if (value.properties.length !== 1) return null;
+    const [property] = value.properties;
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.kind !== "init" ||
+      property.method ||
+      getStaticPropertyKeyName(property) !== "capture"
+    )
+      return null;
+  } else if (value && !isNodeOfType(value, "Literal")) {
+    return null;
+  }
+  return resolveEventListenerCapture(value);
+};
+
+const readPrivateDomListenerCall = (
+  member: EsTreeNode,
+  methodName: "addEventListener" | "removeEventListener",
+): PrivateDomListenerCall | null => {
+  let statement = readPlainMethodStatement(member);
+  let guard: EsTreeNodeOfType<"PrivateIdentifier"> | null = null;
+  if (isNodeOfType(statement, "IfStatement")) {
+    if (statement.alternate) return null;
+    guard = getPrivateThisProperty(stripParenExpression(statement.test));
+    if (!guard) return null;
+    statement = statement.consequent;
+    if (isNodeOfType(statement, "BlockStatement")) {
+      if (statement.body.length !== 1) return null;
+      statement = statement.body[0];
+    }
+  }
+  const call = isNodeOfType(statement, "ExpressionStatement")
+    ? stripParenExpression(statement.expression)
+    : null;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments.length < 2 ||
+    call.arguments.length > 3
+  )
+    return null;
+  const callee = stripParenExpression(call.callee);
+  const [eventArgument, handlerArgument, options] = call.arguments;
+  if (
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.optional ||
+    getStaticPropertyName(callee) !== methodName ||
+    !eventArgument ||
+    !handlerArgument ||
+    isNodeOfType(handlerArgument, "SpreadElement")
+  )
+    return null;
+  const event = stripParenExpression(eventArgument);
+  const eventName =
+    isNodeOfType(event, "Literal") && typeof event.value === "string"
+      ? event.value
+      : isNodeOfType(event, "TemplateLiteral") && event.expressions.length === 0
+        ? event.quasis[0]?.value.cooked
+        : null;
+  const capture = readDomListenerCapture(options);
+  if (typeof eventName !== "string" || capture === null) return null;
+  return {
+    call,
+    callee,
+    receiver: stripParenExpression(callee.object),
+    handler: stripParenExpression(handlerArgument),
+    guard,
+    event: eventName,
+    capture,
+  };
+};
+
+const getNativeDomListenerHostBinding = (
+  expression: EsTreeNode,
+  captured: boolean,
+  scopes: ScopeAnalysis,
+): EsTreeNodeOfType<"Identifier"> | null => {
+  const value = stripParenExpression(expression);
+  if (isNodeOfType(value, "Identifier")) {
+    return (value.name === "document" || value.name === "window") && scopes.isGlobalReference(value)
+      ? value
+      : null;
+  }
+  if (!captured || !isNodeOfType(value, "MemberExpression") || value.optional) return null;
+  const member = getStaticPropertyName(value);
+  const receiver = stripParenExpression(value.object);
+  return (member === "body" || member === "documentElement") &&
+    isNodeOfType(receiver, "Identifier") &&
+    receiver.name === "document" &&
+    scopes.isGlobalReference(receiver)
+    ? receiver
+    : null;
+};
+
+const getPublicThisListenerName = (expression: EsTreeNode): string | null =>
+  isNodeOfType(expression, "MemberExpression") &&
+  !expression.optional &&
+  isNodeOfType(stripParenExpression(expression.object), "ThisExpression")
+    ? getStaticPropertyName(expression)
+    : null;
+
+const hasClosedDomListenerHandler = (member: EsTreeNode): boolean => {
+  if (isNodeOfType(member, "MethodDefinition") && member.kind !== "method") return false;
+  const handler = getMemberFunction(member);
+  if (!isFunctionLike(handler) || handler.params.length > 0) return false;
+  let canAccessEvent = false;
+  walkAst(handler.body, (node) => {
+    if (
+      (isNodeOfType(node, "Identifier") && node.name === "arguments") ||
+      (!isNodeOfType(handler, "ArrowFunctionExpression") && isNodeOfType(node, "ThisExpression"))
+    ) {
+      canAccessEvent = true;
+      return false;
+    }
+  });
+  return !canAccessEvent;
+};
+
+const hasClosedPrivateDomListenerBindings = (
+  classBody: EsTreeNodeOfType<"ClassBody">,
+  privateNames: ReadonlySet<string>,
+  allowedPrivateReferences: ReadonlySet<EsTreeNode>,
+  publicHandlerName: string | null,
+  hostBindings: ReadonlySet<EsTreeNode>,
+  acquire: PrivateDomListenerCall,
+  release: PrivateDomListenerCall,
+  context: RuleContext,
+): boolean => {
+  const sourceText = context.getSourceText?.() ?? context.sourceCode?.getText?.();
+  if (sourceText === undefined || /@jsx(?:ImportSource|Runtime)?\s/iu.test(sourceText))
+    return false;
+  const mutations = getSymbolMutationInspector(context.scopes);
+  let hasUnexpectedReference = false;
+  walkAst(context.scopes.rootScope.node, (node) => {
+    // DOM refs and event props can expose the host through their arguments.
+    if (
+      isNodeOfType(node, "JSXSpreadAttribute") ||
+      (isNodeOfType(node, "JSXAttribute") &&
+        isNodeOfType(node.name, "JSXIdentifier") &&
+        (node.name.name === "ref" || /^on[A-Z]/u.test(node.name.name)))
+    ) {
+      hasUnexpectedReference = true;
+      return false;
+    }
+    const writeTarget = isNodeOfType(node, "MemberExpression")
+      ? node
+      : isNodeOfType(node, "CallExpression") && !isNodeOfType(node.arguments[0], "SpreadElement")
+        ? node.arguments[0]
+        : null;
+    const writtenProperties = writeTarget && mutations.getMutationPropertyNames(writeTarget);
+    if (
+      writeTarget &&
+      (writtenProperties === null ||
+        writtenProperties?.has("addEventListener") ||
+        writtenProperties?.has("removeEventListener") ||
+        writtenProperties?.has("componentDidMount") ||
+        writtenProperties?.has("componentWillUnmount"))
+    ) {
+      hasUnexpectedReference = true;
+      return false;
+    }
+    if (
+      (isNodeOfType(node, "Identifier") &&
+        DOM_LISTENER_HOST_NAMES.has(node.name) &&
+        !hostBindings.has(node) &&
+        context.scopes.isGlobalReference(node)) ||
+      (isNodeOfType(node, "MemberExpression") &&
+        node !== acquire.callee &&
+        node !== release.callee &&
+        DOM_LISTENER_METHODS.has(getStaticPropertyName(node) ?? "")) ||
+      (isNodeOfType(node, "Literal") &&
+        typeof node.value === "string" &&
+        DOM_LISTENER_METHODS.has(node.value) &&
+        node !== stripParenExpression(acquire.call.arguments[0]) &&
+        node !== stripParenExpression(release.call.arguments[0]) &&
+        node !== acquire.callee.property &&
+        node !== release.callee.property)
+    ) {
+      hasUnexpectedReference = true;
+      return false;
+    }
+  });
+  if (hasUnexpectedReference) return false;
+
+  walkAst(classBody, (node) => {
+    if (
+      (isNodeOfType(node, "PrivateIdentifier") &&
+        privateNames.has(node.name) &&
+        !allowedPrivateReferences.has(node)) ||
+      isNodeOfType(node, "Super")
+    ) {
+      hasUnexpectedReference = true;
+      return false;
+    }
+    if (!isNodeOfType(node, "ThisExpression")) return;
+    const reference = findTransparentExpressionRoot(node);
+    const member = reference.parent;
+    if (isNodeOfType(member, "MemberExpression") && member.object === reference) {
+      if (isNodeOfType(member.property, "PrivateIdentifier")) return;
+      const name = getStaticPropertyName(member);
+      if (
+        name &&
+        name !== "__proto__" &&
+        name !== "constructor" &&
+        name !== "componentDidMount" &&
+        name !== "componentWillUnmount" &&
+        (name !== publicHandlerName || member === acquire.handler || member === release.handler)
+      )
+        return;
+    }
+    hasUnexpectedReference = true;
+    return false;
+  });
+  return !hasUnexpectedReference;
+};
+
+const hasPrivateDomListenerRelease = (
+  mountCall: EsTreeNodeOfType<"CallExpression">,
+  classBody: EsTreeNodeOfType<"ClassBody">,
+  mountMember: EsTreeNode,
+  unmountMember: EsTreeNode | undefined,
+  context: RuleContext,
+): boolean => {
+  if (!unmountMember || getClassMemberName(mountMember) !== "componentDidMount") return false;
+  const acquire = readPrivateDomListenerCall(mountMember, "addEventListener");
+  if (acquire?.call !== mountCall) return false;
+  const release = readPrivateDomListenerCall(unmountMember, "removeEventListener");
+  if (!release || acquire.event !== release.event || acquire.capture !== release.capture)
+    return false;
+
+  const acquiredTarget = getPrivateThisProperty(acquire.receiver);
+  const releasedTarget = getPrivateThisProperty(release.receiver);
+  const acquiredHandler = getPrivateThisProperty(acquire.handler);
+  const releasedHandler = getPrivateThisProperty(release.handler);
+  if (
+    (!acquiredTarget && !acquiredHandler) ||
+    acquiredTarget?.name !== releasedTarget?.name ||
+    acquiredHandler?.name !== releasedHandler?.name ||
+    acquire.guard?.name !== release.guard?.name ||
+    (acquire.guard && acquire.guard.name !== acquiredTarget?.name)
+  )
+    return false;
+
+  const privateNames = new Set<string>();
+  const allowedPrivateReferences = new Set<EsTreeNode>();
+  let capturedTarget: EsTreeNode | null = null;
+  if (acquiredTarget && releasedTarget) {
+    const field = classBody.body.find(
+      (member) =>
+        isNodeOfType(member, "PropertyDefinition") &&
+        isNodeOfType(member.key, "PrivateIdentifier") &&
+        member.key.name === acquiredTarget.name,
+    );
+    if (!isNodeOfType(field, "PropertyDefinition") || !field.value) return false;
+    capturedTarget = field.value;
+    privateNames.add(acquiredTarget.name);
+    for (const node of [field.key, acquiredTarget, releasedTarget, acquire.guard, release.guard]) {
+      if (node) allowedPrivateReferences.add(node);
+    }
+  }
+
+  const publicHandlerName = acquiredHandler ? null : getPublicThisListenerName(acquire.handler);
+  if (
+    !acquiredHandler &&
+    (!publicHandlerName || publicHandlerName !== getPublicThisListenerName(release.handler))
+  ) {
+    return false;
+  }
+  const handlerFields = classBody.body.filter((member) => {
+    if (!isNodeOfType(member, "PropertyDefinition") && !isNodeOfType(member, "MethodDefinition"))
+      return false;
+    return acquiredHandler
+      ? isNodeOfType(member.key, "PrivateIdentifier") && member.key.name === acquiredHandler.name
+      : !isNodeOfType(member.key, "PrivateIdentifier") &&
+          getClassMemberName(member) === publicHandlerName;
+  });
+  if (handlerFields.length !== 1 || !hasClosedDomListenerHandler(handlerFields[0])) return false;
+  if (acquiredHandler && releasedHandler) {
+    const [handler] = handlerFields;
+    if (!isNodeOfType(handler, "PropertyDefinition") && !isNodeOfType(handler, "MethodDefinition"))
+      return false;
+    privateNames.add(acquiredHandler.name);
+    for (const node of [handler.key, acquiredHandler, releasedHandler])
+      allowedPrivateReferences.add(node);
+  }
+
+  const acquireHost = getNativeDomListenerHostBinding(
+    capturedTarget ?? acquire.receiver,
+    Boolean(capturedTarget),
+    context.scopes,
+  );
+  const releaseHost = capturedTarget
+    ? acquireHost
+    : getNativeDomListenerHostBinding(release.receiver, false, context.scopes);
+  return Boolean(
+    acquireHost &&
+    releaseHost &&
+    acquireHost.name === releaseHost.name &&
+    hasOwnedLocalReactComponent(classBody, context.scopes) &&
+    hasPlainClassLifecycle(classBody, mountMember, unmountMember) &&
+    hasClosedPrivateDomListenerBindings(
+      classBody,
+      privateNames,
+      allowedPrivateReferences,
+      publicHandlerName,
+      new Set([acquireHost, releaseHost]),
+      acquire,
+      release,
+      context,
+    ),
+  );
 };
 
 // KNOWN ACCEPTED NOISE: an app-root class component that never unmounts
@@ -2763,6 +3117,16 @@ export const classComponentMissingComponentWillUnmountTeardown = defineRule({
         const undisposedHazard = mountHazards.find((mountHazard) => {
           const isUndisposedByExistingChecks = (() => {
             if (mountHazard.isAcquiredAfterSuspension) return true;
+            if (
+              hasPrivateDomListenerRelease(
+                mountHazard.node,
+                node,
+                member,
+                componentWillUnmountMember,
+                context,
+              )
+            )
+              return false;
             const nativeEmitterCleanup = getOwnedNativeEmitterCleanup(
               mountHazard.node,
               node,

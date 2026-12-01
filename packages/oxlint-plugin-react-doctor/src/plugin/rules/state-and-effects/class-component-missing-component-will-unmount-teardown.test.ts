@@ -2863,3 +2863,316 @@ describe("private interval teardown", () => {
     }
   });
 });
+
+describe.each(["curated", "upstream"] as const)(
+  "private native listener lifetime in %s mode",
+  (mode) => {
+    const renderListener = (
+      fields: string,
+      mount: string,
+      unmount: string,
+      surroundingSource = "",
+      otherClassMembers = "",
+    ) => `import { Component } from "react";
+  ${surroundingSource}
+  class Panel extends Component {
+    ${fields}
+    componentDidMount() { ${mount} }
+    componentWillUnmount() { ${unmount} }
+    ${otherClassMembers}
+    render() { return <section />; }
+  }
+  export const View = () => <Panel />;
+  `;
+
+    const runListener = (source: string) => {
+      const report = runRule(classComponentMissingComponentWillUnmountTeardown, source, {
+        includeLocations: true,
+        settings: { "react-doctor": { portedRuleMode: mode } },
+      });
+      expect(report.parseErrors).toHaveLength(0);
+      return report.diagnostics;
+    };
+
+    const addOnDocument = "document.addEventListener('click', this.#handle);";
+    const removeOnDocument = "document.removeEventListener('click', this.#handle);";
+    const guardedAdd = "if (this.#target) { this.#target.addEventListener('click', this.handle); }";
+    const guardedRemove =
+      "if (this.#target) { this.#target.removeEventListener('click', this.handle); }";
+    const capturedTarget = "#target = document.body; handle = () => {};";
+
+    it.each([
+      [
+        "a private arrow handler",
+        renderListener("#handle = () => {};", addOnDocument, removeOnDocument),
+      ],
+      [
+        "a private method handler",
+        renderListener(
+          "#handle() {}",
+          "window.addEventListener('resize', this.#handle, true);",
+          "window.removeEventListener('resize', this.#handle, {capture: true});",
+        ),
+      ],
+      [
+        "a private arrow handler that updates component state",
+        renderListener(
+          "#handle = () => this.setState({ clicked: true });",
+          addOnDocument,
+          removeOnDocument,
+        ),
+      ],
+      [
+        "a captured receiver with the same guard",
+        renderListener(capturedTarget, guardedAdd, guardedRemove),
+      ],
+      [
+        "a captured receiver and private handler",
+        renderListener(
+          "#target = document.body; #handle = () => {};",
+          "this.#target.addEventListener('click', this.#handle);",
+          "this.#target.removeEventListener('click', this.#handle);",
+        ),
+      ],
+    ])("accepts %s", (_label, source) => {
+      expect(runListener(source)).toHaveLength(0);
+    });
+
+    it.each([
+      [
+        "another event",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          removeOnDocument.replace("'click'", "'keydown'"),
+        ),
+      ],
+      [
+        "another capture option",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          "document.removeEventListener('click', this.#handle, true);",
+        ),
+      ],
+      [
+        "another receiver",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          removeOnDocument.replace("document", "window"),
+        ),
+      ],
+      [
+        "a public property with the private name's spelling",
+        renderListener(
+          "#handle = () => {}; ['#handle'] = () => {};",
+          addOnDocument,
+          removeOnDocument.replace("this.#handle", "this['#handle']"),
+        ),
+      ],
+      [
+        "a handler assignment in cleanup",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          "this.#handle = () => {}; " + removeOnDocument,
+        ),
+      ],
+      [
+        "an aliased private-field write",
+        renderListener(
+          capturedTarget,
+          guardedAdd,
+          guardedRemove,
+          "",
+          "move() { const owner = this; [owner.#target] = [document.createElement('div')]; }",
+        ),
+      ],
+      [
+        "a replaced receiver",
+        renderListener(
+          capturedTarget,
+          guardedAdd,
+          "this.#target = document.createElement('div'); " + guardedRemove,
+        ),
+      ],
+      [
+        "a private accessor",
+        renderListener("get #handle() { return () => {}; }", addOnDocument, removeOnDocument),
+      ],
+      [
+        "a stronger cleanup condition",
+        renderListener(
+          capturedTarget,
+          guardedAdd,
+          guardedRemove.replace("this.#target)", "this.#target && enabled)"),
+        ),
+      ],
+      [
+        "the opposite cleanup condition",
+        renderListener(
+          capturedTarget,
+          guardedAdd,
+          guardedRemove.replace("this.#target)", "!this.#target)"),
+        ),
+      ],
+      [
+        "an early unmount return",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          "if (skip) return; " + removeOnDocument,
+        ),
+      ],
+      [
+        "a replaced prototype method",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          removeOnDocument,
+          "const prototype = EventTarget.prototype; prototype.removeEventListener = () => {};",
+        ),
+      ],
+      [
+        "a replaced body method",
+        renderListener(
+          capturedTarget,
+          guardedAdd,
+          guardedRemove,
+          "const body = document.body; body.removeEventListener = () => {};",
+        ),
+      ],
+      [
+        "a class value used outside React rendering",
+        renderListener("#handle = () => {};", addOnDocument, removeOnDocument) +
+          "\nexport { Panel };",
+      ],
+      [
+        "a destructured public handler overwrite",
+        renderListener(
+          capturedTarget,
+          guardedAdd,
+          guardedRemove,
+          "",
+          "replace() { [this.handle] = [() => {}]; }",
+        ),
+      ],
+      [
+        "an event object with mutable conversion",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument.replace("'click'", "eventName"),
+          removeOnDocument.replace("'click'", "eventName"),
+          "let phase = 0; const eventName = { toString() { return phase++ ? 'keydown' : 'click'; } };",
+        ),
+      ],
+      [
+        "two capture values",
+        renderListener(
+          "#handle = () => {};",
+          "document.addEventListener('click', this.#handle, {capture:false,capture:true});",
+          removeOnDocument,
+        ),
+      ],
+      [
+        "capture inherited from a replacement prototype",
+        renderListener(
+          "#handle = () => {};",
+          "document.addEventListener('click', this.#handle, {__proto__:{capture:true}});",
+          removeOnDocument,
+        ),
+      ],
+      [
+        "cleanup reassigned through the instance prototype",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          removeOnDocument,
+          "",
+          "change() { this.__proto__.componentWillUnmount = () => {}; }",
+        ),
+      ],
+      [
+        "a private handler that modifies the event target",
+        renderListener(
+          "#handle = (event) => { event.currentTarget.removeEventListener = () => {}; };",
+          addOnDocument,
+          removeOnDocument,
+        ),
+      ],
+      [
+        "a DOM ref that modifies the listener method",
+        renderListener("#handle = () => {};", addOnDocument, removeOnDocument).replace(
+          "<section />",
+          "<section ref={node => { if (node) node.ownerDocument.removeEventListener = () => {}; }} />",
+        ),
+      ],
+      [
+        "a custom JSX factory",
+        "/** @jsx renderElement */\n" +
+          renderListener("#handle = () => {};", addOnDocument, removeOnDocument),
+      ],
+      [
+        "a DOM ref with reflective listener method reassignment",
+        renderListener("#handle = () => {};", addOnDocument, removeOnDocument).replace(
+          "<section />",
+          "<section ref={node => { if (node) Reflect.set(node.ownerDocument, `removeEventListener`, () => {}); }} />",
+        ),
+      ],
+      [
+        "a DOM ref with computed listener method reassignment",
+        renderListener("#handle = () => {};", addOnDocument, removeOnDocument).replace(
+          "<section />",
+          "<section ref={node => { if (node) node.ownerDocument['remove' + 'EventListener'] = () => {}; }} />",
+        ),
+      ],
+      [
+        "an uppercase multiline JSX pragma",
+        "/** @JSX\n renderElement */\n" +
+          renderListener("#handle = () => {};", addOnDocument, removeOnDocument),
+      ],
+      [
+        "a DOM ref with an aliased mutation",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          removeOnDocument,
+          "const setProperty = Reflect.set;",
+        ).replace(
+          "<section />",
+          "<section ref={node => { if (node) setProperty(node.ownerDocument, `removeEventListener`, () => {}); }} />",
+        ),
+      ],
+      [
+        "a listener host exposed through an event callback",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument,
+          removeOnDocument,
+          "const setProperty = Reflect.set;",
+        ).replace(
+          "<section />",
+          "<section onClick={event => setProperty(event.currentTarget.ownerDocument, `removeEventListener`, () => {})} />",
+        ),
+      ],
+      [
+        "an additional registration",
+        renderListener(
+          "#handle = () => {};",
+          addOnDocument + " document.addEventListener('keydown', this.#handle);",
+          removeOnDocument,
+        ),
+      ],
+      [
+        "an acquisition after suspension",
+        renderListener("#handle = () => {};", addOnDocument, removeOnDocument).replace(
+          "componentDidMount() {",
+          "async componentDidMount() { await start();",
+        ),
+      ],
+    ])("reports %s", (_label, source) => {
+      expect(runListener(source)).toHaveLength(1);
+    });
+  },
+);

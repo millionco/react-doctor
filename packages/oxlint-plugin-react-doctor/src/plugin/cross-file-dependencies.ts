@@ -68,7 +68,11 @@ import {
   resolveCrossFileValueExportWithFilePath,
 } from "./utils/resolve-cross-file-function-export.js";
 import type { ResolvedCrossFileValueExport } from "./utils/resolve-cross-file-function-export.js";
-import { resolveRelativeImportPath } from "./utils/resolve-relative-import-path.js";
+import {
+  resolveRelativeImportPath,
+  resolveUniqueRelativeFileImportPath,
+} from "./utils/resolve-relative-import-path.js";
+import { resolveTsconfigAliasPath } from "./utils/resolve-tsconfig-alias.js";
 import { resolveModulePath, resolveUniqueDirectModulePath } from "./utils/resolve-module-path.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
@@ -408,17 +412,53 @@ const collectRuntimeStaticDependencyGraph = (
 // The Day.js mutability proof can follow a full factory-wrapper chain, then a
 // fresh full configuration chain from every wrapper it reaches.
 const collectStateUpdaterDependencies: CrossFileDependencyCollector = (input) => {
-  collectImportedValueDependencies(input);
   const program = input.getProgram();
   let mayUseDayjsImmutableMethod = false;
+  let mayUseStateUpdater = false;
+  let scopes: ScopeAnalysis | undefined;
   walkAst(program, (node) => {
-    if (mayUseDayjsImmutableMethod) return false;
-    if (!isNodeOfType(node, "CallExpression")) return;
+    if (mayUseDayjsImmutableMethod && mayUseStateUpdater) return false;
+    if (
+      !mayUseStateUpdater &&
+      isNodeOfType(node, "VariableDeclarator") &&
+      isNodeOfType(node.id, "ArrayPattern") &&
+      isNodeOfType(node.init, "CallExpression")
+    ) {
+      if (!scopes) {
+        attachParentReferences(program);
+        scopes = analyzeScopes(program);
+      }
+      mayUseStateUpdater = isReactApiCall(node.init, "useState", scopes, {
+        resolveNamedAliases: true,
+      });
+    }
+    if (mayUseDayjsImmutableMethod || !isNodeOfType(node, "CallExpression")) return;
     const callee = stripParenExpression(node.callee);
     if (!isNodeOfType(callee, "MemberExpression")) return;
     const methodName = getStaticPropertyName(callee);
     mayUseDayjsImmutableMethod = methodName === "add" || methodName === "set";
   });
+  if (mayUseStateUpdater) {
+    resolveTsconfigAliasPath(input.absoluteFilePath, "react");
+    for (const entry of flattenImportEntries(input.staticImports)) {
+      const resolved = resolveCrossFileValueExportWithFilePath(
+        input.absoluteFilePath,
+        entry.source,
+        entry.exportedName,
+      );
+      if (
+        resolved &&
+        entry.source.startsWith(".") &&
+        isFunctionLike(resolved.exportedNode) &&
+        resolveUniqueRelativeFileImportPath(input.absoluteFilePath, entry.source, true) ===
+          resolved.filePath
+      ) {
+        resolveTsconfigAliasPath(resolved.filePath, "react");
+      }
+    }
+  } else {
+    collectImportedValueDependencies(input);
+  }
   if (!mayUseDayjsImmutableMethod) return;
   collectRuntimeStaticDependencyGraph(program, input.absoluteFilePath, new Map(), 0);
 };

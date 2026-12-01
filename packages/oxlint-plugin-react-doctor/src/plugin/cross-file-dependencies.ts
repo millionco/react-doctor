@@ -843,6 +843,9 @@ const collectRnNoRawTextDependencies: CrossFileDependencyCollector = (input) => 
 // specifier, and only for a direct named memo import. Skip the in-file
 // renderer shape checks so the collector covers every possible resolution.
 const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (input) => {
+  if (input.staticImports.some((entry) => entry.moduleRequest.value === "embla-carousel-react")) {
+    return false;
+  }
   collectInheritedStringTokenDependencies(input);
   const { absoluteFilePath, staticImports } = input;
   const hasReactMemoImport = staticImports.some(

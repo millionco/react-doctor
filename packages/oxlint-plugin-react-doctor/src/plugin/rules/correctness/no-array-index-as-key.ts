@@ -19,7 +19,7 @@ import { isIndexQuantityOption } from "../../utils/is-index-quantity-option.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
 import { isPrimitiveAccumulator } from "../../utils/is-primitive-accumulator.js";
 import { isLocalRecordStringMember } from "../../utils/is-local-record-string-member.js";
-import { isFixedNestedTextMap } from "../../utils/is-fixed-nested-text-map.js";
+import { isFixedTextMap } from "../../utils/is-fixed-text-map.js";
 import { isFixedGeneratedOrdinalKey } from "../../utils/is-fixed-generated-ordinal-key.js";
 import { isPositionOnlyMap } from "../../utils/is-position-only-map.js";
 import { isPlaceholderIndexProjectionMap } from "../../utils/is-placeholder-index-projection-map.js";
@@ -2326,7 +2326,7 @@ export const noArrayIndexAsKey = defineRule({
             isArrayApplyPlaceholderMap(indexUse.binding.iteratorCall, context.scopes) ||
             hasFixedAnimatedSlotKeys(node, indexUse.binding.iteratorCall, context) ||
             isPlaceholderIndexProjectionMap(indexUse.binding.iteratorCall, context.scopes) ||
-            isFixedNestedTextMap(indexUse.binding.iteratorCall, node, context.scopes))
+            isFixedTextMap(indexUse.binding.iteratorCall, node, context))
         )
           return;
         if (

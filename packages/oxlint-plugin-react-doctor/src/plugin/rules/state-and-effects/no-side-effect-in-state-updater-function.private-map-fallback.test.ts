@@ -3,6 +3,69 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { noSideEffectInStateUpdaterFunction } from "./no-side-effect-in-state-updater-function.js";
 
 describe("no-side-effect-in-state-updater-function — private Map fallback", () => {
+  it.each([
+    ["a private state Map", "", "", 0],
+    ["a borrowed initial Map", "external", "", 1],
+    ["a leaked state Map", "", "publish(values);", 1],
+    ["a leaked setter", "", "publish(setValues);", 1],
+    ["a replacement Map writer", "", "setValues(() => external);", 1],
+    [
+      "a computed prototype read",
+      "",
+      'const probe = new Map(); inspect(probe["__" + "proto__"]);',
+      1,
+    ],
+    ["an opaque reflection call", "", "const probe = new Map(); Object[method](probe);", 1],
+    [
+      "a computed Map destructuring",
+      "",
+      'const probe = new Map(); const {["__" + "proto__"]: result} = probe; inspect(result);',
+      1,
+    ],
+    [
+      "a computed read through a Map alias",
+      "",
+      'const probe = new Map(); const alias = probe; inspect(alias[method ?? "get"]);',
+      1,
+    ],
+    ["a state-dependent return", "", "", 1, "if (external) return external;"],
+  ])(
+    "checks lazy copies with previous.get for %s",
+    (_name, initial, extra, expected, earlyReturn = "") => {
+      const result = runRule(
+        noSideEffectInStateUpdaterFunction,
+        `
+      import { useState } from 'react';
+      export function Screen({ groups, external, publish }) {
+        const [values, setValues] = useState(${initial || "() => new Map()"});
+        const reset = () => setValues(new Map());
+        const toggle = (key) => setValues((previous) => {
+          const copy = new Map(previous);
+          copy.set(key, !(previous.get(key) ?? false));
+          return copy;
+        });
+        ${extra}
+        function update() {
+          setValues((previous) => {
+            ${earlyReturn}
+            let next = null;
+            for (const key of groups) {
+              if (!previous.get(key)) continue;
+              next = next || new Map(previous);
+              next.set(key, false);
+            }
+            return next || previous;
+          });
+        }
+        return <button onClick={update}>{String(values.get("active"))}</button>;
+      }
+    `,
+        { filename: "fixture.jsx" },
+      );
+      expect(result.diagnostics).toHaveLength(expected);
+    },
+  );
+
   it("checks a fresh Map after the guarded fallback assignment", () => {
     const result = runRule(
       noSideEffectInStateUpdaterFunction,

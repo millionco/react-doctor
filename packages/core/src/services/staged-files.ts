@@ -1,7 +1,10 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { GIT_SHOW_MAX_BUFFER_BYTES } from "../constants.js";
+import {
+  GIT_SHOW_MAX_BUFFER_BYTES,
+  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+} from "../constants.js";
 import { isLintableSourceFile } from "../utils/is-lintable-source-file.js";
 import { materializeSourceTree } from "../materialize-source-tree.js";
 import { ReactDoctorError } from "../errors.js";
@@ -78,6 +81,12 @@ export class StagedFiles extends Context.Service<
             files: stagedFiles,
             tempDirectory,
             configSubdirectories,
+            readSnapshotConfig: (paths) =>
+              git.snapshotConfigContents({
+                directory,
+                paths,
+                checkedAncestorConfigNames: LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+              }),
             readContent: (relativePath) =>
               git.showStagedContent(directory, relativePath, {
                 maxBufferBytes: GIT_SHOW_MAX_BUFFER_BYTES,

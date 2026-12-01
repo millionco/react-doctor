@@ -4,6 +4,7 @@ import * as path from "node:path";
 import {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   CROSS_FILE_RULE_IDS,
+  captureReactStateProviderSnapshot,
   collectCrossFileDependencyProbes,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -569,6 +570,22 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     });
     const preparedLintSources = prepareLintSources(rootDirectory, configDirectory, candidateFiles);
     const lintFiles = preparedLintSources.lintFiles;
+    const reactStateProviderSnapshot = captureReactStateProviderSnapshot(
+      rootDirectory,
+      candidateFiles,
+      options.reactStateProviderScope,
+    );
+    const stockReactStateProviders = new Set(
+      reactStateProviderSnapshot.filter(({ stock }) => stock).map(({ filename }) => filename),
+    );
+    const stockReactStateProviderFiles = lintFiles
+      .map((filename) => path.resolve(rootDirectory, filename))
+      .filter((filename) => {
+        const original = preparedLintSources.sourcePathByLintPath.get(filename) ?? filename;
+        return stockReactStateProviders.has(path.resolve(rootDirectory, original));
+      })
+      .sort();
+    options.onReactStateProviderSnapshot?.(reactStateProviderSnapshot);
     const hasPreparedFiles = preparedLintSources.sourcePathByLintPath.size > 0;
     const lintProject =
       !project.hasThree && preparedLintSources.hasThreeModuleImport
@@ -594,6 +611,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         serverAuthFunctionNames,
         onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
+        stockReactStateProviderFiles,
         severityControls,
         adoptedSettings,
         userPlugins,

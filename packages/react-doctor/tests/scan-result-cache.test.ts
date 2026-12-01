@@ -3,7 +3,13 @@ import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { clearConfigCache, resolveReactDoctorCacheDir, type Diagnostic } from "@react-doctor/core";
+import {
+  clearConfigCache,
+  resolveReactDoctorCacheDir,
+  runOxlint,
+  type Diagnostic,
+} from "@react-doctor/core";
+import type { ReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import { inspect, type ResolvedInspectOptions } from "../src/inspect.js";
 import {
   buildScanResultCacheKey,
@@ -21,7 +27,12 @@ import {
 } from "../src/cli/utils/constants.js";
 import { runGit } from "../src/cli/utils/git-hook-shared.js";
 import { VERSION } from "../src/cli/utils/version.js";
-import { commitAll, initGitRepo, setupReactProject } from "./regressions/_helpers.js";
+import {
+  buildTestProject,
+  commitAll,
+  initGitRepo,
+  setupReactProject,
+} from "./regressions/_helpers.js";
 
 let tempDirectory: string;
 
@@ -497,6 +508,80 @@ createRoot(document.body).render(createElement(Report, { committed: "ready" }));
     expect(lookup()).not.toBeNull();
     fs.unlinkSync(manifest);
     expect(lookup()).toBeNull();
+  });
+
+  it("preserves each native React provider decision across whole and sidecar cache writes", async () => {
+    const file = "src/nested/Panel.tsx";
+    const config = "src/nested/vite.config.ts";
+    const projectDirectory = setupReactProject(tempDirectory, "frozen-react-state-provider", {
+      files: {
+        ".gitignore": config + "\n",
+        [file]: `
+          import { useState as useReactState, useEffect } from "react";
+          const identity = (value: number) => value;
+          const keep = identity;
+          export function Panel({ reset }: { reset: number }) {
+            const [source, setSource] = useReactState(0);
+            const update = setSource;
+            const [view, setView] = useReactState("");
+            useEffect(() => { update(keep); }, [reset]);
+            useEffect(() => { setView("Value: " + source); }, [source]);
+            return <button onClick={() => setSource(5)}>{view}</button>;
+          }
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const absoluteConfig = path.join(projectDirectory, config);
+    const addConfig = () =>
+      fs.writeFileSync(
+        absoluteConfig,
+        'export default { resolve: { alias: { react: "./alternate-react.cjs" } } };',
+      );
+    const removeConfig = () => fs.unlinkSync(absoluteConfig);
+    const project = buildTestProject({ rootDirectory: projectDirectory });
+    const scan = async (afterObservation?: () => void) => {
+      let observed: ReactStateProviderSnapshot | undefined;
+      const diagnostics = await runOxlint({
+        rootDirectory: projectDirectory,
+        project,
+        perFileLintCacheEnabled: true,
+        sidecarLintCacheEnabled: true,
+        userConfig: { rules: { "react-doctor/no-effect-chain": "warn" } },
+        onReactStateProviderSnapshot: (snapshot) => {
+          observed = snapshot;
+          afterObservation?.();
+        },
+      });
+      if (!observed) throw new Error("missing the native provider observation");
+      const warnings = diagnostics.filter(({ rule }) => rule === "no-effect-chain");
+      const payload = basePayload(projectDirectory, {
+        analyzedFiles: [file],
+        diagnostics: warnings,
+        reactStateProviderSnapshot: observed,
+      });
+      createScanResultCache(projectDirectory).store(key, payload);
+      return warnings;
+    };
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+
+    expect(await scan()).toHaveLength(0);
+    expect(lookup()?.diagnostics).toHaveLength(0);
+    expect(await scan(addConfig)).toHaveLength(0);
+    expect(lookup()).toBeNull();
+
+    const configured = await scan();
+    expect(configured).toHaveLength(1);
+    expect(lookup()?.diagnostics).toEqual(configured);
+    expect(await scan(removeConfig)).toEqual(configured);
+    expect(lookup()).toBeNull();
+
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(await scan()).toHaveLength(0);
+    expect(lookup()?.diagnostics).toHaveLength(0);
   });
 
   it("merges entries stored by independently loaded cache instances", async () => {

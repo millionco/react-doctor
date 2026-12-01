@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import {
   GIT_SHOW_MAX_BUFFER_BYTES,
+  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   Git,
   type MaterializedTree,
   materializeSourceTree,
@@ -40,6 +41,13 @@ export const materializeBaselineFiles = (input: {
         directory: input.directory,
         files,
         tempDirectory: input.tempDirectory,
+        readSnapshotConfig: (paths) =>
+          git.snapshotConfigContents({
+            directory: input.directory,
+            ref: input.ref,
+            paths,
+            checkedAncestorConfigNames: LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+          }),
         readContent: (relativePath) =>
           git
             .showRefContent({

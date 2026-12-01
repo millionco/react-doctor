@@ -34,12 +34,15 @@ import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { nodesCanCoExecute } from "../../utils/nodes-can-co-execute.js";
 import { isProvenBrowserApiReceiver } from "../../utils/is-proven-browser-api-receiver.js";
 import { isProvenIntrinsicJsxElement } from "../../utils/is-proven-intrinsic-jsx-element.js";
+import { hasStockReactStateProvider } from "../../utils/react-state-provider-snapshot.js";
+import { isPureIdentityFunction } from "../../utils/is-pure-identity-function.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isSetterIdentifier } from "../../utils/is-setter-identifier.js";
 import { isUppercaseName } from "../../utils/is-uppercase-name.js";
 import { resolveReactRefSymbol } from "../../utils/react-ref-origin.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
+import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
 import { resolveConstIdentifierAlias } from "../../utils/resolve-const-identifier-alias.js";
 import { statementAlwaysExits } from "../../utils/statement-always-exits.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
@@ -509,6 +512,7 @@ const collectStateWritesInEffect = (
   analysisFunctions: ReadonlySet<EsTreeNode>,
   setterSymbolIdToStateName: ReadonlyMap<number, string>,
   scopes: ScopeAnalysis,
+  hasDefaultReactProvider: () => boolean,
 ): Map<string, EffectStateWriteInfo> => {
   const stateWrites = new Map<string, EffectStateWriteInfo>();
   visitSynchronousFunctionBodies(analysisFunctions, (child) => {
@@ -516,6 +520,29 @@ const collectStateWritesInEffect = (
     if (!isNodeOfType(child.callee, "Identifier")) return;
     const stateName = getStateNameForSetterCall(child, setterSymbolIdToStateName, scopes);
     if (!stateName) return;
+
+    const [updater] = child.arguments;
+    if (updater && child.arguments.length === 1 && isPureIdentityFunction(updater, scopes)) {
+      const setter = resolveConstIdentifierAlias(child.callee, scopes, true);
+      const declarator = setter?.declarationNode;
+      const hook = isNodeOfType(declarator, "VariableDeclarator") ? declarator.init : null;
+      if (
+        setter?.kind === "const" &&
+        isNodeOfType(hook, "CallExpression") &&
+        !hook.optional &&
+        isNodeOfType(hook.callee, "Identifier") &&
+        scopes.symbolFor(hook.callee)?.kind === "import"
+      ) {
+        const origin = resolveImportedApiReference(hook.callee, scopes);
+        if (
+          origin?.source === "react" &&
+          origin.importedName === "useState" &&
+          hasDefaultReactProvider()
+        ) {
+          return;
+        }
+      }
+    }
     const writeInfo = stateWrites.get(stateName) ?? {
       values: new Set<boolean | number | string | null | undefined>(),
       hasUnknownValue: false,
@@ -2454,6 +2481,9 @@ export const noEffectChain = defineRule({
   recommendation:
     "Compute as much as possible during render (e.g. `const isGameOver = round > 5`) and write all related state inside the event handler that originally fires the chain. Each effect link adds an extra render and makes the code rigid as requirements evolve",
   create: (context: RuleContext) => {
+    let defaultReactProvider: boolean | undefined;
+    const hasDefaultReactProvider = () =>
+      (defaultReactProvider ??= hasStockReactStateProvider(context));
     const checkComponent = (componentBody: EsTreeNode | null | undefined): void => {
       if (!componentBody || !isNodeOfType(componentBody, "BlockStatement")) return;
 
@@ -2497,6 +2527,7 @@ export const noEffectChain = defineRule({
           stateWriteAnalysisFunctions,
           setterSymbolIdToStateName,
           context.scopes,
+          hasDefaultReactProvider,
         );
         const writtenStateNames = new Set(stateWrites.keys());
         const externalSyncAnchors = collectExternalSyncAnchors(

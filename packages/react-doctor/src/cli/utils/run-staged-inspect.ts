@@ -321,6 +321,7 @@ const scanStagedProject = async ({
     ...input.scanOptions,
     deadlineEpochMs: input.scanDeadlineEpochMs,
     includePaths: [...includePaths],
+    reactStateProviderScope: { rootDirectory: snapshotDirectory },
     configOverride: projectScan.projectConfig,
     configSourceDirectory: projectScan.projectConfigSourceDirectory ?? undefined,
     contextual: resolveScope(input.flags, input.scanTarget.userConfig).scope === "contextual",
@@ -540,7 +541,9 @@ export const runStagedInspect = async (input: RunStagedInspectInput): Promise<vo
     recordCount(METRIC.stagedPerProject, 1, { projectCount: stagedProjectScans.length });
   }
 
-  const tempDirectory = fs.mkdtempSync(path.join(tmpdir(), STAGED_FILES_TEMP_DIR_PREFIX));
+  const tempDirectory = fs.mkdtempSync(
+    path.join(fs.realpathSync(tmpdir()), STAGED_FILES_TEMP_DIR_PREFIX),
+  );
   const snapshot = await materializeStagedFiles({
     directory: resolvedDirectory,
     stagedFiles: selectedStagedFiles,

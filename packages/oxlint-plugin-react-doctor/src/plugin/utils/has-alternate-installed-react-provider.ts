@@ -122,7 +122,7 @@ const hasStockRuntime = (
   for (const relative of [...files].sort()) {
     const file = path.join(physicalDirectory, relative);
     recordContentProbe(path.join(directory, relative));
-    if (requireClosedCjsScope) recordRealpathProbe(file);
+    recordRealpathProbe(file);
     const info = fs.statSync(file, { throwIfNoEntry: false });
     if (
       !info?.isFile() ||
@@ -142,6 +142,7 @@ const hasStockRuntime = (
 const findInstalledProvider = (
   filename: string,
   packageName: "react" | "react-dom" | "scheduler",
+  configurationRoot?: string,
 ): { readonly path: string; readonly standalone: boolean } | null => {
   let directory = path.dirname(filename);
   while (true) {
@@ -153,6 +154,7 @@ const findInstalledProvider = (
     }
     recordExistenceProbe(candidate);
     if (fs.existsSync(candidate)) return { path: candidate, standalone: false };
+    if (directory === configurationRoot) return null;
     const parent = path.dirname(directory);
     if (parent === directory) return null;
     directory = parent;
@@ -162,8 +164,9 @@ const findInstalledProvider = (
 const hasAlternateProviderNear = (
   filename: string,
   packageName: "react" | "react-dom",
+  configurationRoot?: string,
 ): boolean => {
-  const installed = findInstalledProvider(filename, packageName);
+  const installed = findInstalledProvider(filename, packageName, configurationRoot);
   return Boolean(
     installed && (installed.standalone || !hasStockRuntime(installed.path, packageName)),
   );
@@ -172,10 +175,11 @@ const hasAlternateProviderNear = (
 export const hasAlternateInstalledReactProvider = (
   filename: string | undefined,
   packageName: "react" | "react-dom" = "react",
+  configurationRoot?: string,
 ): boolean => {
   if (!filename || !path.isAbsolute(filename)) return true;
   try {
-    if (hasAlternateProviderNear(filename, packageName)) return true;
+    if (hasAlternateProviderNear(filename, packageName, configurationRoot)) return true;
     const file = fs.lstatSync(filename, { throwIfNoEntry: false });
     if (!file) return false;
     recordRealpathProbe(filename);
@@ -183,8 +187,8 @@ export const hasAlternateInstalledReactProvider = (
     const source = packageName === "react-dom" ? "react-dom/client" : "react";
     return (
       target !== filename &&
-      (hasConfiguredReactImportOverride(target, source) ||
-        hasAlternateProviderNear(target, packageName))
+      (hasConfiguredReactImportOverride(target, source, configurationRoot) ||
+        hasAlternateProviderNear(target, packageName, configurationRoot))
     );
   } catch {
     return true;

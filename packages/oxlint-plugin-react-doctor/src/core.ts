@@ -27,6 +27,19 @@ export const FRAMEWORK_SPECIFIC_RULE_KEYS: ReadonlySet<string> = new Set(
 
 export { MOTION_LIBRARY_PACKAGES } from "./plugin/constants/style.js";
 export { RUNTIME_BUILD_CONFIG_FILENAMES } from "./plugin/constants/fast-refresh.js";
+export {
+  hasConfiguredReactImportOverrideAbove,
+  UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
+} from "./plugin/utils/has-configured-react-import-override.js";
+export {
+  captureReactStateProviderSnapshot,
+  isCurrentReactStateProviderSnapshot,
+  mayUseReactStateProvider,
+  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  type ReactStateProviderScope,
+  type ReactStateProviderSnapshot,
+} from "./plugin/utils/react-state-provider-snapshot.js";
+export { hasAlternateInstalledReactProvider } from "./plugin/utils/has-alternate-installed-react-provider.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
   CROSS_FILE_DEPENDENCY_COLLECTORS,

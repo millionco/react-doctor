@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import {
   isCrossFileClosureSnapshot,
   type CrossFileClosureSnapshot,
@@ -12,6 +13,7 @@ import type {
   ScoreResult,
   SuppressedRuleCount,
 } from "@react-doctor/core";
+import type { ReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import { isRecord } from "./git-hook-shared.js";
 
 export interface CachedScanPayload {
@@ -39,6 +41,7 @@ export interface CachedScanPayload {
   readonly suppressedRuleCounts?: ReadonlyArray<SuppressedRuleCount>;
   readonly manifestContentHash?: string | null;
   readonly crossFileClosureSnapshot?: CrossFileClosureSnapshot;
+  readonly reactStateProviderSnapshot?: ReactStateProviderSnapshot;
 }
 
 interface CachedScanPayloadFieldValidator {
@@ -126,6 +129,18 @@ const OPTIONAL_CACHED_SCAN_PAYLOAD_FIELDS: ReadonlyArray<CachedScanPayloadFieldV
   { key: "suppressedRuleCounts", isValid: isSuppressedRuleCountArray },
   { key: "manifestContentHash", isValid: isNullableString },
   { key: "crossFileClosureSnapshot", isValid: isCrossFileClosureSnapshot },
+  {
+    key: "reactStateProviderSnapshot",
+    isValid: (value) =>
+      Array.isArray(value) &&
+      value.every(
+        (entry) =>
+          isRecord(entry) &&
+          typeof entry.filename === "string" &&
+          path.isAbsolute(entry.filename) &&
+          typeof entry.stock === "boolean",
+      ),
+  },
 ];
 
 const hasValidRequiredCachedScanPayloadFields = (value: Record<string, unknown>): boolean =>

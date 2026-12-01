@@ -250,8 +250,12 @@ const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = 
   }
 };
 
-const collectPairedEmptyResetProviderDependencies: CrossFileDependencyCollector = (input) => {
+const collectEffectChainProviderDependencies: CrossFileDependencyCollector = (input) => {
   const entries = flattenImportEntries(input.staticImports);
+  if (entries.some((entry) => entry.source === "react" && entry.exportedName === "useState")) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    hasAlternateInstalledReactProvider(input.absoluteFilePath);
+  }
   if (
     !entries.some(
       (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
@@ -685,7 +689,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["effect-needs-cleanup", collectEffectNeedsCleanupDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
-    ["no-effect-chain", collectPairedEmptyResetProviderDependencies],
+    ["no-effect-chain", collectEffectChainProviderDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["no-pass-live-state-to-parent", collectForwardedImperativeHandleDependencies],

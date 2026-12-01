@@ -9,6 +9,7 @@ import { isCallResultConsumedAsArgument } from "../../utils/is-call-result-consu
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { isReactForwardedRefParameter } from "../../utils/is-react-forwarded-ref-parameter.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
+import { isInsideStaticallyUnreachableBranch } from "../../utils/is-node-reachable-within-function.js";
 import {
   DATA_SINK_METHOD_NAMES,
   STRING_READ_METHOD_NAMES,
@@ -122,6 +123,7 @@ const isParentNotificationCallbackRef = (
   const callExpr = getCallExpr(ref);
   if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) return false;
   if (isReactForwardedRefParameter(callExpr.callee, context.scopes)) return false;
+  if (isInsideStaticallyUnreachableBranch(callExpr)) return false;
   const hasUnresolvedCurrentSnapshot = Boolean(
     ref.resolved?.defs.some((definition) => {
       const definitionNode = definition.node as unknown as EsTreeNode;
@@ -209,7 +211,7 @@ const collectUpstreamStateRefs = (
   visited: Set<Reference>,
   scopes: RuleContext["scopes"],
 ): void => {
-  if (visited.has(ref)) return;
+  if (visited.has(ref) || isInsideStaticallyUnreachableBranch(ref.identifier as EsTreeNode)) return;
   visited.add(ref);
   if (isState(analysis, ref)) {
     stateRefs.push(ref);
@@ -482,6 +484,7 @@ export const noPassLiveStateToParent = defineRule({
         const callExpr = getCallExpr(ref);
         if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) continue;
         if (isReactForwardedRefParameter(callExpr.callee, context.scopes)) continue;
+        if (isInsideStaticallyUnreachableBranch(callExpr)) continue;
         const directLocalEffectHelper = getDirectLocalEffectHelper(callExpr, effectFn, context);
         const discardedDirectLocalEffectHelper =
           directLocalEffectHelper && !isCallResultCapturedToLocal(callExpr)

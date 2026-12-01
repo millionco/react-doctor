@@ -528,19 +528,27 @@ export const LINT_IGNORE_STYLE_FILENAMES = [
   ".prettierignore",
 ] as const;
 export const LINT_LINGUIST_FILENAME = ".gitattributes";
+export const LINT_MODULE_RESOLUTION_CONFIG_FILENAMES = [
+  ...TSCONFIG_FILENAMES,
+  "jsconfig.json",
+  "package.json",
+  "pnpm-workspace.yaml",
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.cts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+] as const;
 
 /**
  * Project-config files that `StagedFiles.materialize` copies into
  * the temp directory alongside staged sources so oxlint resolves
  * `tsconfig` / `package.json` / lint configs the same way it would
- * in the working tree. Hoisted out of the staged-files helper so
- * the constant lives next to the rest of the IO budget knobs.
+ * in the working tree.
  */
 export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
-  "tsconfig.json",
-  "tsconfig.base.json",
-  "package.json",
-  "pnpm-workspace.yaml",
+  ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   "nx.json",
   "doctor.config.ts",
   "doctor.config.mts",
@@ -566,11 +574,8 @@ export const CONFIG_FINGERPRINT_FILENAMES = [
   "doctor.config.json",
   "doctor.config.jsonc",
   "react-doctor.config.json",
-  "package.json",
-  "pnpm-workspace.yaml",
+  ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   "nx.json",
-  "tsconfig.json",
-  "tsconfig.base.json",
   ".oxlintrc.json",
   ".eslintrc.json",
   "pnpm-lock.yaml",

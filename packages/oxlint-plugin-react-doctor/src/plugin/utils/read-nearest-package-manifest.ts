@@ -21,6 +21,10 @@ export interface PackageManifest {
   module?: unknown;
   exports?: unknown;
   workspaces?: unknown;
+  browser?: unknown;
+  overrides?: unknown;
+  resolutions?: unknown;
+  pnpm?: unknown;
   private?: unknown;
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;
@@ -135,7 +139,7 @@ export const readPackageManifest = (packageDirectory: string): PackageManifest |
 
   let manifest: PackageManifest | null = null;
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8").trimStart());
     if (typeof parsed === "object" && parsed !== null) {
       manifest = parsed as PackageManifest;
     }

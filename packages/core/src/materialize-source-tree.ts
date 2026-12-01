@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   LINT_IGNORE_STYLE_FILENAMES,
   LINT_LINGUIST_FILENAME,
+  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   STAGED_FILES_PROJECT_CONFIG_FILENAMES,
 } from "./constants.js";
 import type { ReactDoctorError } from "./errors.js";
@@ -88,6 +89,18 @@ export const materializeSourceTree = (input: {
       };
       for (const subdirectory of projectDirectories) {
         copyConfigs(subdirectory, STAGED_FILES_PROJECT_CONFIG_FILENAMES);
+      }
+      const resolutionDirectories = new Set<string>();
+      for (const relativeFilePath of materializedFiles) {
+        const fileDirectory = path.dirname(path.resolve(sourceDirectory, relativeFilePath));
+        for (const directory of ancestorDirectories(fileDirectory, { includeStart: true })) {
+          if (!isPathInsideDirectory(directory, sourceDirectory)) break;
+          const subdirectory = path.relative(sourceDirectory, directory);
+          if (!projectDirectories.has(subdirectory)) resolutionDirectories.add(subdirectory);
+        }
+      }
+      for (const subdirectory of resolutionDirectories) {
+        copyConfigs(subdirectory, LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
       }
       for (const subdirectory of intermediateDirectories) {
         copyConfigs(subdirectory, [

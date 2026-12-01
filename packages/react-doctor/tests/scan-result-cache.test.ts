@@ -500,6 +500,23 @@ describe("scan result cache", () => {
     expect(await cacheKey(projectDirectory, options)).toBe(before);
   });
 
+  it("invalidates a lint result when an ignored Vite config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "vite-config-fingerprint", {
+      files: {
+        "src/App.tsx": "export const App = () => <div />;\n",
+        ".gitignore": "vite.config.ts\n",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const before = await cacheKey(projectDirectory, options);
+    expect(before).not.toBeNull();
+    fs.writeFileSync(path.join(projectDirectory, "vite.config.ts"), "export default {};\n");
+    const after = await cacheKey(projectDirectory, options);
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+  });
+
   describe("replay verification", () => {
     it("misses when the manifest content changed since the payload was stored", async () => {
       const projectDirectory = setupReactProject(tempDirectory, "manifest-drift", {

@@ -94,6 +94,20 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
   return output.replace(/,(\s*[}\]])/g, "$1");
 };
 
+export const parseTsconfigJson = (
+  sourceText: string,
+  parseMode: "legacy" | "json" | "jsonc" = "legacy",
+): Record<string, unknown> | null => {
+  try {
+    const parsed: unknown = JSON.parse(
+      parseMode === "json" ? sourceText : stripJsonComments(sourceText, parseMode === "jsonc"),
+    );
+    return isObjectRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 const parseTsconfigFile = (
   configFilePath: string,
   probedPaths: string[],
@@ -107,14 +121,7 @@ const parseTsconfigFile = (
   } catch {
     return null;
   }
-  try {
-    const parsed: unknown = JSON.parse(
-      parseMode === "json" ? sourceText : stripJsonComments(sourceText, parseMode === "jsonc"),
-    );
-    return isObjectRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  return parseTsconfigJson(sourceText, parseMode);
 };
 
 const resolveExtendsPath = (extendsValue: string, fromConfigDirectory: string): string | null => {

@@ -14,13 +14,13 @@ const getSwitchDiscriminantWhenGlobalIsMissing = (
   context: RuleContext,
 ): string | boolean | null => {
   const discriminant = stripParenExpression(expression);
-  if (getTypeofBrowserGlobalName(discriminant, context) === browserGlobalName) {
+  if (getTypeofBrowserGlobalName(discriminant, context.scopes) === browserGlobalName) {
     return "undefined";
   }
   if (
     !isNodeOfType(discriminant, "BinaryExpression") ||
-    (getTypeofBrowserGlobalName(discriminant.left, context) !== browserGlobalName &&
-      getTypeofBrowserGlobalName(discriminant.right, context) !== browserGlobalName)
+    (getTypeofBrowserGlobalName(discriminant.left, context.scopes) !== browserGlobalName &&
+      getTypeofBrowserGlobalName(discriminant.right, context.scopes) !== browserGlobalName)
   ) {
     return null;
   }

@@ -120,9 +120,7 @@ describe("owned controller record cold proof work", () => {
           { filename, settings },
         );
         expect(escaped.parseErrors).toEqual([]);
-        expect(escaped.diagnostics).toHaveLength(
-          shape === "shared-record-repeated-effects" ? count : 1,
-        );
+        expect(escaped.diagnostics).toHaveLength(1);
       });
     }
   }

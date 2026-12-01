@@ -53,6 +53,8 @@ import {
   WHOLE_RECEIVER_RELEASE_ARGUMENT_COUNT,
 } from "../../constants/react.js";
 import { INERT_REF_ONE_SHOT_TIMER_MAX_DELAY_MS } from "../../constants/thresholds.js";
+import { classifyReactNativeFileTarget } from "../../utils/is-react-native-file.js";
+import { declaresDependency } from "../../utils/classify-package-platform.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { doesEffectInvokeStoredDisposer } from "../../utils/does-effect-invoke-stored-disposer.js";
 import { canExecuteBeforeAsyncSuspension } from "../../utils/can-execute-before-async-suspension.js";
@@ -88,6 +90,7 @@ import { getFunctionBindingSymbols } from "../../utils/get-function-binding-symb
 import { getFunctionBindingIdentifier } from "../../utils/get-function-binding-name.js";
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getImportedName } from "../../utils/get-imported-name.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
@@ -104,6 +107,8 @@ import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { isFocusEffectHookCall } from "./utils/is-focus-effect-hook-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
+import { parsePackageVersion } from "../../utils/parse-package-version.js";
+import { readNearestPackageManifest } from "../../utils/read-nearest-package-manifest.js";
 import { readStaticBoolean } from "../../utils/read-static-boolean.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { resolveCrossFileFunctionExportWithFilePath } from "../../utils/resolve-cross-file-function-export.js";
@@ -9638,6 +9643,161 @@ const hasSynchronousDisposerSlotCleanup = (
   return !hasDirectEval && doesReleaseCallMatchUsage(releaseCall, usage, context);
 };
 
+const ALTERNATE_REACT_NATIVE_RUNTIME_PACKAGES = [
+  "react-native-web",
+  "react-native-windows",
+  "react-native-macos",
+  "@callstack/react-native-visionos",
+];
+
+const hasStockNativeBackHandlerPackage = (context: RuleContext): boolean => {
+  if (!context.filename || classifyReactNativeFileTarget(context) !== "react-native") return false;
+  const manifest = readNearestPackageManifest(context.filename);
+  const declaredVersion = manifest?.dependencies?.["react-native"];
+  if (typeof declaredVersion !== "string") return false;
+  const version = parsePackageVersion(declaredVersion.trim());
+  return Boolean(
+    manifest &&
+    version &&
+    version.major === 0 &&
+    version.minor >= 65 &&
+    !version.isPrerelease &&
+    !ALTERNATE_REACT_NATIVE_RUNTIME_PACKAGES.some((name) => declaresDependency(manifest, name)),
+  );
+};
+
+const hasExclusiveBackHandlerImport = (
+  provider: SymbolDescriptor,
+  context: RuleContext,
+): boolean => {
+  const program = context.scopes.rootScope.node;
+  let hasAlternativeProviderAccess = false;
+  walkAst(program, (node) => {
+    if (hasAlternativeProviderAccess) return false;
+    if (isNodeOfType(node, "ImportDeclaration") && typeof node.source.value === "string") {
+      if (node.source.value.startsWith("react-native/Libraries/Utilities/BackHandler")) {
+        hasAlternativeProviderAccess = true;
+      } else if (node.source.value === "react-native") {
+        hasAlternativeProviderAccess = node.specifiers.some(
+          (specifier) =>
+            specifier !== provider.declarationNode &&
+            (!isNodeOfType(specifier, "ImportSpecifier") ||
+              getImportedName(specifier) === "BackHandler"),
+        );
+      }
+    }
+    if (isNodeOfType(node, "ImportExpression") || isNodeOfType(node, "TSImportEqualsDeclaration")) {
+      hasAlternativeProviderAccess = true;
+    }
+    if (isNodeOfType(node, "CallExpression")) {
+      const callee = getCalleeName(node);
+      if (callee === "eval" || callee === "require") hasAlternativeProviderAccess = true;
+    }
+  });
+  return !hasAlternativeProviderAccess;
+};
+
+const doesDirectBackHandlerRemoveReleaseUsage = (
+  cleanupReturn: EsTreeNodeOfType<"ReturnStatement">,
+  callback: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean => {
+  if (
+    usage.kind !== "subscribe" ||
+    usage.registrationVerbName !== "addEventListener" ||
+    !isNodeOfType(usage.node, "CallExpression") ||
+    usage.node.optional ||
+    usage.node.arguments.length !== 2 ||
+    !isFunctionLike(callback) ||
+    cleanupReturn.parent !== callback.body
+  ) {
+    return false;
+  }
+  const callbackRoot = findTransparentExpressionRoot(callback);
+  const effectCall = callbackRoot.parent;
+  if (
+    !isNodeOfType(effectCall, "CallExpression") ||
+    effectCall.arguments[0] !== callbackRoot ||
+    !isReactApiCall(effectCall, "useEffect", context.scopes, { resolveNamedAliases: true })
+  ) {
+    return false;
+  }
+
+  const registration = findTransparentExpressionRoot(usage.node);
+  const declarator = registration.parent;
+  const declaration = declarator?.parent;
+  if (
+    !isNodeOfType(declarator, "VariableDeclarator") ||
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.parent !== callback.body ||
+    declaration.declarations.length !== 1 ||
+    !isNodeOfType(callback.body, "BlockStatement") ||
+    callback.body.body.at(-2) !== declaration ||
+    callback.body.body.at(-1) !== cleanupReturn
+  ) {
+    return false;
+  }
+
+  const returnedMember = cleanupReturn.argument
+    ? stripParenExpression(cleanupReturn.argument)
+    : null;
+  if (
+    !isNodeOfType(returnedMember, "MemberExpression") ||
+    returnedMember.optional ||
+    returnedMember.computed ||
+    !isNodeOfType(returnedMember.property, "Identifier") ||
+    returnedMember.property.name !== "remove" ||
+    !isNodeOfType(returnedMember.object, "Identifier")
+  ) {
+    return false;
+  }
+  const handle = context.scopes.symbolFor(returnedMember.object);
+  const program = context.scopes.rootScope.node;
+  if (
+    !handle ||
+    handle.declarationNode !== declarator ||
+    getDirectConstInitializer(handle) !== registration ||
+    handle.references.length !== 1 ||
+    handle.references[0]?.identifier !== returnedMember.object ||
+    !hasCompleteSymbolReferences(handle, program, context.scopes)
+  ) {
+    return false;
+  }
+
+  const callee = stripParenExpression(usage.node.callee);
+  const event = stripParenExpression(usage.node.arguments[0]);
+  if (
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.optional ||
+    callee.computed ||
+    !isNodeOfType(callee.property, "Identifier") ||
+    callee.property.name !== "addEventListener" ||
+    !isNodeOfType(callee.object, "Identifier") ||
+    !isNodeOfType(event, "Literal") ||
+    event.value !== "hardwareBackPress"
+  ) {
+    return false;
+  }
+  const receiver = context.scopes.symbolFor(callee.object);
+  if (
+    !receiver ||
+    !isNodeOfType(receiver.declarationNode, "ImportSpecifier") ||
+    receiver.references.length !== 1 ||
+    receiver.references[0]?.identifier !== callee.object ||
+    getValueImportSource(receiver) !== "react-native" ||
+    getImportedName(receiver.declarationNode) !== "BackHandler" ||
+    !hasCompleteSymbolReferences(receiver, program, context.scopes)
+  ) {
+    return false;
+  }
+
+  // Stock BackHandler returns a remover that captures its listener by closure.
+  return (
+    hasStockNativeBackHandlerPackage(context) && hasExclusiveBackHandlerImport(receiver, context)
+  );
+};
+
 const effectHasCleanupForUsage = (
   callback: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -9764,7 +9924,10 @@ const effectHasCleanupForUsage = (
     }
     const returnedValue = child.argument ? stripParenExpression(child.argument) : null;
     if (!returnedValue) return;
-    if (doesBoundCleanupReleaseUsage(returnedValue, usage, context)) {
+    if (
+      doesBoundCleanupReleaseUsage(returnedValue, usage, context) ||
+      doesDirectBackHandlerRemoveReleaseUsage(child, callback, usage, context)
+    ) {
       matchingCleanupReturns.push(child);
       return;
     }

@@ -37,8 +37,10 @@ import { getGlobalRequireModuleSource } from "../../utils/get-global-require-mod
 import { getImportedName } from "../../utils/get-imported-name.js";
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
+import { getStaticFacadeComponentName } from "../../utils/get-static-facade-component-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { getPlainClassHookFieldName } from "../../utils/get-plain-class-hook-field-name.js";
+import type { RuleContext } from "../../utils/rule-context.js";
 import {
   hasPossibleStaticPropertyMutationOrEscape,
   hasPossibleStaticPropertyWriteBefore,
@@ -652,6 +654,7 @@ interface FunctionInfo {
   hasResolvedName: boolean;
   isAsync: boolean;
   isComponentOrHook: boolean;
+  isStaticFacadeComponent: boolean;
 }
 
 const getCallExpressionCalleeName = (
@@ -903,11 +906,12 @@ const isProjectOwnedMdxComponentsGetter = (call: EsTreeNodeOfType<"CallExpressio
 
 const findEnclosingFunctionInfo = (
   node: EsTreeNode,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
   pageComponent: EsTreeNode | null,
   isPluginRenderFunction: (node: EsTreeNode) => boolean,
   formRenderFunctions: ReadonlySet<EsTreeNode>,
 ): FunctionInfo | null => {
+  const { scopes } = context;
   let current: EsTreeNode | null | undefined = node.parent;
   while (current) {
     if (
@@ -915,14 +919,17 @@ const findEnclosingFunctionInfo = (
       isNodeOfType(current, "FunctionExpression") ||
       isNodeOfType(current, "ArrowFunctionExpression")
     ) {
-      const resolvedName = inferFunctionName(current, scopes);
+      const facadeName = getStaticFacadeComponentName(current, context);
+      const resolvedName = facadeName ?? inferFunctionName(current, scopes);
       const displayName = resolvedName ?? "anonymous";
       return {
         node: current,
         name: displayName,
         hasResolvedName: resolvedName !== null,
         isAsync: Boolean(current.async),
+        isStaticFacadeComponent: facadeName !== null,
         isComponentOrHook:
+          facadeName !== null ||
           current === pageComponent ||
           isPluginRenderFunction(current) ||
           formRenderFunctions.has(current) ||
@@ -993,7 +1000,7 @@ const isInsideLoop = (descendant: EsTreeNode, ancestor: EsTreeNode): boolean => 
 
 const findEnclosingComponentOrHookFunction = (
   node: EsTreeNode,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
   pageComponent: EsTreeNode | null,
   isPluginRenderFunction: (node: EsTreeNode) => boolean,
   formRenderFunctions: ReadonlySet<EsTreeNode>,
@@ -1002,15 +1009,16 @@ const findEnclosingComponentOrHookFunction = (
   while (current) {
     if (isFunctionLike(current)) {
       if (
+        getStaticFacadeComponentName(current, context) !== null ||
         current === pageComponent ||
         isPluginRenderFunction(current) ||
         formRenderFunctions.has(current) ||
-        isReactHocCallbackArgument(current, scopes) ||
-        isReactMarkdownComponentFunction(current, scopes) ||
-        isTanstackFileRouteComponent(current, scopes)
+        isReactHocCallbackArgument(current, context.scopes) ||
+        isReactMarkdownComponentFunction(current, context.scopes) ||
+        isTanstackFileRouteComponent(current, context.scopes)
       )
         return current;
-      const resolvedName = inferFunctionName(current, scopes);
+      const resolvedName = inferFunctionName(current, context.scopes);
       if (resolvedName !== null && isComponentOrHookDisplayName(resolvedName, current)) {
         return current;
       }
@@ -1023,21 +1031,21 @@ const findEnclosingComponentOrHookFunction = (
 const isSameComponentOrHookScope = (
   symbol: SymbolDescriptor,
   referenceNode: EsTreeNode,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
   pageComponent: EsTreeNode | null,
   isPluginRenderFunction: (node: EsTreeNode) => boolean,
   formRenderFunctions: ReadonlySet<EsTreeNode>,
 ): boolean =>
   findEnclosingComponentOrHookFunction(
     symbol.declarationNode,
-    scopes,
+    context,
     pageComponent,
     isPluginRenderFunction,
     formRenderFunctions,
   ) ===
   findEnclosingComponentOrHookFunction(
     referenceNode,
-    scopes,
+    context,
     pageComponent,
     isPluginRenderFunction,
     formRenderFunctions,
@@ -1193,7 +1201,7 @@ export const rulesOfHooks = defineRule({
 
         const enclosing = findEnclosingFunctionInfo(
           node,
-          context.scopes,
+          context,
           pageComponent,
           isPluginRenderFunction,
           formRenderFunctions,
@@ -1206,6 +1214,7 @@ export const rulesOfHooks = defineRule({
         }
 
         if (
+          !enclosing.isStaticFacadeComponent &&
           isInsideClassComponent(node) &&
           getPlainClassHookFieldName(enclosing.node, context.scopes) === null
         ) {
@@ -1244,7 +1253,7 @@ export const rulesOfHooks = defineRule({
           RENDER_SCOPE_FACTORY_NAME_PATTERN.test(enclosing.name) &&
           findEnclosingComponentOrHookFunction(
             enclosing.node,
-            context.scopes,
+            context,
             pageComponent,
             isPluginRenderFunction,
             formRenderFunctions,
@@ -1263,7 +1272,7 @@ export const rulesOfHooks = defineRule({
           while (!isInsideComponentOrHook && outerWalker) {
             const parentInfo = findEnclosingFunctionInfo(
               outerWalker,
-              context.scopes,
+              context,
               pageComponent,
               isPluginRenderFunction,
               formRenderFunctions,
@@ -1302,7 +1311,7 @@ export const rulesOfHooks = defineRule({
             while (outerWalker) {
               const outerInfo = findEnclosingFunctionInfo(
                 outerWalker,
-                context.scopes,
+                context,
                 pageComponent,
                 isPluginRenderFunction,
                 formRenderFunctions,
@@ -1360,7 +1369,7 @@ export const rulesOfHooks = defineRule({
           !isSameComponentOrHookScope(
             symbol,
             node,
-            context.scopes,
+            context,
             pageComponent,
             isPluginRenderFunction,
             formRenderFunctions,

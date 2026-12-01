@@ -36,6 +36,7 @@ import { isReducerState, isState, isStateSetterCall } from "./utils/effect/react
 import { getParentCallbackPropNames } from "./utils/resolve-parent-callback-provenance.js";
 import { isEmblaApiHandlePublication } from "./utils/is-embla-api-handle-publication.js";
 import { isCustomHookStateResultReference } from "./utils/is-custom-hook-state-result-reference.js";
+import { hasParentPropSnapshotNotification } from "./utils/has-parent-prop-snapshot-notification.js";
 
 // The ref-latch shape: the effect reads a `<ref>.current` in an
 // if-guard AND writes that same `<ref>.current`. That is the one-shot
@@ -480,6 +481,7 @@ export const noPropCallbackInEffect = defineRule({
             callExpressionRoot.parent.parent === callback.body;
           if (!isResultDiscardedCall(child) && !isDirectEffectReturn) return;
           if (reportedNodes.has(child)) return;
+          if (hasParentPropSnapshotNotification(node, child, context)) return;
           reportedNodes.add(child);
           context.report({
             node: child,

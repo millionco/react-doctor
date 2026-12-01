@@ -201,6 +201,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-mutating-reducer-state",
       "no-pass-live-state-to-parent",
       "no-promise-then-side-effect-in-effect-without-catch",
+      "no-prop-callback-in-effect",
       "no-ref-current-in-render",
       "no-reset-all-state-on-prop-change",
       "no-set-state-after-await-in-effect",

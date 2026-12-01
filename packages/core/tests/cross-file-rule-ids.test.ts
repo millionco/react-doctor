@@ -142,7 +142,9 @@ describe("CROSS_FILE_RULE_IDS", () => {
 
   it("contains the verified set and nothing the analysis can't justify", () => {
     expect([...CROSS_FILE_RULE_IDS].sort()).toEqual([
+      "advanced-event-handler-refs",
       "anchor-target-exists",
+      "class-component-missing-component-will-unmount-teardown",
       "client-passive-event-listeners",
       "effect-listener-cleanup-reference-mismatch",
       "effect-needs-cleanup",
@@ -176,6 +178,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "nextjs-no-use-search-params-without-suspense",
       "no-adjust-state-on-prop-change",
       "no-barrel-import",
+      "no-chain-state-updates",
       "no-create-ref-in-function-component",
       "no-derived-state",
       "no-derived-state-effect",
@@ -193,6 +196,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-reset-all-state-on-prop-change",
       "no-set-state-after-await-in-effect",
       "no-side-effect-in-state-updater-function",
+      "no-spread-accumulator-in-reduce",
       "no-unguarded-browser-global-at-module-scope",
       "no-unguarded-browser-global-in-render-or-hook-init",
       "only-export-components",

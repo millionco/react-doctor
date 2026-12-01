@@ -455,6 +455,25 @@ describe("runInspect — happy path", () => {
     ]);
   });
 
+  it("reports zero scanned files when the linter reports empty coverage", async () => {
+    const output = await Effect.runPromise(
+      runInspect({ ...baseInput, suppressScanSummary: true }).pipe(
+        Effect.provide(
+          layersOf({
+            linter: Layer.mock(Linter, {
+              run: (input) => {
+                input.onFileCoverage?.({ candidateFiles: [], analyzedFiles: [] });
+                return Stream.empty;
+              },
+            }),
+          }),
+        ),
+      ),
+    );
+    expect(output.scannedFileCount).toBe(0);
+    expect(output.scannedFilePaths).toEqual([]);
+  });
+
   it("collects diagnostics from Linter, DeadCode, and emits them through Reporter", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {

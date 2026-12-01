@@ -25,8 +25,10 @@ import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call
 import { getRootIdentifier } from "../../utils/get-root-identifier.js";
 import { getJsxAttributeName } from "../../utils/get-jsx-attribute-name.js";
 import { getRequireCallSource } from "../../utils/get-require-call-source.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isInlineIntrinsicRefCallback } from "../../utils/is-inline-intrinsic-ref-callback.js";
@@ -53,6 +55,7 @@ import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
 import { isCleanupReturn } from "./utils/is-cleanup-return.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isNoOpCleanupFunction } from "./utils/effect/is-no-op-cleanup-function.js";
+import { readClosedStringEnumMember } from "./utils/effect/read-closed-string-enum-member.js";
 
 const COMMITTED_DOM_MEMBER_METHOD_NAMES = new Set([
   ...EXTERNAL_SYNC_DOM_MEMBER_METHOD_NAMES,
@@ -353,7 +356,13 @@ const readStaticEffectValue = (
     if (
       isNodeOfType(unwrappedExpression.callee, "Identifier") &&
       unwrappedExpression.callee.name === "Boolean" &&
-      scopes.isGlobalReference(unwrappedExpression.callee) &&
+      isProvenUnmodifiedGlobalNamespaceReference(
+        unwrappedExpression.callee,
+        "Boolean",
+        scopes,
+        undefined,
+        true,
+      ) &&
       unwrappedExpression.arguments.length === 1 &&
       unwrappedExpression.arguments[0] &&
       !isNodeOfType(unwrappedExpression.arguments[0], "SpreadElement")
@@ -417,7 +426,10 @@ const readStaticEffectValue = (
       additionalStateValues,
     );
   }
-  if (isNodeOfType(unwrappedExpression, "MemberExpression") && unwrappedExpression.optional) {
+  if (isNodeOfType(unwrappedExpression, "MemberExpression")) {
+    const enumValue = readClosedStringEnumMember(unwrappedExpression, scopes);
+    if (enumValue !== undefined) return { value: enumValue };
+    if (!unwrappedExpression.optional) return null;
     const objectValue = readStaticEffectValue(
       unwrappedExpression.object,
       scopes,
@@ -997,6 +1009,200 @@ const isMutatedMemberExpression = (rawMemberExpression: EsTreeNode): boolean => 
       parent.argument === expression) ||
     ((isNodeOfType(parent, "ForInStatement") || isNodeOfType(parent, "ForOfStatement")) &&
       parent.left === expression),
+  );
+};
+
+const getOwnDataPropertyNames = (properties: readonly EsTreeNode[]): Set<string> | null => {
+  const names = new Set<string>();
+  for (const property of properties) {
+    if (!isNodeOfType(property, "Property") || property.kind !== "init") return null;
+    const name = getStaticPropertyKeyName(property, { allowComputedString: true });
+    if (name === null || name === "__proto__") return null;
+    names.add(name);
+  }
+  return names;
+};
+
+const getCopiedRecordOverrides = (
+  updater: EsTreeNode,
+  scopes: ScopeAnalysis,
+): Set<string> | null => {
+  if (
+    !isNodeOfType(updater, "ArrowFunctionExpression") ||
+    updater.async ||
+    updater.params.length !== 1
+  ) {
+    return null;
+  }
+  const parameter = updater.params[0];
+  const returned = stripParenExpression(updater.body);
+  if (!isNodeOfType(parameter, "Identifier") || !isNodeOfType(returned, "ObjectExpression")) {
+    return null;
+  }
+  const [spread, ...overrides] = returned.properties;
+  if (!isNodeOfType(spread, "SpreadElement")) return null;
+  const parameterReference = scopes.symbolFor(parameter)?.references;
+  if (
+    parameterReference?.length !== 1 ||
+    parameterReference[0]?.identifier !== stripParenExpression(spread.argument)
+  ) {
+    return null;
+  }
+  for (const override of overrides) {
+    if (!isNodeOfType(override, "Property")) return null;
+    const value = stripParenExpression(override.value);
+    if (isNodeOfType(value, "Literal")) continue;
+    if (isNodeOfType(value, "Identifier") && scopes.symbolFor(value)?.kind === "parameter")
+      continue;
+    return null;
+  }
+  return getOwnDataPropertyNames(overrides);
+};
+
+const isNamedReactCall = (
+  node: EsTreeNodeOfType<"CallExpression">,
+  apiNames: string | ReadonlySet<string>,
+  scopes: ScopeAnalysis,
+): boolean =>
+  isNodeOfType(stripParenExpression(node.callee), "Identifier") &&
+  isReactApiCall(node, apiNames, scopes);
+
+const doesWriterPreserveReaderDependency = (
+  reader: EsTreeNode,
+  writer: EffectInfo,
+  writerCalls: readonly EsTreeNodeOfType<"CallExpression">[],
+  stateSymbolId: number,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(reader, "CallExpression") ||
+    !isNamedReactCall(reader, EFFECT_HOOK_NAMES, scopes)
+  ) {
+    return false;
+  }
+  const dependencies = reader.arguments[1];
+  if (!isNodeOfType(dependencies, "ArrayExpression")) return false;
+  const watchedFields: string[] = [];
+  let state: SymbolDescriptor | null = null;
+  for (const dependency of dependencies.elements) {
+    if (!isNodeOfType(dependency, "MemberExpression") || dependency.optional) return false;
+    const field = getStaticPropertyName(dependency);
+    const dependencyState = scopes.symbolFor(dependency.object);
+    if (
+      field === null ||
+      dependencyState?.id !== stateSymbolId ||
+      dependencyState.kind !== "const"
+    ) {
+      return false;
+    }
+    watchedFields.push(field);
+    state = dependencyState;
+  }
+  if (!state) return false;
+
+  const [writerCall] = writerCalls;
+  const writerHook = writer.node;
+  const callback = writer.callback;
+  if (
+    writerCalls.length !== 1 ||
+    !isNodeOfType(writerHook, "CallExpression") ||
+    !isNamedReactCall(writerHook, EFFECT_HOOK_NAMES, scopes) ||
+    writerHook.arguments[0] !== callback ||
+    !isFunctionLike(callback) ||
+    callback.async ||
+    callback.generator ||
+    callback.params.length !== 0
+  ) {
+    return false;
+  }
+  const writerBody = callback.body;
+  if (isNodeOfType(writerBody, "BlockStatement")) {
+    const [statement] = writerBody.body;
+    if (
+      writerBody.body.length !== 1 ||
+      !isNodeOfType(statement, "ExpressionStatement") ||
+      stripParenExpression(statement.expression) !== writerCall
+    ) {
+      return false;
+    }
+  } else if (stripParenExpression(writerBody) !== writerCall) {
+    return false;
+  }
+
+  const declaration = state.declarationNode;
+  if (
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    !isNodeOfType(declaration.id, "ArrayPattern")
+  ) {
+    return false;
+  }
+  const stateCall = declaration.init;
+  if (
+    !isNodeOfType(stateCall, "CallExpression") ||
+    !isNamedReactCall(stateCall, "useState", scopes)
+  ) {
+    return false;
+  }
+  const seed = stateCall.arguments[0];
+  const setter = declaration.id.elements[1];
+  if (!isNodeOfType(seed, "ObjectExpression") || !isNodeOfType(setter, "Identifier")) return false;
+  const hasWatchedFields = (propertyNames: Set<string> | null): propertyNames is Set<string> =>
+    propertyNames !== null && watchedFields.every((field) => propertyNames.has(field));
+  const knownPropertyNames = getOwnDataPropertyNames(seed.properties);
+  const setterSymbol = scopes.symbolFor(setter);
+  if (!hasWatchedFields(knownPropertyNames) || !setterSymbol) return false;
+
+  const preservingCalls = new Set<EsTreeNode>();
+  for (const { identifier } of setterSymbol.references) {
+    const callee = findTransparentExpressionRoot(identifier);
+    const call = callee.parent;
+    if (
+      !isNodeOfType(call, "CallExpression") ||
+      call.callee !== callee ||
+      call.arguments.length !== 1
+    ) {
+      return false;
+    }
+    const argument = call.arguments[0];
+    if (!argument) return false;
+
+    if (isNodeOfType(argument, "ObjectExpression")) {
+      const propertyNames = getOwnDataPropertyNames(argument.properties);
+      if (!hasWatchedFields(propertyNames)) return false;
+      for (const knownName of knownPropertyNames) {
+        if (!propertyNames.has(knownName)) knownPropertyNames.delete(knownName);
+      }
+      continue;
+    }
+
+    const overrides = getCopiedRecordOverrides(argument, scopes);
+    if (!overrides) return false;
+    if (watchedFields.every((field) => !overrides.has(field))) preservingCalls.add(call);
+  }
+
+  return (
+    writerCalls.every((call) => preservingCalls.has(call)) &&
+    state.references.every(({ identifier, flag }) => {
+      const object = findTransparentExpressionRoot(identifier);
+      const access = object.parent;
+      if (
+        flag !== "read" ||
+        !isNodeOfType(access, "MemberExpression") ||
+        access.object !== object
+      ) {
+        return false;
+      }
+      const name = getStaticPropertyName(access);
+      if (name === null || !knownPropertyNames.has(name) || isMutatedMemberExpression(access)) {
+        return false;
+      }
+      const member = findTransparentExpressionRoot(access);
+      const parent = member.parent;
+      return (
+        !(isNodeOfType(parent, "CallExpression") && parent.callee === member) &&
+        !(isNodeOfType(parent, "TaggedTemplateExpression") && parent.tag === member)
+      );
+    })
   );
 };
 
@@ -2530,6 +2736,22 @@ export const noEffectChain = defineRule({
       if (effectInfos.length < 2) return;
 
       const reportedNodes = new Set<EsTreeNode>();
+      let containsDirectEval: boolean | undefined;
+      const hasDirectEval = (): boolean => {
+        if (containsDirectEval !== undefined) return containsDirectEval;
+        let found = false;
+        walkAst(componentBody, (node) => {
+          if (found) return false;
+          if (!isNodeOfType(node, "CallExpression")) return;
+          const callee = stripParenExpression(node.callee);
+          if (isNodeOfType(callee, "Identifier") && callee.name === "eval") {
+            found = true;
+            return false;
+          }
+        });
+        containsDirectEval = found;
+        return found;
+      };
       for (const writerEffect of effectInfos) {
         if (writerEffect.stateWrites.size === 0) continue;
         if (
@@ -2544,12 +2766,24 @@ export const noEffectChain = defineRule({
           if (readerEffect.dependencyStateSymbolIds.size === 0) continue;
 
           let chainedStateName: string | null = null;
-          for (const writtenName of writerEffect.stateWrites.keys()) {
+          for (const [writtenName, writeInfo] of writerEffect.stateWrites) {
             if (writerEffect.externallySynchronizedStateNames.has(writtenName)) continue;
             const writtenStateSymbolId = stateSymbolIds.get(writtenName);
             if (
               writtenStateSymbolId === undefined ||
               !readerEffect.dependencyStateSymbolIds.has(writtenStateSymbolId)
+            ) {
+              continue;
+            }
+            if (
+              doesWriterPreserveReaderDependency(
+                readerEffect.node,
+                writerEffect,
+                writeInfo.nodes,
+                writtenStateSymbolId,
+                context.scopes,
+              ) &&
+              !hasDirectEval()
             ) {
               continue;
             }

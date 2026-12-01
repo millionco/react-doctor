@@ -163,6 +163,7 @@ interface NeutralizationOptions {
   /** Test seam for deterministically exercising asynchronous discovery races. */
   readonly findFiles?: (rootDirectory: string, includePaths?: string[]) => Promise<string[]>;
   readonly recoverOnly?: boolean;
+  readonly includesFile?: (relativePath: string) => boolean;
 }
 
 const neutralizeContent = (content: string): string =>
@@ -336,6 +337,8 @@ export const neutralizeDisableDirectives = async (
   process.once("exit", onExit);
 
   const leaseCandidatePath = (absolutePath: string): void => {
+    if (options.includesFile?.(path.relative(resolvedRootDirectory, absolutePath)) === false)
+      return;
     if (!isSymlinkFreePath(absolutePath, resolvedRootDirectory)) return;
     if (leasedPaths.has(absolutePath)) return;
     if (blockedPaths.has(absolutePath)) return;

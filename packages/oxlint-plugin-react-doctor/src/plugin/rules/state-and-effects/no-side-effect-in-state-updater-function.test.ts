@@ -1902,3 +1902,100 @@ describe("copy-on-write updater containers", () => {
     expect(result.diagnostics.length).toBeGreaterThan(0);
   });
 });
+
+interface SelectionUpdaterOptions {
+  origin?: string;
+  key?: string;
+  declaration?: string;
+  guard?: string;
+  clone?: string;
+  afterWrite?: string;
+  write?: string;
+}
+
+describe("copy-on-write from an immutable seed", () => {
+  const makeSelectionUpdater = (options: SelectionUpdaterOptions = {}) => `
+    import { useState } from "react";
+
+    function Selection({ enabled, requestedKey, isEditable, retain }) {
+      const [, setSelection] = useState({ records: {} });
+      setSelection((previous) => {
+        ${options.origin ?? "const origin = previous.records || {};"}
+        const key = ${options.key ?? '"selected"'};
+        ${options.declaration ?? "let draft = origin;"}
+        for (const shouldSelect of enabled) {
+          if (!shouldSelect) continue;
+          if (${options.guard ?? "draft === origin"}) draft = { ${options.clone ?? "...draft, selected: false"} };
+          ${options.write ?? "draft[key] = true;"}
+          ${options.afterWrite ?? ""}
+        }
+        return { records: draft };
+      });
+    }
+  `;
+
+  it("allows a private write to a data property created by the guarded copy", () => {
+    const result = runRule(noSideEffectInStateUpdaterFunction, makeSelectionUpdater());
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("tracks the original alias in the spread and reports an independent original write", () => {
+    const originalWrite = "origin[key] = false;";
+    const source = makeSelectionUpdater({
+      guard: "origin === draft",
+      clone: "...origin, selected: false",
+      afterWrite: originalWrite,
+    });
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.line)).toEqual([
+      source.split("\n").findIndex((line) => line.includes(originalWrite)) + 1,
+    ]);
+  });
+
+  it("keeps the warning for a TypeScript namespace field outside the updater", () => {
+    const target = "draft[externalKey] = true;";
+    const source =
+      makeSelectionUpdater({ write: target }).replace(
+        "function Selection(",
+        'namespace SelectionFields { export const externalKey = "selected"; export function Selection(',
+      ) + "}";
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.line)).toContain(
+      source.split("\n").findIndex((line) => line.includes(target)) + 1,
+    );
+  });
+
+  it.each<[string, SelectionUpdaterOptions]>([
+    ["an opaque key", { key: "requestedKey" }],
+    ["a mutable original binding", { origin: "let origin = previous.records || {};" }],
+    [
+      "a seed that can compare unequal to itself",
+      { origin: "const origin = previous.records ?? {};" },
+    ],
+    ["a destructured draft", { declaration: "let { draft } = origin;" }],
+    ["a guard that can skip the copy", { guard: "draft === origin && isEditable" }],
+    ["a property supplied only by the spread", { clone: "...draft" }],
+    ["an own accessor", { clone: "...draft, set selected(value) { retain(value); }" }],
+    [
+      "a later unknown property",
+      { clone: "...draft, selected: false, set [requestedKey](value) { retain(value); }" },
+    ],
+    ["a copy that escapes to a caller", { afterWrite: "retain(draft);" }],
+    ["a draft captured by a callback", { afterWrite: "retain(() => draft);" }],
+    [
+      "a borrowed child",
+      { clone: "...draft, selected: origin.selected", write: "draft[key].active = true;" },
+    ],
+  ])("keeps the warning for %s", (_description, options) => {
+    const source = makeSelectionUpdater(options);
+    const target = options.write ?? "draft[key] = true;";
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.line)).toContain(
+      source.split("\n").findIndex((line) => line.includes(target)) + 1,
+    );
+  });
+});

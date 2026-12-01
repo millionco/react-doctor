@@ -440,3 +440,217 @@ describe("no-effect-with-fresh-deps", () => {
     expect(result.diagnostics[0].message).toContain("config");
   });
 });
+
+describe("no-effect-with-fresh-deps stable values", () => {
+  const runOverwrite = (replace: string, remainder = "") =>
+    runRule(
+      noEffectWithFreshDeps,
+      `
+        import { useEffect } from "react";
+        const stable = {};
+        function Panel({ enabled, getValue }) {
+          let dependency = {};
+          ${replace}
+          useEffect(() => sync(dependency), [dependency]);
+          ${remainder}
+        }
+      `,
+    );
+
+  it.each([
+    ["a shared module value", "dependency = stable;"],
+    ["a primitive value", "dependency = 2;"],
+  ])("allows a fresh initializer replaced by %s before the hook", (_label, replace) => {
+    const result = runOverwrite(replace);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("recognizes a replacement before a memo initializer", () => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+      import { useMemo } from "react";
+      const stable = {};
+      function Panel() {
+        let dependency = {};
+        dependency = stable;
+        const result = useMemo(() => consume(dependency), [dependency]);
+        return result;
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["conditional", "if (enabled) dependency = stable;"],
+    ["inside a callback", "register(() => { dependency = stable; });"],
+    ["another freshly allocated value", "dependency = {};"],
+    ["unknown", "dependency = getValue();"],
+    ["later destructuring", "dependency = stable; ({ dependency } = { dependency: {} });"],
+    ["dynamic local binding access", "dependency = stable; eval(getValue());"],
+    ["a same-name shadow", "{ let dependency; dependency = stable; }"],
+  ])("retains the warning with a %s replacement path", (_label, replace) => {
+    const result = runOverwrite(replace);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("retains a warning when replacement happens after the hook", () => {
+    const result = runOverwrite("", "dependency = stable;");
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  const runConstructor = (expression: string, later = "") =>
+    runRule(
+      noEffectWithFreshDeps,
+      `
+        import { useEffect } from "react";
+        const stable = {};
+        function Dependency() { ${expression} }
+        ${later}
+        function Panel() {
+          const dependency = new Dependency();
+          useEffect(() => sync(dependency), [dependency]);
+        }
+      `,
+    );
+
+  it("allows a fixed constructor that returns an existing module object", () => {
+    const result = runConstructor("return stable;");
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("allows the same constructor directly in a dependency array", () => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+      import { useEffect } from "react";
+      const shared = [];
+      function Panel() {
+        const Build = function () {
+          return shared;
+        };
+        useEffect(() => sync(), [new Build()]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["primitive return", "return 1;", ""],
+    ["implicit instance return", "", ""],
+    ["fresh object return", "return {};", ""],
+    ["conditional return", "if (enabled) return stable;", ""],
+    ["constructor reassignment", "return stable;", "Dependency = function () {};"],
+    [
+      "destructured constructor reassignment",
+      "return stable;",
+      "({ Dependency } = { Dependency: function () {} });",
+    ],
+  ])("retains warnings for a constructor with %s", (_label, expression, later) => {
+    const result = runConstructor(expression, later);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    "dependency = {};",
+    "({ dependency } = { dependency: {} });",
+    "if (enabled) dependency = {};",
+  ])("retains the warning when a shared constructor result can be overwritten by %s", (write) => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+        import { useEffect } from "react";
+        const shared = {};
+        function Dependency() { return shared; }
+        function Panel({ enabled }) {
+          let dependency = new Dependency();
+          ${write}
+          useEffect(() => sync(dependency), [dependency]);
+        }
+      `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("retains the warning when a hoisted constructor is replaced by a var initializer", () => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+      import { useEffect } from "react";
+      const shared = {};
+      function Panel() {
+        var Dependency = function () {};
+        function Dependency() { return shared; }
+        useEffect(() => sync(), [new Dependency()]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("retains the warning when a constructor parameter can change its binding", () => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+      import { useEffect } from "react";
+      const shared = {};
+      function Dependency(value = (Dependency = function () {})) { return shared; }
+      function Panel() {
+        useEffect(() => sync(), [new Dependency()]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    "const Dependency = function () { return shared; };",
+    "function Dependency() { return shared; }",
+  ])("retains a warning in a parameter default that cannot see %s", (declaration) => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+      import { useEffect } from "react";
+      const shared = {};
+      function Dependency() {}
+      function render(value = useEffect(() => sync(), [new Dependency()])) {
+        ${declaration}
+        return value;
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("retains the warning when a separate block declares a same-name constructor", () => {
+    const result = runRule(
+      noEffectWithFreshDeps,
+      `
+      import { useEffect } from "react";
+      const shared = {};
+      function Dependency() {}
+      function Panel() {
+        {
+          function Dependency() { return shared; }
+        }
+        useEffect(() => sync(), [new Dependency()]);
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});

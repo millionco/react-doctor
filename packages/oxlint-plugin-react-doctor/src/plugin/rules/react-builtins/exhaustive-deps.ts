@@ -1,7 +1,9 @@
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
+import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import { findLiteralIndexDependencyCoverage } from "../../utils/find-literal-index-dependency-coverage.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
@@ -19,6 +21,7 @@ import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getImportSourceForName } from "../../utils/find-import-source-for-name.js";
 import { findSameFileTypeDeclarations } from "../../utils/find-same-file-type-declaration.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getAssignedExpressionForWrite } from "../../utils/get-assigned-expression-for-write.js";
 import { getStaticKeyName } from "../../utils/get-static-key-name.js";
 import { getStaticTemplateLiteralValue } from "../../utils/get-static-template-literal-value.js";
 import { getSymbolTypeAnnotation } from "../../utils/get-symbol-type-annotation.js";
@@ -59,6 +62,7 @@ import {
 } from "./exhaustive-deps-messages.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
+import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import {
   getFunctionValueNode,
@@ -439,6 +443,7 @@ const collectCaptureDepKeys = (
   declaredKeys?: ReadonlySet<string>,
   allowSoleWriterEffectGuards = false,
   filename?: string,
+  hookCall?: EsTreeNode,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const stableCapturedNames = new Set<string>();
@@ -479,6 +484,10 @@ const collectCaptureDepKeys = (
     }
     const depKey = computeDepKey(reference);
     if (!depKey) continue;
+    if (isStableInlineRefCurrentCapture(reference, symbol, callback, scopes, filename)) {
+      stableCapturedNames.add(depKey);
+      continue;
+    }
     if (
       depKey === symbol.name &&
       isBooleanGuardReference(reference.identifier) &&
@@ -486,7 +495,10 @@ const collectCaptureDepKeys = (
     ) {
       continue;
     }
-    if (isStableRefContainerCapture(symbol, depKey, scopes)) {
+    if (
+      isStableRefContainerCapture(symbol, depKey, scopes) ||
+      isClosedStringMemberCapture({ reference, dependencyKey: depKey, callback, hookCall, scopes })
+    ) {
       stableCapturedNames.add(depKey);
       continue;
     }
@@ -1868,7 +1880,15 @@ const findRefCurrentInCleanup = (
   const visitCleanup = (node: EsTreeNode): void => {
     if (found) return;
     if (isNodeOfType(node, "MemberExpression")) {
-      const candidateName = getRefCurrentNameFromMemberExpression(node);
+      // The receiver can still read a ref when the terminal `.current` is write-only.
+      const isPlainCurrentWrite =
+        !node.computed &&
+        isNodeOfType(node.property, "Identifier") &&
+        node.property.name === "current" &&
+        getAssignedExpressionForWrite(node) !== null;
+      const candidateName = isPlainCurrentWrite
+        ? null
+        : getRefCurrentNameFromMemberExpression(node);
       if (candidateName) {
         const rootIdentifier = getMemberRootIdentifier(node);
         const symbol = rootIdentifier ? scopes.symbolFor(rootIdentifier) : null;
@@ -2310,6 +2330,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
                     undefined,
                     false,
                     context.filename,
+                    node,
                   ).keys,
                 )
               : new Set<string>();
@@ -2434,6 +2455,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           declaredKeys,
           SOLE_WRITER_GUARD_HOOKS.has(hookName),
           context.filename,
+          node,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(
@@ -2456,14 +2478,23 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (isCoveredByDeclared) continue;
           missingCaptureKeys.push(captureKey);
         }
+        const literalIndexCoverage = findLiteralIndexDependencyCoverage({
+          callback: callbackToAnalyze ?? callbackArgument,
+          dependencies: depsArgument,
+          missingCaptureKeys,
+          scopes: context.scopes,
+        });
+        const reportableMissingCaptureKeys = missingCaptureKeys.filter(
+          (captureKey) => !literalIndexCoverage.has(captureKey),
+        );
         const shouldGroupMissingDeps = !hasLiteralDepElement;
-        if (missingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
+        if (reportableMissingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
           report({
             node: depsArgument,
-            message: buildMissingDepMessage(hookName, missingCaptureKeys.join(", ")),
+            message: buildMissingDepMessage(hookName, reportableMissingCaptureKeys.join(", ")),
           });
         } else {
-          for (const missingCaptureKey of missingCaptureKeys) {
+          for (const missingCaptureKey of reportableMissingCaptureKeys) {
             report({
               node: depsArgument,
               message: buildMissingDepMessage(hookName, missingCaptureKey),
@@ -2481,6 +2512,9 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (
             !rootSymbol ||
             !isFunctionValueSymbol(rootSymbol) ||
+            (isNodeOfType(unwrapExpression(reportNode), "Identifier") &&
+              rootSymbol.kind === "const" &&
+              rootSymbol.scope.kind === "module") ||
             isRecursiveInitializerCapture(rootSymbol, callbackToAnalyze ?? callbackArgument)
           ) {
             continue;

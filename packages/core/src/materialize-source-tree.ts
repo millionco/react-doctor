@@ -1,9 +1,14 @@
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
-import { STAGED_FILES_PROJECT_CONFIG_FILENAMES } from "./constants.js";
+import {
+  LINT_IGNORE_STYLE_FILENAMES,
+  LINT_LINGUIST_FILENAME,
+  STAGED_FILES_PROJECT_CONFIG_FILENAMES,
+} from "./constants.js";
 import type { ReactDoctorError } from "./errors.js";
 import { isFile } from "./project-info/fs-utils.js";
+import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
 
 export interface MaterializedTree {
@@ -57,8 +62,21 @@ export const materializeSourceTree = (input: {
       materializedFiles.push(relativePath);
     }
     yield* Effect.sync(() => {
-      for (const subdirectory of ["", ...(input.configSubdirectories ?? [])]) {
-        for (const configFilename of STAGED_FILES_PROJECT_CONFIG_FILENAMES) {
+      const sourceDirectory = path.resolve(input.directory);
+      const projectDirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
+      const intermediateDirectories = new Set<string>();
+      for (const subdirectory of projectDirectories) {
+        const projectDirectory = path.resolve(sourceDirectory, subdirectory);
+        if (!isPathInsideDirectory(projectDirectory, sourceDirectory)) continue;
+        for (const ancestor of ancestorDirectories(projectDirectory, { includeStart: false })) {
+          if (!isPathInsideDirectory(ancestor, sourceDirectory)) break;
+          const relativeDirectory = path.relative(sourceDirectory, ancestor);
+          if (!projectDirectories.has(relativeDirectory))
+            intermediateDirectories.add(relativeDirectory);
+        }
+      }
+      const copyConfigs = (subdirectory: string, filenames: ReadonlyArray<string>): void => {
+        for (const configFilename of filenames) {
           const sourcePath = path.join(input.directory, subdirectory, configFilename);
           const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
           if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
@@ -67,6 +85,18 @@ export const materializeSourceTree = (input: {
             fs.cpSync(sourcePath, targetPath);
           }
         }
+      };
+      for (const subdirectory of projectDirectories) {
+        copyConfigs(subdirectory, STAGED_FILES_PROJECT_CONFIG_FILENAMES);
+      }
+      for (const subdirectory of intermediateDirectories) {
+        copyConfigs(subdirectory, [
+          "package.json",
+          "pnpm-workspace.yaml",
+          "nx.json",
+          ...LINT_IGNORE_STYLE_FILENAMES,
+          LINT_LINGUIST_FILENAME,
+        ]);
       }
     });
     return {

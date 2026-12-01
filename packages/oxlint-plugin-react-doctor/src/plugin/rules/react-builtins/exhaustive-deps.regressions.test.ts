@@ -7,6 +7,87 @@ import { exhaustiveDeps } from "./exhaustive-deps.js";
 import { clearExhaustiveDepsSuppressionCache } from "./exhaustive-deps-suppression.js";
 
 describe("react-builtins/exhaustive-deps — regressions", () => {
+  it.each(["() => {}", "function () {}", "() => undefined"])(
+    "requires a callback prop despite its %s default",
+    (fallback) => {
+      const result = runRule(
+        exhaustiveDeps,
+        `
+        function Panel({ onChange = ${fallback} }) {
+          useEffect(() => onChange(), []);
+          return null;
+        }
+      `,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain(
+        "onChange",
+      );
+    },
+  );
+
+  it.each(["const { onChange = () => {} } = props;", "const [onChange = () => {}] = props;"])(
+    "requires a destructured callback with a fallback: %s",
+    (declaration) => {
+      const result = runRule(
+        exhaustiveDeps,
+        `function Panel(props) {
+          ${declaration}
+          useEffect(() => onChange(), []);
+          return null;
+        }`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain(
+        "onChange",
+      );
+    },
+  );
+
+  it("requires a defaulted callback parameter in a custom hook", () => {
+    const result = runRule(
+      exhaustiveDeps,
+      `
+      const useNotify = (notify = () => {}) => {
+        useEffect(() => notify(), []);
+      };
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain(
+      "notify",
+    );
+  });
+
+  it("accepts a declared defaulted callback dependency", () => {
+    const result = runRule(
+      exhaustiveDeps,
+      `
+      function Panel({ onChange = () => {} }) {
+        useEffect(() => onChange(), [onChange]);
+        return null;
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("preserves stable local functions with no reactive captures", () => {
+    const result = runRule(
+      exhaustiveDeps,
+      `
+      function Panel() {
+        const notify = () => {};
+        useEffect(() => notify(), []);
+        return null;
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("accepts a member dependency when the bare object read is only its null guard", () => {
     const result = runRule(
       exhaustiveDeps,
@@ -232,7 +313,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
     const result = runRule(exhaustiveDeps, code);
     expect(result.parseErrors).toEqual([]);
     const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
-    expect(messages).toContain("`getConfig` is rebuilt every render");
+    expect(messages).toContain("`getConfig` can be recreated during render");
   });
 
   it("still flags the identifier form of an unstable local function dep", () => {
@@ -246,7 +327,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
     const result = runRule(exhaustiveDeps, code);
     expect(result.parseErrors).toEqual([]);
     const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
-    expect(messages).toContain("`getConfig` is rebuilt every render");
+    expect(messages).toContain("`getConfig` can be recreated during render");
   });
 
   // Solid signal accessors are not function-value symbols, so the
@@ -695,6 +776,52 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
     const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
     expect(messages).not.toContain("never uses it");
     expect(messages).toContain("defined outside the component");
+  });
+
+  it("does not call a module const function a render-local allocation", () => {
+    const code = `
+      import { useEffect } from 'react';
+      const normalize = (value) => value.trim();
+      export function Panel({ value }) {
+        useEffect(() => { sink(normalize(value)); }, [value, normalize]);
+        return null;
+      }
+    `;
+    const result = runRule(exhaustiveDeps, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("still reports a render-local function that shadows a module const", () => {
+    const code = `
+      import { useEffect } from 'react';
+      const normalize = (value) => value.trim();
+      export function Panel({ value }) {
+        const normalize = (input) => input.toUpperCase();
+        useEffect(() => { sink(normalize(value)); }, [value, normalize]);
+        return null;
+      }
+    `;
+    const result = runRule(exhaustiveDeps, code);
+    expect(result.parseErrors).toEqual([]);
+    const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
+    expect(messages).toContain("`normalize` can be recreated during render");
+  });
+
+  it("keeps reporting a fresh call result from a module const function", () => {
+    const code = `
+      import { useEffect } from 'react';
+      const makeSnapshot = () => ({ current: 1 });
+      export function Panel({ value }) {
+        useEffect(() => { sink(makeSnapshot(), value); }, [makeSnapshot()]);
+        return null;
+      }
+    `;
+    const result = runRule(exhaustiveDeps, code);
+    expect(result.parseErrors).toEqual([]);
+    const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
+    expect(messages).toContain("`makeSnapshot` can be recreated during render");
+    expect(messages).toContain("stale `value`");
   });
 
   it("still claims unused for a dep the callback genuinely never reads", () => {
@@ -1553,7 +1680,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("effectiveCallback");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("accepts an unreachable fresh fallback after controlled-state narrowing", () => {
@@ -1643,7 +1770,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback when uncontrolled state may be nullish", () => {
@@ -1659,7 +1786,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback when the controlled value may be null", () => {
@@ -1678,7 +1805,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it.each(["React.ReactNode", "ImportedSelection"])(
@@ -1700,7 +1827,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
         expect(result.parseErrors).toEqual([]);
         const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
         expect(messages).toContain("selectedValue");
-        expect(messages).toContain("rebuilt every render");
+        expect(messages).toContain("can be recreated during render");
       },
     );
 
@@ -1722,7 +1849,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedValue");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback when the discriminator is mutable", () => {
@@ -1739,7 +1866,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback with a lazy nullish state initializer", () => {
@@ -1755,7 +1882,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports an exact derived dependency with a fresh ternary branch as unstable", () => {
@@ -1769,7 +1896,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("effectiveCallback");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("does not let a narrower member satisfy an exact derived binding", () => {
@@ -2155,7 +2282,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("setStatus");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("does not resolve an alias with a fresh fallback", () => {

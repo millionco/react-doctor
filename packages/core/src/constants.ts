@@ -522,6 +522,13 @@ export const DISABLE_DIRECTIVE_BACKUP_DIRECTORY_SEGMENTS = [
   "audit-backups",
 ] as const;
 
+export const LINT_IGNORE_STYLE_FILENAMES = [
+  ".eslintignore",
+  ".oxlintignore",
+  ".prettierignore",
+] as const;
+export const LINT_LINGUIST_FILENAME = ".gitattributes";
+
 /**
  * Project-config files that `StagedFiles.materialize` copies into
  * the temp directory alongside staged sources so oxlint resolves
@@ -533,6 +540,8 @@ export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
   "tsconfig.json",
   "tsconfig.base.json",
   "package.json",
+  "pnpm-workspace.yaml",
+  "nx.json",
   "doctor.config.ts",
   "doctor.config.mts",
   "doctor.config.cts",
@@ -543,6 +552,8 @@ export const STAGED_FILES_PROJECT_CONFIG_FILENAMES = [
   "doctor.config.jsonc",
   "oxlint.json",
   ".oxlintrc.json",
+  ...LINT_IGNORE_STYLE_FILENAMES,
+  LINT_LINGUIST_FILENAME,
 ] as const;
 
 export const CONFIG_FINGERPRINT_FILENAMES = [
@@ -557,6 +568,7 @@ export const CONFIG_FINGERPRINT_FILENAMES = [
   "react-doctor.config.json",
   "package.json",
   "pnpm-workspace.yaml",
+  "nx.json",
   "tsconfig.json",
   "tsconfig.base.json",
   ".oxlintrc.json",
@@ -567,6 +579,8 @@ export const CONFIG_FINGERPRINT_FILENAMES = [
   "bun.lock",
   "bun.lockb",
   ".gitignore",
+  ...LINT_IGNORE_STYLE_FILENAMES,
+  LINT_LINGUIST_FILENAME,
 ] as const;
 
 export const CANONICAL_GITHUB_URL = "https://github.com/millionco/react-doctor";

@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vite-plus/test";
 import { initGitRepo, setupReactProject, writeFile } from "../regressions/_helpers.js";
 
 interface CliDiagnostic {
+  readonly filePath: string;
   readonly plugin: string;
   readonly rule: string;
 }
@@ -67,4 +68,56 @@ export const TabPill = ({ children }: { children: ReactElement }) =>
     expect(diagnosticRuleKeys(fullReport)).toContain("react-doctor/no-clone-element");
     expect(diagnosticRuleKeys(stagedReport)).toContain("react-doctor/no-clone-element");
   }, 60_000);
+
+  it.each([false, true])(
+    "applies the nearest staged workspace ignores (nested: %s)",
+    (nested) => {
+      const parentPath = nested ? "packages/nested" : "packages";
+      const memberPath = `${parentPath}/member`;
+      const workspace = setupReactProject(temporaryRoot, `workspace-root-ignore-${nested}`, {
+        files: {
+          "pnpm-workspace.yaml": `packages:\n  - "${parentPath}/*"\n`,
+          ...(nested ? { [`${parentPath}/pnpm-workspace.yaml`]: 'packages:\n  - "member"\n' } : {}),
+          ".prettierignore": "compiled/\n",
+          [`${parentPath}/.oxlintignore`]: "/member/src/intermediate.tsx\n",
+          "doctor.config.json": `${JSON.stringify({
+            noScore: true,
+            rules: { "react-doctor/no-clone-element": "error" },
+          })}\n`,
+        },
+      });
+      setupReactProject(workspace, memberPath, {
+        packageJsonExtras: { name: "workspace-member" },
+      });
+      initGitRepo(workspace, { commit: true });
+      const authoredSource = `import { cloneElement, type ReactElement } from "react";
+export const Item = ({ child }: { child: ReactElement }) => cloneElement(child, {});
+`;
+      const paths = ["src/owned.tsx", "src/compiled/generated.tsx", "src/intermediate.tsx"];
+      for (const filePath of paths) {
+        writeFile(path.join(workspace, memberPath, filePath), authoredSource);
+      }
+      const addResult = spawnSync("git", ["add", `${memberPath}/src`], { cwd: workspace });
+      expect(addResult.status).toBe(0);
+
+      const report = runJsonScan(workspace, [
+        "--staged",
+        "--project",
+        "workspace-member",
+        "--json",
+        "--no-score",
+        "--no-supply-chain",
+        "--no-telemetry",
+      ]);
+      const findings = report.diagnostics
+        .filter(
+          (diagnostic) =>
+            diagnostic.plugin === "react-doctor" && diagnostic.rule === "no-clone-element",
+        )
+        .map((diagnostic) => path.basename(diagnostic.filePath))
+        .sort();
+      expect(findings).toEqual(nested ? ["generated.tsx", "owned.tsx"] : ["owned.tsx"]);
+    },
+    60_000,
+  );
 });

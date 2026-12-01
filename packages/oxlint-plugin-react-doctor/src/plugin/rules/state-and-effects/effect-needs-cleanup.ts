@@ -109,6 +109,7 @@ import { isOwnedCesiumEventListenerPair } from "./utils/is-owned-cesium-event-li
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
+import { resolveRenderWrittenTimerCleanupCallback } from "./utils/resolve-render-written-timer-cleanup-callback.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { HTML_TAGS } from "../../constants/html-tags.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -3885,11 +3886,32 @@ const doesCleanupFunctionReleaseUsage = (
     }
     if (!isNodeOfType(cleanupCall, "CallExpression")) return;
     const stableHelperValue = resolveStableValue(cleanupCall.callee, context);
-    const helperFunction = isNodeOfType(stableHelperValue, "Identifier")
+    const stableHelperFunction = isNodeOfType(stableHelperValue, "Identifier")
       ? resolveSingleAssignedCleanupFunction(stableHelperValue, usage, context)
       : stableHelperValue
         ? resolveRefOwnedCleanupFunction(stableHelperValue, context)
         : null;
+    const timerCallbackFromRef =
+      !stableHelperFunction &&
+      usage.kind === "timer" &&
+      !cleanupFunction.async &&
+      !cleanupFunction.generator &&
+      isNodeOfType(cleanupFunction.parent, "ReturnStatement") &&
+      findEnclosingFunction(cleanupFunction) === findEnclosingFunction(usage.node) &&
+      (cleanupFunction.body === cleanupCall ||
+        (isNodeOfType(cleanupCall.parent, "ExpressionStatement") &&
+          isNodeOfType(cleanupFunction.body, "BlockStatement") &&
+          cleanupFunction.body.body.length === 1 &&
+          cleanupFunction.body.body[0] === cleanupCall.parent))
+        ? resolveRenderWrittenTimerCleanupCallback(
+            cleanupCall,
+            cleanupFunction.parent,
+            usage.node,
+            context,
+            (release) => doesReleaseCallMatchUsage(release, usage, context),
+          )
+        : null;
+    const helperFunction = stableHelperFunction ?? timerCallbackFromRef;
     const helperParameterSubstitutions =
       helperFunction && isFunctionLike(helperFunction)
         ? resolveCleanupHelperParameterSubstitutions(
@@ -3911,7 +3933,7 @@ const doesCleanupFunctionReleaseUsage = (
         context,
         new Set(visitedFunctions),
         helperParameterSubstitutions,
-        requireExhaustivePaths,
+        requireExhaustivePaths || timerCallbackFromRef !== null,
       )
     ) {
       const handleGuard =

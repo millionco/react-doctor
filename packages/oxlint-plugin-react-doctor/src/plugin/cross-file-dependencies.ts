@@ -17,6 +17,7 @@ import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/ha
 import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
+  findNearestPackageDirectory,
   readNearestPackageManifest,
   readPackageManifest,
 } from "./utils/read-nearest-package-manifest.js";
@@ -37,15 +38,15 @@ import { INK_RULE_IDS } from "./constants/ink.js";
 import { STENCIL_CORE_PACKAGE } from "./constants/stencil.js";
 import { REACT_ROUTER_RULE_IDS } from "./constants/react-router.js";
 import {
-  classifyPackagePlatform,
-  findNearestPackageDirectory,
-} from "./utils/classify-package-platform.js";
-import {
   hasAutomaticTypeScriptJsxPragma,
   resolveDirectTypeScriptJsxRoot,
 } from "./utils/resolve-direct-typescript-jsx.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
-import { captureCrossFileProbes, recordExistenceProbe } from "./utils/cross-file-probe-recorder.js";
+import {
+  captureCrossFileProbes,
+  recordExistenceProbe,
+  recordRealpathProbe,
+} from "./utils/cross-file-probe-recorder.js";
 import {
   hasConfiguredReactJsxOverride,
   mayUseConciseObserverCleanup,
@@ -198,7 +199,7 @@ const collectNoBarrelImportDependencies: CrossFileDependencyCollector = ({
 
     if (!didProbePackagePlatform) {
       didProbePackagePlatform = true;
-      classifyPackagePlatform(absoluteFilePath);
+      collectNearestManifestDependencies({ absoluteFilePath });
     }
     for (const entry of runtimeEntries) {
       const importedName = entry.importName.kind === "Default" ? "default" : entry.importName.name;
@@ -208,10 +209,13 @@ const collectNoBarrelImportDependencies: CrossFileDependencyCollector = ({
 };
 
 // Framework gates can depend on where the package directory resolves.
-const collectNearestManifestDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
+const collectNearestManifestDependencies = ({
+  absoluteFilePath,
+}: Pick<CrossFileDependencyCollectorInput, "absoluteFilePath">): void => {
   const packageDirectory = findNearestPackageDirectory(absoluteFilePath);
   if (packageDirectory === null) return;
   recordExistenceProbe(packageDirectory);
+  recordRealpathProbe(packageDirectory);
   readPackageManifest(packageDirectory);
 };
 

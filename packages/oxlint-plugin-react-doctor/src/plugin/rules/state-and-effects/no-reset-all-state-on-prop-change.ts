@@ -49,6 +49,7 @@ import {
 } from "./utils/collect-effect-state-write-facts.js";
 import { isClosedInvariantBooleanReset } from "./utils/is-closed-invariant-boolean-reset.js";
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
+import { hasPostcommitFocusRequestConsumption } from "./utils/has-postcommit-focus-request-consumption.js";
 import { hasSynchronousResourceLifecycleTransition } from "./utils/has-synchronous-resource-lifecycle-transition.js";
 import { getStaticMemberPropertyName } from "./utils/static-member-property-name.js";
 
@@ -1361,6 +1362,17 @@ const findPropUsedToResetAllState = (
     stateSetterRefs.map((setterRef) => stateSetterVariablesByReference.get(setterRef)),
   );
   if (resetStateVariables.size !== countUseStates(analysis, containing)) return null;
+
+  if (
+    stateSetterRefs.length === 1 &&
+    hasPostcommitFocusRequestConsumption(
+      useEffectNode,
+      getUseStateDecl(analysis, stateSetterRefs[0]),
+      context,
+    )
+  ) {
+    return null;
+  }
 
   const componentFunctionNode = containing ? getComponentFunctionNode(containing) : null;
   if (

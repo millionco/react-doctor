@@ -132,6 +132,7 @@ import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capt
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { hasReturnedOwnedHistoryListener } from "./utils/has-returned-owned-history-listener.js";
 import { isEventOwnedFileReaderListener } from "./utils/is-event-owned-file-reader-listener.js";
+import { isClosedPrimitiveSubscriptionCall } from "./utils/is-closed-primitive-subscription-call.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
 import { resolveRenderWrittenTimerCleanupCallback } from "./utils/resolve-render-written-timer-cleanup-callback.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -15599,6 +15600,7 @@ const findRetainedFunctionLeak = (
 
     if (
       getPotentialSubscriptionMethod(child, context) !== null &&
+      !isClosedPrimitiveSubscriptionCall(child, context.scopes) &&
       (!doesResourceResultEscape(
         child,
         allowReturnedResourceEscape,

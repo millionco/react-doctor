@@ -4,6 +4,7 @@ import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { isReactComponentOrHookName } from "../../utils/is-react-component-or-hook-name.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import {
@@ -26,6 +27,7 @@ import { getGlobalRequireModuleSource } from "../../utils/get-global-require-mod
 import { getImportedName } from "../../utils/get-imported-name.js";
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getPlainClassHookFieldName } from "../../utils/get-plain-class-hook-field-name.js";
 import {
   hasPossibleStaticPropertyMutationOrEscape,
   hasPossibleStaticPropertyWriteBefore,
@@ -168,6 +170,8 @@ const resolveSettings = (
   };
 };
 
+const readonlyVidstackLayoutUtilityImports = new WeakMap<SymbolDescriptor, boolean>();
+
 // Mirrors OXC's `is_react_hook` — matches:
 //   useFoo(...)                 (bare identifier with use prefix)
 //   React.useFoo(...)           (the React namespace)
@@ -200,6 +204,23 @@ const isHookCall = (
     //     stance on `useBasename` from `history` etc.
     const symbol = scopes.symbolFor(callee);
     if (symbol) {
+      if (symbol.kind === "import") {
+        const importedApi = resolveImportedApiReference(callee, scopes);
+        if (
+          importedApi?.source === "vidstack" &&
+          importedApi.importedName === "usePlyrLayoutClasses"
+        ) {
+          let isReadOnlyImport = readonlyVidstackLayoutUtilityImports.get(symbol);
+          if (isReadOnlyImport === undefined) {
+            isReadOnlyImport = symbol.references.every(
+              (reference) =>
+                reference.flag === "read" && !isWithinAssignmentTarget(reference.identifier),
+            );
+            readonlyVidstackLayoutUtilityImports.set(symbol, isReadOnlyImport);
+          }
+          if (isReadOnlyImport) return null;
+        }
+      }
       if (symbol.kind === "parameter" || symbol.kind === "catch-clause-parameter") {
         return null;
       }
@@ -603,7 +624,9 @@ const getCallExpressionCalleeName = (
 // Best-effort name inference: looks at the function's parent for a
 // VariableDeclarator / AssignmentExpression / Property / CallExpression
 // that gives the function a usable name.
-const inferFunctionName = (functionNode: EsTreeNode): string | null => {
+const inferFunctionName = (functionNode: EsTreeNode, scopes: ScopeAnalysis): string | null => {
+  const classHookFieldName = getPlainClassHookFieldName(functionNode, scopes);
+  if (classHookFieldName !== null) return classHookFieldName;
   if (
     (isNodeOfType(functionNode, "FunctionDeclaration") ||
       isNodeOfType(functionNode, "FunctionExpression")) &&
@@ -839,7 +862,7 @@ const findEnclosingFunctionInfo = (
       isNodeOfType(current, "FunctionExpression") ||
       isNodeOfType(current, "ArrowFunctionExpression")
     ) {
-      const resolvedName = inferFunctionName(current);
+      const resolvedName = inferFunctionName(current, scopes);
       const displayName = resolvedName ?? "anonymous";
       return {
         node: current,
@@ -918,7 +941,7 @@ const findEnclosingComponentOrHookFunction = (
   while (current) {
     if (isFunctionLike(current)) {
       if (isReactHocCallbackArgument(current, scopes)) return current;
-      const resolvedName = inferFunctionName(current);
+      const resolvedName = inferFunctionName(current, scopes);
       if (resolvedName !== null && isComponentOrHookDisplayName(resolvedName, current)) {
         return current;
       }
@@ -1072,7 +1095,10 @@ export const rulesOfHooks = defineRule({
           return;
         }
 
-        if (isInsideClassComponent(node)) {
+        if (
+          isInsideClassComponent(node) &&
+          getPlainClassHookFieldName(enclosing.node, context.scopes) === null
+        ) {
           if (
             isPackageImportedNonReactHookCallee(node) ||
             isDefaultImportedClassApiMemberCallee(node)

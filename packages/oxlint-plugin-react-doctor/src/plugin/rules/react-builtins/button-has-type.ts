@@ -47,9 +47,10 @@ const resolveSettings = (
 };
 
 const isValidTypeValue = (rawValue: string, settings: Required<ButtonHasTypeSettings>): boolean => {
-  if (rawValue === "button") return settings.button;
-  if (rawValue === "submit") return settings.submit;
-  if (rawValue === "reset") return settings.reset;
+  const keyword = rawValue.replace(/[A-Z]/g, (character) => character.toLowerCase());
+  if (keyword === "button") return settings.button;
+  if (keyword === "submit") return settings.submit;
+  if (keyword === "reset") return settings.reset;
   return false;
 };
 
@@ -514,7 +515,7 @@ export const buttonHasType = defineRule({
   title: "Button missing explicit type",
   severity: "warn",
   recommendation:
-    'Set an explicit button `type` so plain buttons do not submit forms by accident: `type="button"`, `"submit"`, or `"reset"`.',
+    'Set `type="button"` for non-submit controls, or `"submit"`/`"reset"` for form actions. Curated React Doctor scans check missing types only with a source-visible form association; upstream plugin mode has no form-owner restriction. Both modes check explicit invalid types.',
   create: (context) => {
     const settings = resolveSettings(context.settings);
     const shouldUseCuratedBehavior = shouldUseCuratedPortBehavior(context.settings);

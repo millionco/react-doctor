@@ -57,6 +57,7 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
+import { isOwnedLocalFactoryPropertyWrite } from "./utils/is-owned-local-factory-property-write.js";
 
 const MESSAGE =
   "This side-effecting call runs inside a state updater, which React may invoke more than once. Move it outside the setter after computing the next state.";
@@ -1590,7 +1591,8 @@ const getExternallyVisiblePropertyWrite = (
   }
   return writeTarget &&
     isNodeOfType(writeTarget, "MemberExpression") &&
-    memberWriteHasExternalReceiver(writeTarget, updaterFunction, executedFunctions, context)
+    memberWriteHasExternalReceiver(writeTarget, updaterFunction, executedFunctions, context) &&
+    !isOwnedLocalFactoryPropertyWrite(node, writeTarget, updaterFunction, context.scopes)
     ? node
     : null;
 };

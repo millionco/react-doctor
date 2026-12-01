@@ -1,12 +1,12 @@
 import { collectFunctionReturnStatements } from "./collect-function-return-statements.js";
 import { EFFECT_HOOK_NAMES } from "../constants/react.js";
-import type { ScopeAnalysis } from "../semantic/scope-analysis.js";
 import { findEnclosingFunction } from "./find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
 import { functionReturnsMatchingExpression } from "./function-returns-matching-expression.js";
 import { getDirectUnreassignedInitializer } from "./get-direct-unreassigned-initializer.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
+import { hasUnsupportedLexicalRuntime } from "./has-unsupported-lexical-runtime.js";
 import { isFunctionLike } from "./is-function-like.js";
 import { isKeyedDraftTypeReference } from "./is-keyed-draft-type-reference.js";
 import { isNodeOfType } from "./is-node-of-type.js";
@@ -16,24 +16,6 @@ import { stripParenExpression } from "./strip-paren-expression.js";
 import { walkAst } from "./walk-ast.js";
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { RuleContext } from "./rule-context.js";
-
-const lexicalHazardsByAnalysis = new WeakMap<ScopeAnalysis, boolean>();
-
-const hasUnsupportedLexicalRuntime = (scopes: ScopeAnalysis): boolean => {
-  const cached = lexicalHazardsByAnalysis.get(scopes);
-  if (cached !== undefined) return cached;
-  let hazardous = false;
-  walkAst(scopes.rootScope.node, (node) => {
-    if (hazardous || isKeyedDraftTypeReference(node)) return false;
-    if (isNodeOfType(node, "WithStatement")) hazardous = true;
-    if (isNodeOfType(node, "CallExpression")) {
-      const callee = stripParenExpression(node.callee);
-      if (isNodeOfType(callee, "Identifier") && callee.name === "eval") hazardous = true;
-    }
-  });
-  lexicalHazardsByAnalysis.set(scopes, hazardous);
-  return hazardous;
-};
 
 const hasImplicitReceiver = (functionNode: EsTreeNode): boolean => {
   let hasReceiver = false;
@@ -145,6 +127,8 @@ const hasClosedCallableReturns = (
 export const hasClosedLocalCallableListenerRegistration = (
   node: EsTreeNode,
   context: RuleContext,
+  methodName = "addListener",
+  matchesRegistration?: (registration: EsTreeNode) => boolean,
 ): boolean => {
   if (!isNodeOfType(node, "CallExpression") || node.optional) return false;
   const callee = stripParenExpression(node.callee);
@@ -153,7 +137,7 @@ export const hasClosedLocalCallableListenerRegistration = (
     callee.computed ||
     callee.optional ||
     !isNodeOfType(callee.property, "Identifier") ||
-    callee.property.name !== "addListener"
+    callee.property.name !== methodName
   )
     return false;
   const receiver = stripParenExpression(callee.object);
@@ -169,7 +153,7 @@ export const hasClosedLocalCallableListenerRegistration = (
       return false;
     const propertyName = getStaticPropertyKeyName(property);
     if (propertyName === null) return false;
-    if (propertyName === "addListener") {
+    if (propertyName === methodName) {
       if (hasRegistrationProperty) return false;
       hasRegistrationProperty = true;
       registrationFunction = stripParenExpression(property.value);
@@ -225,7 +209,7 @@ export const hasClosedLocalCallableListenerRegistration = (
         parent.computed ||
         parent.optional ||
         !isNodeOfType(parent.property, "Identifier") ||
-        parent.property.name !== "addListener"
+        parent.property.name !== methodName
       )
         return false;
       const memberRoot = findTransparentExpressionRoot(parent);
@@ -248,5 +232,9 @@ export const hasClosedLocalCallableListenerRegistration = (
     registration.generator
   )
     return false;
-  return !hasImplicitReceiver(registration) && hasClosedCallableReturns(registration, context);
+  return (
+    !hasImplicitReceiver(registration) &&
+    hasClosedCallableReturns(registration, context) &&
+    (matchesRegistration?.(registration) ?? true)
+  );
 };

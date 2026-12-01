@@ -1,5 +1,7 @@
 import type { Reference } from "eslint-scope";
 import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
+import { hasRootKeyedEffectDependency } from "./utils/has-root-keyed-effect-dependency.js";
+import { isDirectLiteralStateReset } from "./utils/is-direct-literal-state-reset.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { executesDuringRender } from "../../utils/executes-during-render.js";
@@ -12,6 +14,7 @@ import { hasEnclosingTypeParameterNamed } from "../../utils/has-enclosing-type-p
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
 import { isOutsideAllFunctions } from "../../utils/is-outside-all-functions.js";
+import { isPureIdentityFunction } from "../../utils/is-pure-identity-function.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -44,6 +47,7 @@ import {
   resolveStateWriteSite,
   type ResolvedStateWriteSite,
 } from "./utils/collect-effect-state-write-facts.js";
+import { isClosedInvariantBooleanReset } from "./utils/is-closed-invariant-boolean-reset.js";
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
 import { hasSynchronousResourceLifecycleTransition } from "./utils/has-synchronous-resource-lifecycle-transition.js";
 import { getStaticMemberPropertyName } from "./utils/static-member-property-name.js";
@@ -812,6 +816,7 @@ const isSetStateToInitialValue = (
     return false;
   }
   if (stateInitialValue && setStateToValue) {
+    if (isPureIdentityFunction(setStateToValue, context.scopes)) return false;
     const initialLivePropIdentity = getLivePropExpressionIdentity(
       analysis,
       context,
@@ -1300,6 +1305,19 @@ const findPropUsedToResetAllState = (
     isSetStateToInitialValue(analysis, context, ref, forwardedWritesByReference.get(ref)),
   );
   if (!allResetToInitial) return null;
+  if (
+    isNodeOfType(useEffectNode, "CallExpression") &&
+    stateSetterRefs.every((reference) => {
+      if (forwardedWritesByReference.has(reference)) return false;
+      const call = getCallExpr(reference);
+      return (
+        isNodeOfType(call, "CallExpression") &&
+        isDirectLiteralStateReset(getUseStateDecl(analysis, reference), call.arguments[0])
+      );
+    }) &&
+    hasRootKeyedEffectDependency(useEffectNode, context.scopes)
+  )
+    return null;
   if (hasSynchronousResourceLifecycleTransition(effectFn, context.scopes)) return null;
   if (
     stateSetterRefs.every((setterReference) =>
@@ -1347,6 +1365,18 @@ const findPropUsedToResetAllState = (
   const componentFunctionNode = containing ? getComponentFunctionNode(containing) : null;
   if (
     componentFunctionNode &&
+    isClosedInvariantBooleanReset({
+      context,
+      owner: componentFunctionNode,
+      effectCall: useEffectNode,
+      effectFunction: effectFn,
+      setterCalls: stateSetterRefs.map((setterReference) => getCallExpr(setterReference)),
+    })
+  ) {
+    return null;
+  }
+  if (
+    componentFunctionNode &&
     areAllResetStateReadsHiddenUntilReset(
       analysis,
       context,
@@ -1372,7 +1402,7 @@ export const noResetAllStateOnPropChange = defineRule({
   severity: "warn",
   tags: ["test-noise"],
   recommendation:
-    "Pass the prop as `key` so React resets the component for you when the prop changes, instead of clearing every state value by hand in an effect. See https://react.dev/learn/you-might-not-need-an-effect#resetting-all-state-when-a-prop-changes",
+    "Use the prop as a `key` only if the entire subtree should remount. If you need to preserve state, a request, or a subscription, keep its owner mounted and reset only the affected UI state. See https://react.dev/learn/you-might-not-need-an-effect#resetting-all-state-when-a-prop-changes",
   create: (context: RuleContext) => {
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
     return {

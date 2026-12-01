@@ -36,6 +36,7 @@
     "effect": "4.0.0-beta.102",
     "eslint-plugin-react-hooks": "7.1.1",
     "fast-glob": "^3.3.3",
+    "ignore": "7.0.16",
     "jiti": "^2.7.0",
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-mdx-expression": "^2.0.1",

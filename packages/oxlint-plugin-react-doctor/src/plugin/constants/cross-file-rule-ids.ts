@@ -41,7 +41,9 @@ import { REACT_ROUTER_RULE_IDS } from "./react-router.js";
 
 export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   ...INK_RULE_IDS,
+  "advanced-event-handler-refs",
   "client-passive-event-listeners",
+  "class-component-missing-component-will-unmount-teardown",
   "effect-needs-cleanup",
   "effect-listener-cleanup-reference-mismatch",
   "anchor-target-exists",
@@ -63,6 +65,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-reset-all-state-on-prop-change",
   "no-side-effect-in-state-updater-function",
   "no-adjust-state-on-prop-change",
+  "no-chain-state-updates",
   "no-set-state-after-await-in-effect",
   "forwarded-set-state-in-effect",
   "no-derived-state",
@@ -70,6 +73,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-event-handler",
   "no-initialize-state",
   "no-mutating-reducer-state",
+  "no-spread-accumulator-in-reduce",
   "only-export-components",
   "no-unguarded-browser-global-at-module-scope",
   "no-unguarded-browser-global-in-render-or-hook-init",

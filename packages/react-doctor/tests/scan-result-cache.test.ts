@@ -476,6 +476,28 @@ describe("scan result cache", () => {
     expect(await cacheKey(projectDirectory, baseOptions())).not.toBeNull();
   });
 
+  it("invalidates a workspace member when an untracked root lint ignore changes", async () => {
+    const repositoryDirectory = setupReactProject(tempDirectory, "workspace-ignore-fingerprint", {
+      packageJsonExtras: { workspaces: ["packages/*"] },
+      files: { ".gitignore": ".prettierignore\n" },
+    });
+    const projectDirectory = setupReactProject(repositoryDirectory, "packages/app", {
+      files: { "src/App.tsx": "export const App = () => <div />;\n" },
+    });
+    initGitRepo(repositoryDirectory, { commit: true });
+
+    const options = baseOptions({ lint: true });
+    const before = await cacheKey(projectDirectory, options);
+    expect(before).not.toBeNull();
+    const ignorePath = path.join(repositoryDirectory, ".prettierignore");
+    fs.writeFileSync(ignorePath, "compiled/\n");
+    const withIgnore = await cacheKey(projectDirectory, options);
+    expect(withIgnore).not.toBeNull();
+    expect(withIgnore).not.toBe(before);
+    fs.unlinkSync(ignorePath);
+    expect(await cacheKey(projectDirectory, options)).toBe(before);
+  });
+
   describe("replay verification", () => {
     it("misses when the manifest content changed since the payload was stored", async () => {
       const projectDirectory = setupReactProject(tempDirectory, "manifest-drift", {

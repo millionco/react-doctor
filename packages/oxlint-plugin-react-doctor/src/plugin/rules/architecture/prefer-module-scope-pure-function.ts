@@ -2,6 +2,13 @@ import { defineRule } from "../../utils/define-rule.js";
 import { enclosingComponentOrHookScope } from "../../utils/enclosing-component-or-hook-scope.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { findProgramRoot } from "../../utils/find-program-root.js";
+import { getProjectRelativeFilenameFromRoots } from "../../utils/get-project-relative-filename-from-roots.js";
+import {
+  getReactDoctorStringSetting,
+  hasCapability,
+} from "../../utils/get-react-doctor-setting.js";
+import { hasCookedDirective } from "../../utils/has-cooked-directive.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
@@ -74,7 +81,7 @@ const hasComponentLocalCaptures = (
 export const preferModuleScopePureFunction = defineRule({
   id: "prefer-module-scope-pure-function",
   defaultEnabled: false,
-  title: "Pure function rebuilt every render",
+  title: "Function with no component-local captures",
   tags: ["test-noise", "react-jsx-only"],
   severity: "warn",
   category: "Architecture",
@@ -84,12 +91,25 @@ export const preferModuleScopePureFunction = defineRule({
   // Mirrors the gate on its sibling `prefer-module-scope-static-value`.
   disabledWhen: ["react-compiler"],
   recommendation:
-    "Move the function above the component, at the top of the file. It doesn't use local state, so rebuilding it each update is wasted work.",
+    "Consider moving the function above the component if your build creates it on each render and moving it preserves its framework behavior.",
   create: (context: RuleContext) => {
+    const rootDirectory = getReactDoctorStringSetting(context.settings, "rootDirectory");
+    const relativeFilename = getProjectRelativeFilenameFromRoots(
+      context.filename ?? "",
+      rootDirectory ? [rootDirectory] : [],
+    );
+    const isNextServerActionEntry =
+      hasCapability(context.settings, "nextjs") &&
+      hasCapability(context.settings, "server-actions") &&
+      relativeFilename !== null &&
+      (relativeFilename.startsWith("app/") || relativeFilename.startsWith("src/app/")) &&
+      /\/(?:page|layout)\.[jt]sx?$/.test(relativeFilename) &&
+      !relativeFilename.split("/").some((segment) => segment.startsWith("_") || segment === "..");
+
     const report = (functionNode: EsTreeNode, name: string, componentName: string): void => {
       context.report({
         node: functionNode,
-        message: `\`${name}\` inside \`${componentName}\` uses no local state but is rebuilt on every render, so it wastes work & breaks memoized children. Move it to the top of the file, outside the component.`,
+        message: `\`${name}\` inside \`${componentName}\` captures no component-local bindings. If your build creates it on each render, consider moving it outside the component after checking its framework behavior.`,
       });
     };
 
@@ -113,6 +133,24 @@ export const preferModuleScopePureFunction = defineRule({
       if (ownScope === component.bodyScope) return;
       if (!isDescendantScope(ownScope, component.bodyScope)) return;
       if (hasComponentLocalCaptures(functionNode, component.bodyScope, context.scopes)) return;
+      if (
+        isNextServerActionEntry &&
+        isNodeOfType(functionNode, "FunctionDeclaration") &&
+        functionNode.async &&
+        !functionNode.generator &&
+        isNodeOfType(functionNode.parent, "BlockStatement") &&
+        functionNode.parent.parent === component.functionNode &&
+        hasCookedDirective(functionNode.body.body, "use server")
+      ) {
+        const program = findProgramRoot(functionNode);
+        if (
+          program &&
+          !hasCookedDirective(program.body, "use client") &&
+          !hasCookedDirective(program.body, "use server")
+        ) {
+          return;
+        }
+      }
       report(functionNode, bindingName, component.displayName);
     };
 

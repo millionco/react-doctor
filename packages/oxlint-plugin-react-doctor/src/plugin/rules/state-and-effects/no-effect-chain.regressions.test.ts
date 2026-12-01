@@ -100,6 +100,89 @@ const buildReaderFrameCollisionFixture = (
 }`;
 
 describe("no-effect-chain — regressions", () => {
+  describe("string enum state transitions", () => {
+    const runEnumChain = (
+      enumCode: string,
+      finishValue = "Phase.Finished",
+      extraWrite = "",
+    ): Array<string | undefined> => {
+      const source = `import { useEffect, useState } from "react";
+${enumCode}
+function TaskProgress({ complete, rerun }) {
+  const [phase, setPhase] = useState<Phase>(Phase.Review);
+  useEffect(() => { // finish
+    if (complete) setPhase(${finishValue});
+    ${extraWrite}
+  }, [complete, phase, rerun]);
+  useEffect(() => { // advance
+    if (phase === Phase.Review || phase === Phase.Running) setPhase(Phase.Running);
+  }, [phase]);
+  return phase;
+}`;
+      const lines = source.split("\n");
+      const result = runRule(noEffectChain, source, { includeLocations: true });
+      expect(result.parseErrors).toEqual([]);
+      return result.diagnostics.map(({ line }) => lines[(line ?? 0) - 1]?.trim());
+    };
+
+    const localEnum =
+      'enum Phase { Review = "review", Running = "running", Finished = "finished" }';
+    const writer = "useEffect(() => { // finish";
+    const reader = "useEffect(() => { // advance";
+
+    it.each(["Phase.Finished", 'Phase["Finished"]'])(
+      "clears the reader warning when the writer uses %s",
+      (finishValue) => {
+        expect(runEnumChain(localEnum, finishValue)).toEqual([writer]);
+      },
+    );
+
+    it.each([
+      ["duplicate string values", localEnum.replace('"finished"', '"running"')],
+      ["an implicit numeric member", localEnum.replace('Review = "review"', "Review")],
+      ["a merged enum declaration", `${localEnum}\nenum Phase { Other = "other" }`],
+      ["a merged namespace", `${localEnum}\nnamespace Phase { export const other = "other"; }`],
+      ["an ambient enum", `declare ${localEnum}`],
+      ["a directly exported enum", `export ${localEnum}`],
+      ["an enum exported under an alias", `${localEnum}\nexport { Phase as TaskPhase };`],
+      ["a property write", `${localEnum}\n(Phase as any).Running = Phase.Finished;`],
+      ["an object alias", `${localEnum}\nconst other = Phase; consume(other);`],
+      [
+        "an assignment target in a pattern",
+        `${localEnum}\n({ value: Phase.Running } = getMode());`,
+      ],
+      ["an assignment target in a loop", `${localEnum}\nfor (Phase.Running of getModes()) {}`],
+      ["a deleted member", `${localEnum}\ndelete (Phase as any).Running;`],
+      ["a read of an inherited member", `${localEnum}\nPhase.valueOf();`],
+      ["a member read with optional chaining", `${localEnum}\nvoid Phase?.Running;`],
+      [
+        "a prototype accessor during initialization",
+        `Object.defineProperty(Object.getPrototypeOf({}), "Finished", { set() {}, get() { return "running"; } });\n${localEnum}`,
+      ],
+      ["an unknown property name", `${localEnum}\nPhase[getPhaseKey()];`],
+      [
+        "another enum initializer that receives the object",
+        `${localEnum}\nenum Series { First = remember(Phase) }`,
+      ],
+    ])("keeps both warnings for %s", (_, enumCode) => {
+      expect(runEnumChain(enumCode)).toEqual([reader, writer]);
+    });
+
+    it("keeps both warnings when Boolean has been replaced", () => {
+      expect(
+        runEnumChain(
+          `${localEnum}\nglobalThis.Boolean = () => false;`,
+          "Boolean(Phase.Finished) ? Phase.Finished : Phase.Review",
+        ),
+      ).toEqual([reader, writer]);
+    });
+
+    it("keeps both warnings when another write reaches the second effect", () => {
+      expect(
+        runEnumChain(localEnum, "Phase.Finished", "if (rerun) setPhase(Phase.Review);"),
+      ).toEqual([reader, writer]);
+    });
+  });
   const buildChain = (cleanup: string): string => `import { useEffect, useState } from "react";
     const Example = ({ source }) => {
       const [step, setStep] = useState(0);
@@ -5038,5 +5121,114 @@ describe("no-effect-chain — regressions", () => {
     );
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toEqual([]);
+  });
+});
+
+describe("record field dependencies in effect chains", () => {
+  const checkRecordFieldDependency = ({
+    initial = '{ selected: "start", count: 0 }',
+    update = "previous => ({ ...previous, count: source })",
+    dependency = "model.selected",
+    result = "model.selected",
+    setup = "",
+    writerPrelude = "",
+    writerParameters = "",
+    moduleCode = "",
+  } = {}): RunRuleResult =>
+    runRule(
+      noEffectChain,
+      `import { useEffect, useState } from "react";
+      ${moduleCode}
+      function Widget({ source, notify, defaults }) {
+        const [model, setModel] = useState(${initial});
+        const [result, setResult] = useState(null);
+        ${setup}
+        useEffect((${writerParameters}) => { ${writerPrelude} setModel(${update}); }, [source]);
+        useEffect(() => setResult(${result}), [${dependency}]);
+        return <div>{result}{model.selected}</div>;
+      }`,
+    );
+
+  it.each([
+    {},
+    { update: 'previous => ({ ...previous, ["count"]: source })' },
+    { setup: "const reset = () => setModel({ selected: source, count: 0 });" },
+  ])("skips an effect that only replaces an unrelated own field (%j)", (options) => {
+    expect(checkRecordFieldDependency(options).diagnostics).toHaveLength(0);
+  });
+
+  const multipleFields = {
+    initial: '{ selected: "start", mode: "compact", count: 0 }',
+    dependency: "model.selected, model.mode",
+    result: 'model.selected + ":" + model.mode',
+  };
+
+  it.each(["model.selected, model.mode", 'model.selected, model["mode"]'])(
+    "skips an effect that preserves every watched own field (%s)",
+    (dependency) => {
+      expect(
+        checkRecordFieldDependency({ ...multipleFields, dependency }).diagnostics,
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    { update: "previous => ({ ...previous, mode: source })" },
+    { dependency: "model.selected, model", result: "model.count" },
+    { initial: '{ selected: "start", get mode() { return notify(); }, count: 0 }' },
+    { setup: "useEffect(() => setModel(previous => ({ ...previous, mode: source })), [source]);" },
+    { setup: `eval('model.mode = model.count ? "grid" : "compact"');` },
+  ])("keeps the warning when a second dependency can change (%j)", (options) => {
+    expect(checkRecordFieldDependency({ ...multipleFields, ...options }).diagnostics).toHaveLength(
+      1,
+    );
+  });
+
+  it("keeps an edge from another writer that changes the dependency", () => {
+    const result = checkRecordFieldDependency({
+      setup: "useEffect(() => setModel({ selected: source, count: 0 }), [source]);",
+    });
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    { dependency: "model" },
+    { dependency: "model.count" },
+    { dependency: "model.selected, model" },
+    { initial: "{ get selected() { return notify(); }, count: 0 }" },
+    { initial: '{ ...defaults, selected: "start" }' },
+    { initial: "{ count: 0 }" },
+    { setup: "notify(model);" },
+    { setup: "eval(source);" },
+    {
+      moduleCode: "declare const sourceCount: number;",
+      setup:
+        "Object.defineProperty(globalThis, 'sourceCount', { get() { setModel({ selected: source, count: 0 }); return 0; } });",
+      update: "previous => ({ ...previous, count: sourceCount })",
+    },
+    { setup: "notify(setModel);" },
+    { setup: "model.selected = source;" },
+    { setup: "model.reconfigure();" },
+    { setup: "model.reconfigure`options`;" },
+    { setup: "const reset = () => setModel(defaults);" },
+    { update: "previous => ({ ...previous, ...defaults })" },
+    { update: "previous => ({ ...previous, [source]: 1 })" },
+    { update: "previous => ({ ...previous, count: notify(previous) })" },
+    {
+      setup: "const reset = () => setModel({ selected: source, count: 0 });",
+      update: "previous => ({ ...previous, count: reset() })",
+    },
+    {
+      setup:
+        "const bridge = { get value() { setModel({ selected: source, count: 0 }); return 0; } };",
+      writerPrelude: "void bridge.value;",
+    },
+    {
+      setup: "const reset = () => setModel({ selected: source, count: 0 });",
+      writerParameters: "_unused = reset()",
+    },
+    { update: "previous => ({ ...previous, selected: source })" },
+  ])("keeps the warning when the field is not proven stable (%j)", (options) => {
+    expect(checkRecordFieldDependency(options).diagnostics).toHaveLength(1);
   });
 });

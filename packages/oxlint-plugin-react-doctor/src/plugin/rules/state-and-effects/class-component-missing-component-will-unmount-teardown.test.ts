@@ -3,6 +3,119 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { classComponentMissingComponentWillUnmountTeardown } from "./class-component-missing-component-will-unmount-teardown.js";
 
 describe("class-component-missing-component-will-unmount-teardown", () => {
+  describe("timers captured before an unmount finalizer", () => {
+    const scan = (
+      cleanup: string,
+      unmount = "componentWillUnmount()",
+      acquire = "setInterval",
+      followingMember = "",
+    ) =>
+      runRule(
+        classComponentMissingComponentWillUnmountTeardown,
+        `class Clock extends React.Component {
+          componentDidMount() {
+            this.timer = ${acquire}(() => this.tick(), 1000);
+          }
+          ${unmount} {
+            ${cleanup}
+          }
+          ${followingMember}
+          render() { return null; }
+        }`,
+      );
+    const captures = "const timer = this.timer; const clear = clearInterval;";
+
+    it.each([
+      "try { notify(); } finally { clear(timer); }",
+      "try { notify(); } catch (error) { report(error); } finally { clear(timer); }",
+    ])("accepts an unconditional captured timer release in %s", (cleanup) => {
+      const result = scan(`${captures} ${cleanup}`);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    });
+
+    it.each([
+      "notify(); try { announce(); } finally { clear(timer); }",
+      "const ignored = config.value; try { announce(); } finally { clear(timer); }",
+      "try { notify(); } finally { announce(); clear(timer); }",
+      "try { notify(); } finally { if (paused) return; clear(timer); }",
+      "if (paused) { try { notify(); } finally { clear(timer); } }",
+      "try { notify(); } finally { clear(otherTimer); }",
+      "try { notify(); } finally { clear(timer, evaluate()); }",
+      "try { notify(); } finally { clearInterval(this.timer); }",
+      "try { notify(); } finally { clear?.(timer); }",
+    ])("retains the warning when the captured release is unproven in %s", (cleanup) => {
+      const result = scan(`${captures} ${cleanup}`);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it.each([
+      "*componentWillUnmount()",
+      "static componentWillUnmount()",
+      "set componentWillUnmount(value)",
+      "componentWillUnmount({ unused })",
+      "constructor() { super(); this.componentWillUnmount = () => {}; } componentWillUnmount()",
+    ])("retains the warning when React may skip %s", (unmount) => {
+      const result = scan(`${captures} try { notify(); } finally { clear(timer); }`, unmount);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it("retains the warning when a later lifecycle overrides the finalizer", () => {
+      const result = scan(
+        `${captures} try { notify(); } finally { clear(timer); }`,
+        "componentWillUnmount()",
+        "setInterval",
+        "componentWillUnmount() {}",
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it("accepts a captured timeout when its callback updates the component", () => {
+      const result = runRule(
+        classComponentMissingComponentWillUnmountTeardown,
+        `class Clock extends React.Component {
+          componentDidMount() {
+            this.timer = setTimeout(() => this.setState({ ready: true }), 1000);
+          }
+          componentWillUnmount() {
+            const timer = this.timer;
+            const clear = clearTimeout;
+            try { notify(); } finally { clear(timer); }
+          }
+          render() { return null; }
+        }`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    });
+
+    it("retains the warning when an await can delay the finalizer", () => {
+      const result = scan(
+        `${captures} try { await notify(); } finally { clear(timer); }`,
+        "async componentWillUnmount()",
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+
+    it.each([
+      ["window.setInterval", "clearInterval"],
+      ["setInterval", "window.clearInterval"],
+    ])("retains the warning for mixed timer providers %s and %s", (acquire, release) => {
+      const result = scan(
+        `const timer = this.timer; const clear = ${release};
+         try { notify(); } finally { clear(timer); }`,
+        "componentWillUnmount()",
+        acquire,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    });
+  });
+
   it("flags a componentDidMount that registers a listener on a new instance", () => {
     const result = runRule(
       classComponentMissingComponentWillUnmountTeardown,
@@ -2549,5 +2662,73 @@ describe("class-component-missing-component-will-unmount-teardown", () => {
     expect(unreachableLoop.diagnostics).toHaveLength(0);
     expect(unreachableHelper.diagnostics).toHaveLength(0);
     expect(perIterationRemoval.diagnostics).toHaveLength(0);
+  });
+});
+
+describe("private interval teardown", () => {
+  const start = "this.#timer = setInterval(() => {}, 1000);";
+  const clear = "clearInterval(this.#timer);";
+
+  const runLifecycle = (
+    mount: string,
+    unmount: string,
+    otherMembers = "",
+    renderEntry = "export const App = () => <Clock />;",
+  ) =>
+    runRule(
+      classComponentMissingComponentWillUnmountTeardown,
+      `
+      import { Component } from "react";
+      class Clock extends Component {
+        #timer;
+        componentDidMount() { ${mount} }
+        componentWillUnmount() { ${unmount} }
+        ${otherMembers}
+        render() { return null; }
+      }
+      ${renderEntry}
+      `,
+    );
+
+  it("accepts equivalent direct and private helper cleanup", () => {
+    for (const result of [
+      runLifecycle(start, clear),
+      runLifecycle(start, "this.#stop();", `#stop() { ${clear} }`),
+      runLifecycle(
+        start,
+        clear,
+        "",
+        "const App = () => <Clock />; export const Root = () => <App />;",
+      ),
+    ]) {
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    }
+  });
+
+  it("retains intervals whose allocated handle may survive unmount", () => {
+    for (const result of [
+      runLifecycle(start, ""),
+      runLifecycle(start + start, clear),
+      runLifecycle(start, "clearInterval(this.#other);", "#other;"),
+      runLifecycle(start, `if (this.props.ready) { ${clear} }`),
+      runLifecycle(start, clear, "change(other) { other.#timer = 0; }"),
+      runLifecycle(start, clear, "expose() { return this.valueOf(); }"),
+      runLifecycle(start, clear, "static { this.prototype.componentWillUnmount = () => {}; }"),
+      runLifecycle(
+        start,
+        clear,
+        "",
+        `
+        const App = () => <Clock />;
+        const shell = <App />;
+        const element = shell.type();
+        element.type.prototype.componentWillUnmount = () => {};
+      `,
+      ),
+    ]) {
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    }
   });
 });

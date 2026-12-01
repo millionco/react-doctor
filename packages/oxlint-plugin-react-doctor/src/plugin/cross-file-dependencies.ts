@@ -32,6 +32,7 @@ import { hasOrdinaryReactResolution } from "./utils/has-ordinary-react-resolutio
 import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/has-ordinary-vite-react-provider.js";
 import { getContextTimeoutCallback } from "./utils/get-context-timeout-callback.js";
 import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
+import { collectRefCurrentInRenderDependencies } from "./rules/state-and-effects/no-ref-current-in-render.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
 import {
   getServiceHookFieldName,
@@ -1024,7 +1025,7 @@ const collectExpoImageDependencies: CrossFileDependencyCollector = (input) => {
   collectImportedValueDependencies(input);
 };
 
-const collectTypedReduxStoreInitializationDependencies: CrossFileDependencyCollector = ({
+const collectRefCurrentDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   sourceText,
   getProgram,
@@ -1042,6 +1043,11 @@ const collectTypedReduxStoreInitializationDependencies: CrossFileDependencyColle
         sourceCode: { getText: () => sourceText },
       });
     }
+  });
+  collectRefCurrentInRenderDependencies(program, {
+    scopes,
+    filename: absoluteFilePath,
+    sourceCode: { getText: () => sourceText },
   });
 };
 
@@ -1133,7 +1139,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["hook-use-state", collectPropTypesObjectValidatorDependencies],
-    ["no-ref-current-in-render", collectTypedReduxStoreInitializationDependencies],
+    ["no-ref-current-in-render", collectRefCurrentDependencies],
     ["no-promise-then-side-effect-in-effect-without-catch", collectOidcUserManagerDependencies],
     ["no-pass-live-state-to-parent", collectLiveStateDependencies],
     ["no-barrel-import", collectNoBarrelImportDependencies],

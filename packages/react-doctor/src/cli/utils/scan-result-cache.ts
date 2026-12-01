@@ -1,3 +1,7 @@
+import {
+  createServiceHookClosureSnapshot,
+  isCurrentServiceHookClosureSnapshot,
+} from "./service-hook-closure-snapshot.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -624,7 +628,9 @@ export const createScanResultCache = (
       return computeObserverProviderFingerprint(entry.observerProviderDirectories) ===
         entry.observerProviderFingerprint &&
         payload.jsxRuntimeConfigSnapshot &&
-        isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot)
+        isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot) &&
+        payload.serviceHookClosureSnapshot &&
+        isCurrentServiceHookClosureSnapshot(payload.serviceHookClosureSnapshot)
         ? payload
         : null;
     },
@@ -651,6 +657,11 @@ export const createScanResultCache = (
         (payload.analyzedFiles ?? payload.scannedFilePaths).some(canContainJsx)
       )
         return;
+      const serviceHookClosureSnapshot = createServiceHookClosureSnapshot(
+        projectDirectory,
+        payload.analyzedFiles ?? payload.scannedFilePaths,
+      );
+      if (serviceHookClosureSnapshot === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
@@ -663,6 +674,7 @@ export const createScanResultCache = (
           ...payload,
           manifestContentHash: resolveManifestContentHash(projectDirectory),
           jsxRuntimeConfigSnapshot: jsxRuntimeConfigSnapshot ?? [],
+          serviceHookClosureSnapshot,
         },
       });
       persist();

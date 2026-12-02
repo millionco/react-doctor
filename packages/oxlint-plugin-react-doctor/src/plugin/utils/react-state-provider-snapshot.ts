@@ -9,7 +9,9 @@ import {
 } from "./has-alternate-installed-react-provider.js";
 import { hasConfiguredJsxRuntime } from "./has-configured-jsx-runtime.js";
 import {
+  hasConfiguredReactHookOverride,
   hasConfiguredReactImportOverride,
+  mayUseClosedFluentClassCleanup,
   mayUseClosedContextualCollectionCleanup,
 } from "./has-configured-react-import-override.js";
 import { resetManifestCaches } from "./read-nearest-package-manifest.js";
@@ -21,6 +23,7 @@ import {
 } from "./resolve-tsconfig-alias.js";
 import type { RuleContext } from "./rule-context.js";
 
+export const FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING = "fluentClassProviderStockFiles";
 export const REACT_STATE_PROVIDER_STOCK_FILES_SETTING = "reactStateProviderStockFiles";
 export const REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING = "reactStateJsxRuntimeStockFiles";
 export const STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING = "stencilClassicJsxSnapshotFiles";
@@ -29,7 +32,8 @@ export const REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING =
 
 export interface ReactStateProviderDecision {
   readonly filename: string;
-  readonly stock: boolean;
+  readonly stock?: boolean;
+  readonly fluentClassStock?: boolean;
   readonly jsxDialect?: SelectedReactJsxDialect;
 }
 
@@ -40,6 +44,7 @@ export interface ReactStateProviderScope {
   readonly omittedRuntimeConfigs?: ReadonlySet<string>;
   readonly selectedJsxCompilerConfigs?: SelectedJsxCompilerConfigs;
   readonly stencilClassicJsxFiles?: ReadonlySet<string>;
+  readonly hasUnprojectedFluentClassProviderConfig?: boolean;
 }
 
 const hasStockReactProvider = (
@@ -54,6 +59,20 @@ const hasStockReactProvider = (
     scope?.omittedRuntimeConfigs,
     verifiedCompilerConfigs,
   ) && !hasAlternateInstalledReactProvider(filename, "react", scope?.rootDirectory);
+
+export const resolveStockFluentClassReactProvider = (
+  filename: string | undefined,
+  scope?: ReactStateProviderScope,
+): boolean =>
+  !scope?.hasUnprojectedFluentClassProviderConfig &&
+  !hasConfiguredReactHookOverride(filename, scope?.rootDirectory, scope?.omittedRuntimeConfigs) &&
+  !hasAlternateInstalledReactProvider(
+    filename,
+    "react",
+    scope?.rootDirectory,
+    scope?.omittedRuntimeConfigs,
+    true,
+  );
 
 export const mayUseFixedLiteralJsxReduction = (source: string): boolean =>
   source.includes("<") && source.includes("reduce") && source.includes("push");
@@ -144,7 +163,8 @@ export const getReactProviderMaterializationKind = (
   ) {
     return "react";
   }
-  if (!mayUseClosedContextualCollectionCleanup(source)) return null;
+  if (!mayUseClosedContextualCollectionCleanup(source) && !mayUseClosedFluentClassCleanup(source))
+    return null;
   return imports === undefined ||
     imports.some(
       ({ moduleRequest, entries }) =>
@@ -193,9 +213,13 @@ export const captureReactStateProviderSnapshot = (
     if (!/\.(?:[cm]?[jt]sx?|astro|html|svelte|vue)$/i.test(filename)) continue;
     try {
       const source = fs.readFileSync(filename, "utf8");
+      const fluentClass = mayUseClosedFluentClassCleanup(source)
+        ? { fluentClassStock: resolveStockFluentClassReactProvider(filename, scope) }
+        : {};
       if (mayUseReactStateProvider(source)) {
         decisions.push({
           filename,
+          ...fluentClass,
           stock: hasStockReactProvider(filename, scope),
           jsxDialect:
             mayUseCallbackRefReactStateProvider(source) || mayUseFixedLiteralJsxReduction(source)
@@ -206,7 +230,9 @@ export const captureReactStateProviderSnapshot = (
         mayUseIdentityUpdaterReactProvider(source) ||
         mayUseMemoRefGetterProvider(source)
       ) {
-        decisions.push({ filename, stock: hasStockReactProvider(filename, scope) });
+        decisions.push({ filename, ...fluentClass, stock: hasStockReactProvider(filename, scope) });
+      } else if (fluentClass.fluentClassStock !== undefined) {
+        decisions.push({ filename, ...fluentClass });
       }
     } catch {
       // Keep the existing warning if an importer cannot be read.
@@ -220,10 +246,11 @@ export const isCurrentReactStateProviderSnapshot = (
   snapshot: ReactStateProviderSnapshot,
 ): boolean => {
   resetManifestCaches();
-  return snapshot.every(({ filename, stock, jsxDialect }) => {
-    const currentStock = hasStockReactProvider(filename);
+  return snapshot.every(({ filename, stock, jsxDialect, fluentClassStock }) => {
     return (
-      currentStock === stock &&
+      (stock === undefined || hasStockReactProvider(filename) === stock) &&
+      (fluentClassStock === undefined ||
+        resolveStockFluentClassReactProvider(filename) === fluentClassStock) &&
       (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect)
     );
   });
@@ -250,6 +277,13 @@ const matchesConfiguredStockFile = (
   }
   return stockFileSet.has(path.normalize(context.filename));
 };
+
+export const hasStockFluentClassReactProvider = (context: RuleContext): boolean =>
+  matchesConfiguredStockFile(
+    context,
+    FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
+    resolveStockFluentClassReactProvider,
+  );
 
 export const hasStockReactStateProvider = (context: RuleContext): boolean =>
   matchesConfiguredStockFile(

@@ -26,6 +26,7 @@ import { shouldEnableRuleByDefaultStatus } from "../../utils/should-enable-rule-
 import type { UnpluginAutoImportGlobalScope } from "./collect-unplugin-auto-import-global-scopes.js";
 
 import {
+  FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
   REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
   REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
   REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
@@ -50,6 +51,7 @@ export interface OxlintConfigOptions {
   projectIndexModuleSources?: ReadonlyArray<string>;
   jsxRuntimeStockDirectories?: ReadonlyArray<string>;
   stockReactStateProviderFiles?: ReadonlyArray<string>;
+  stockFluentClassProviderFiles?: ReadonlyArray<string>;
   stockReactStateJsxRuntimeFiles?: ReadonlyArray<string>;
   stockReactStateJsxRuntimeClassicFiles?: ReadonlyArray<string>;
   stencilClassicJsxFiles?: ReadonlyArray<string>;
@@ -172,6 +174,7 @@ export const createOxlintConfig = ({
   projectIndexModuleSources,
   jsxRuntimeStockDirectories,
   stockReactStateProviderFiles,
+  stockFluentClassProviderFiles,
   stockReactStateJsxRuntimeFiles,
   stockReactStateJsxRuntimeClassicFiles,
   stencilClassicJsxFiles,
@@ -417,6 +420,9 @@ export const createOxlintConfig = ({
         ...(onlyExportComponents !== undefined ? { onlyExportComponents } : {}),
         ...(stockReactStateProviderFiles !== undefined && ruleSelection !== "cacheable"
           ? { [REACT_STATE_PROVIDER_STOCK_FILES_SETTING]: [...stockReactStateProviderFiles] }
+          : {}),
+        ...(stockFluentClassProviderFiles !== undefined && ruleSelection !== "cacheable"
+          ? { [FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING]: [...stockFluentClassProviderFiles] }
           : {}),
         ...(stockReactStateJsxRuntimeFiles !== undefined && ruleSelection !== "cacheable"
           ? { [REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING]: [...stockReactStateJsxRuntimeFiles] }

@@ -247,6 +247,7 @@ export const hasConfiguredReactImportOverrideAbove = (
   directory: string,
   omittedRuntimeConfigs?: ReadonlySet<string>,
   source = "react",
+  checkTestProviders = false,
 ): boolean => {
   try {
     const lexicalRoot = path.resolve(directory);
@@ -261,6 +262,9 @@ export const hasConfiguredReactImportOverrideAbove = (
           source,
           undefined,
           omittedRuntimeConfigs,
+          undefined,
+          false,
+          checkTestProviders,
         )
       );
     });
@@ -305,16 +309,27 @@ export const mayUseConciseObserverCleanup = (sourceText: string): boolean =>
   (sourceText.includes("MutationObserver") && sourceText.includes("ResizeObserver")) ||
   /\\u(?:\{|[0-9a-f])/iu.test(sourceText);
 
+export const mayUseClosedFluentClassCleanup = (sourceText: string): boolean =>
+  sourceText.includes("class") &&
+  sourceText.includes("new") &&
+  ((sourceText.includes("Map") && sourceText.includes("destroy")) || sourceText.includes("\\u"));
+
 export const mayUseClosedLocalWatchCleanup = (sourceText: string): boolean =>
   (sourceText.includes("watch") && sourceText.includes("class")) || sourceText.includes("\\");
 
-export const hasConfiguredReactHookOverride = (filename: string | undefined): boolean => {
+export const hasConfiguredReactHookOverride = (
+  filename: string | undefined,
+  configurationRoot?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
+): boolean => {
   if (!filename || !path.isAbsolute(filename)) return false;
+  const directory = path.dirname(filename);
+  if (configurationRoot && !isPathInside(directory, configurationRoot)) return true;
   return hasConfiguredReactImportOverrideInDirectory(
-    path.dirname(filename),
+    directory,
     "react",
-    undefined,
-    undefined,
+    configurationRoot,
+    omittedRuntimeConfigs,
     undefined,
     false,
     true,

@@ -596,6 +596,13 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       return [...filenames].sort();
     };
     const stockReactStateProviderFiles = stockProviderLintFiles(stockReactStateProviders);
+    const stockFluentClassProviderFiles = stockProviderLintFiles(
+      new Set(
+        reactStateProviderSnapshot
+          .filter(({ fluentClassStock }) => fluentClassStock)
+          .map(({ filename }) => filename),
+      ),
+    );
     const stockReactStateJsxRuntimeFiles = stockProviderLintFiles(
       stockJsxRuntimeFiles("automatic"),
     );
@@ -659,6 +666,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         projectIndexModuleSources,
         jsxRuntimeStockDirectories,
         stockReactStateProviderFiles,
+        stockFluentClassProviderFiles,
         stockReactStateJsxRuntimeFiles,
         stockReactStateJsxRuntimeClassicFiles,
         stencilClassicJsxFiles,

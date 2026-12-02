@@ -22,6 +22,7 @@ import {
   recordRealpathProbe,
 } from "./cross-file-probe-recorder.js";
 import {
+  hasConfiguredReactHookOverride,
   hasConfiguredReactImportOverride,
   hasConfiguredReactImportOverrideAbove,
 } from "./has-configured-react-import-override.js";
@@ -243,6 +244,7 @@ export const hasAlternateInstalledReactProvider = (
   packageName: "react" | "react-dom" = "react",
   configurationRoot?: string,
   omittedRuntimeConfigs?: ReadonlySet<string>,
+  includeTestProviders = false,
 ): boolean => {
   if (!filename || !path.isAbsolute(filename)) return true;
   try {
@@ -260,12 +262,19 @@ export const hasAlternateInstalledReactProvider = (
     }
     const source = packageName === "react-dom" ? "react-dom/client" : "react";
     return (
+      (includeTestProviders &&
+        hasConfiguredReactHookOverride(
+          physicalFilename,
+          physicalConfigurationRoot,
+          omittedRuntimeConfigs,
+        )) ||
       hasConfiguredReactImportOverride(
         physicalFilename,
         source,
         physicalConfigurationRoot,
         omittedRuntimeConfigs,
-      ) || hasAlternateProviderNear(physicalFilename, packageName, physicalConfigurationRoot)
+      ) ||
+      hasAlternateProviderNear(physicalFilename, packageName, physicalConfigurationRoot)
     );
   } catch {
     return true;

@@ -53,6 +53,7 @@ export {
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
   captureReactStateProviderSnapshot,
+  FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
   hasNamedMemoRefGetterImports,
   mayUseMemoRefGetterProvider,
   isCurrentReactStateProviderSnapshot,
@@ -102,6 +103,7 @@ export {
   collectCrossFileDependencyProbes,
 } from "./plugin/cross-file-dependencies.js";
 export {
+  mayUseClosedFluentClassCleanup,
   mayUseClosedSetCleanup,
   mayUseReturnedMemoListenerCleanup,
 } from "./plugin/utils/has-configured-react-import-override.js";

@@ -1,5 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME } from "oxlint-plugin-react-doctor/core";
+import {
+  captureReactStateProviderSnapshot,
+  UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
+} from "oxlint-plugin-react-doctor/core";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -185,6 +188,68 @@ describe("materializeSourceTree", () => {
         fs.existsSync(path.join(tempDirectory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME)),
       ).toBe(expectsUnverified);
       expect(fs.existsSync(path.join(tempDirectory, "vite.config.mjs"))).toBe(false);
+    },
+  );
+
+  it.each(["missing", "inherited", "head-only"] as const)(
+    "qualifies a private fluent class with a %s ancestor test provider config",
+    async (configRole) => {
+      const project = path.join(directory, "packages", "app");
+      const manifest = '{"name":"app","dependencies":{"react":"19"}}';
+      const config = path.join(directory, "vitest.workspace.json");
+      const configContents = '["./test-project.mts"]';
+      const fluentClassSource = `
+import { useEffect } from "react";
+class Registry {
+  listeners = new Map();
+  on(name, listener) { this.listeners.set(name, listener); return this; }
+  destroy() { this.listeners.clear(); }
+}
+export function useRegistry() {
+  useEffect(() => {
+    const listeners = new Registry().on("show", () => {}).on("hide", () => {});
+    return () => listeners.destroy();
+  }, []);
+}
+`;
+      fs.mkdirSync(path.join(project, "src"), { recursive: true });
+      fs.mkdirSync(path.join(directory, ".git"));
+      fs.writeFileSync(path.join(project, "package.json"), manifest);
+      if (configRole !== "missing") fs.writeFileSync(config, configContents);
+      const files = ["src/Registry.ts", "src/Other.ts"];
+      const tree = await Effect.runPromise(
+        materializeSourceTree({
+          directory: project,
+          files,
+          tempDirectory,
+          readContent: (file) =>
+            Effect.succeed(
+              file === files[0] ? fluentClassSource : 'import { useState } from "react";',
+            ),
+          readSnapshotConfig: () =>
+            Effect.succeed({
+              configs: new Map([["package.json", manifest]]),
+              headOnlyRuntimeConfigs:
+                configRole === "head-only" ? new Map([[config, configContents]]) : undefined,
+            }),
+        }),
+      );
+      const decisions = captureReactStateProviderSnapshot(
+        tempDirectory,
+        files,
+        tree.reactStateProviderScope,
+      );
+      expect(decisions.find((decision) => decision.filename.endsWith("Registry.ts"))).toMatchObject(
+        {
+          fluentClassStock: configRole !== "inherited",
+        },
+      );
+      expect(decisions.find((decision) => decision.filename.endsWith("Other.ts"))).toMatchObject({
+        stock: true,
+      });
+      expect(
+        fs.existsSync(path.join(tempDirectory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME)),
+      ).toBe(false);
     },
   );
 

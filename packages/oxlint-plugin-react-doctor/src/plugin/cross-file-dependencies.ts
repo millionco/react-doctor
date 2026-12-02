@@ -534,11 +534,9 @@ const collectPropChangeStateDependencies: CrossFileDependencyCollector = (input)
   });
 };
 
-const collectImportedHookDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  getProgram,
-  markUncacheable,
-}) => {
+const collectImportedHookDependencies: CrossFileDependencyCollector = (input) => {
+  const { absoluteFilePath, getProgram, markUncacheable } = input;
+  collectParentSnapshotProviderDependencies(input);
   if (normalizeFilename(absoluteFilePath).endsWith("/browser.api.js")) {
     readNearestPackageManifest(absoluteFilePath);
   }

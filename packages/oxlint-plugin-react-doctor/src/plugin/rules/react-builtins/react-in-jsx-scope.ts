@@ -14,6 +14,7 @@ import { hasAutomaticClassicRemixJsx } from "../../utils/has-automatic-classic-r
 import { hasAutomaticElectronRendererJsx } from "../../utils/has-automatic-electron-renderer-jsx.js";
 import { hasAutomaticStockCraJsx } from "../../utils/has-automatic-stock-cra-jsx.js";
 import { hasAutomaticStockKktJsx } from "../../utils/has-automatic-stock-kkt-jsx.js";
+import { hasStockCraRawTextModule } from "../../utils/has-stock-cra-raw-text-module.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { usesConfiguredAutomaticJsxRuntime } from "../../utils/uses-configured-automatic-jsx-runtime.js";
 import { isJsxFactoryBound } from "../../utils/is-jsx-factory-bound.js";
@@ -96,6 +97,8 @@ export const reactInJsxScope = defineRule({
   recommendation:
     "Check your JSX transform and direct `React` references before adding an import. Leave this rule disabled when your build already handles them.",
   create: (context) => {
+    let rawTextModule: boolean | undefined;
+    const isRawTextModule = () => (rawTextModule ??= hasStockCraRawTextModule(context));
     let automaticJsx: boolean | undefined;
     const usesAutomaticJsx = () =>
       (automaticJsx ??=
@@ -113,9 +116,10 @@ export const reactInJsxScope = defineRule({
       JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
         if (hasReactBinding(node, context.scopes)) return;
         if (
-          !jsxTagEvaluatesReact(node.name) &&
-          (usesAutomaticJsx() ||
-            (factoryPragmas && isJsxFactoryBound(node, factoryPragmas.elementFactory, context)))
+          isRawTextModule() ||
+          (!jsxTagEvaluatesReact(node.name) &&
+            (usesAutomaticJsx() ||
+              (factoryPragmas && isJsxFactoryBound(node, factoryPragmas.elementFactory, context))))
         )
           return;
         context.report({ node: node.name, message: MESSAGE });
@@ -124,6 +128,7 @@ export const reactInJsxScope = defineRule({
         if (
           hasReactBinding(node, context.scopes) ||
           usesAutomaticJsx() ||
+          isRawTextModule() ||
           (factoryPragmas &&
             isJsxFactoryBound(node, factoryPragmas.elementFactory, context) &&
             isJsxFactoryBound(node, factoryPragmas.fragmentFactory, context))

@@ -30,13 +30,19 @@ const isPhysicalDirectory = (directory: string): boolean =>
 const readEntries = (
   directory: string,
   workspaceLinks?: ReadonlySet<string>,
+  runtimeLinks?: ReadonlyMap<string, string>,
 ): FilesystemEntry[] | null => {
   recordDirectoryProbe(directory);
   const entries: FilesystemEntry[] = [];
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
-    if (workspaceLinks?.has(file)) {
-      if (!entry.isSymbolicLink()) return null;
+    const expectedTarget = runtimeLinks?.get(file);
+    if (workspaceLinks?.has(file) || expectedTarget !== undefined) {
+      if (
+        !entry.isSymbolicLink() ||
+        (expectedTarget !== undefined && fs.realpathSync(file) !== expectedTarget)
+      )
+        return null;
       continue;
     }
     if (!entry.isDirectory() && !entry.isFile()) return null;
@@ -48,8 +54,9 @@ const readEntries = (
 const listPackageDirectories = (
   nodeModules: string,
   workspaceLinks?: ReadonlySet<string>,
+  runtimeLinks?: ReadonlyMap<string, string>,
 ): string[] | null => {
-  const entries = readEntries(nodeModules, workspaceLinks);
+  const entries = readEntries(nodeModules, workspaceLinks, runtimeLinks);
   if (!entries) return null;
   const packages: string[] = [];
   for (const [filename, directory] of entries) {
@@ -104,6 +111,7 @@ const readPackageContents = (
 export const verifyStockNpmCompilerSnapshot = (
   root: string,
   expected: StockNpmCompilerSnapshot,
+  runtimeLinks?: ReadonlyMap<string, string>,
 ): boolean => {
   const moduleRoot = path.join(root, "node_modules");
   if (!isPhysicalDirectory(moduleRoot) || path.sep !== "/") return false;
@@ -127,6 +135,7 @@ export const verifyStockNpmCompilerSnapshot = (
     const directories = listPackageDirectories(
       directory,
       directory === moduleRoot && layout ? layout.links : undefined,
+      runtimeLinks,
     );
     if (!directories) return false;
     for (const directory of directories) {

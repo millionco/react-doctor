@@ -24,6 +24,7 @@ import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
 import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
+import { getStableImportedHookMemberKeys } from "../../utils/get-stable-imported-hook-member-keys.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-path.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
@@ -1007,6 +1008,10 @@ const collectCaptureDepKeys = (
         scopes,
       )
     ) {
+      continue;
+    }
+    if (getStableImportedHookMemberKeys({ symbol, scopes, filename })?.has(depKey)) {
+      stableCapturedNames.add(depKey);
       continue;
     }
     if (

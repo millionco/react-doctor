@@ -1,0 +1,8 @@
+{
+  "name": "imported-setter-hook-members-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "19.2.0"
+  }
+}

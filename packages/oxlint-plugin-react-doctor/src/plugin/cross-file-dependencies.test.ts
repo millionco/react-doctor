@@ -1790,3 +1790,35 @@ it("records the React provider inputs for a memoized paired listener without a r
   );
   expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
 });
+
+it("records React configuration for private mapped timer cleanup", () => {
+  writeFixtureFile("package.json", JSON.stringify({ dependencies: { react: "19.2.7" } }));
+  const entry = writeFixtureFile(
+    "src/use-timeout-batch.ts",
+    `
+    import { useEffect } from "react";
+
+    export function useTimeoutBatch(paused: boolean) {
+      let lastDelay = 0;
+      useEffect(() => {
+        if (paused) return;
+        const handles = [0, 40, 65].map((delay) => {
+          if (delay === 0) return;
+          return setTimeout(() => { lastDelay = delay; }, delay);
+        });
+        return () => {
+          handles.forEach((handle) => handle && clearTimeout(handle));
+        };
+      }, [paused]);
+      return lastDelay;
+    }
+  `,
+  );
+  const configFile = fixturePath("src/tsconfig.json");
+  expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
+  writeFixtureFile(
+    "src/tsconfig.json",
+    JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+  );
+  expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
+});

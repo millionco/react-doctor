@@ -367,3 +367,11 @@ export const mayUseQualifiedSharedWindowTimeoutCleanup = (sourceText: string): b
     sourceText.includes("createRoot") &&
     sourceText.includes("useState")) ||
     sourceText.includes("\\"));
+
+export const mayUsePrivateMappedTimeoutCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("useEffect") &&
+    sourceText.includes("setTimeout") &&
+    sourceText.includes("clearTimeout") &&
+    sourceText.includes("map") &&
+    sourceText.includes("forEach")) ||
+  sourceText.includes("\\");

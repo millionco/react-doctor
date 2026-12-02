@@ -518,9 +518,12 @@ const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean
 const mayUseProjectJsxRuntimeProof = (input: ScanResultCacheKeyInput): boolean => {
   if (
     !input.options.lint ||
-    !["electron.vite.config.mjs", "remix.config.js", "node_modules/react-scripts"].some(
-      (filename) => fs.existsSync(path.join(input.projectDirectory, filename)),
-    )
+    ![
+      "electron.vite.config.mjs",
+      "remix.config.js",
+      "node_modules/react-scripts",
+      ".kktrc.ts",
+    ].some((filename) => fs.existsSync(path.join(input.projectDirectory, filename)))
   ) {
     return false;
   }

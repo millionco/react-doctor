@@ -336,6 +336,22 @@ describe("scan result cache", () => {
     ).toBeNull();
   });
 
+  it("bypasses whole-scan replay for KKT compiler reads with JSX scope enabled", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "kkt-jsx-scope-cache", {
+      files: { "src/App.tsx": "export const App = () => <main />;" },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true, adoptExistingLintConfig: false });
+    const key = () =>
+      cacheKey(projectDirectory, options, VERSION, null, createScanResultCacheInvocationState(), {
+        rules: { "react-doctor/react-in-jsx-scope": "warn" },
+      });
+    expect(await key()).not.toBeNull();
+    fs.writeFileSync(path.join(projectDirectory, ".kktrc.ts"), "export default {};");
+    expect(await key()).toBeNull();
+    expect(await cacheKey(projectDirectory, options)).not.toBeNull();
+  });
+
   it("bypasses replay when Electron can adopt external lint rules", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "electron-adopted-lint", {
       files: {

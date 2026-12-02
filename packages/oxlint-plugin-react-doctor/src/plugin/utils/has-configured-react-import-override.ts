@@ -375,3 +375,7 @@ export const mayUsePrivateMappedTimeoutCleanup = (sourceText: string): boolean =
     sourceText.includes("map") &&
     sourceText.includes("forEach")) ||
   sourceText.includes("\\");
+
+export const mayUseTokenizedStringDependency = (sourceText: string): boolean =>
+  (sourceText.includes("useMemo") && sourceText.includes("split") && sourceText.includes("Set")) ||
+  sourceText.includes("\\");

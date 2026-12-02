@@ -9,6 +9,7 @@ import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isDirectNumericStateAccumulation } from "./utils/is-direct-numeric-state-accumulation.js";
 import { isCachedAsyncResultIdentityStamp } from "./utils/is-cached-async-result-identity-stamp.js";
 import { hasNativeResizeStateWriter } from "./utils/has-native-resize-state-writer.js";
+import { isObservedCommittedStateSnapshot } from "./utils/is-observed-committed-state-snapshot.js";
 import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-repair.js";
 import { hasUserInputSetterWriter } from "./utils/has-user-input-setter-writer.js";
 import { isMatchedSdkStateSnapshot } from "./utils/is-matched-sdk-state-snapshot.js";
@@ -45,7 +46,8 @@ export const noDerivedStateEffect = defineRule({
             nativeEventWitnessOnly: true,
           }) &&
           !hasNativeResizeStateWriter(fact.stateDeclarator, node, fact.callExpression, context) &&
-          !isMatchedSdkStateSnapshot({ context, effectCall: node, fact }),
+          !isMatchedSdkStateSnapshot({ context, effectCall: node, fact }) &&
+          !isObservedCommittedStateSnapshot(node, fact.callExpression, context.scopes),
       );
       if (!derivedWrite) return;
       context.report({

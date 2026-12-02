@@ -135,6 +135,11 @@ export const createCrossFileClosureSnapshot = (
       ) {
         ruleIds.push("no-derived-state");
       }
+      if (
+        sourceText.includes("\\u") ||
+        (sourceText.includes("useState") && sourceText.includes("useRef"))
+      )
+        ruleIds.push("no-adjust-state-on-prop-change");
       if (ruleIds.length === 0) continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,

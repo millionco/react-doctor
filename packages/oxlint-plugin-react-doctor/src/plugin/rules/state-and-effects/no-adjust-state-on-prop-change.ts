@@ -1,6 +1,8 @@
 import { isPrivateStorageInitializationWrite } from "./utils/is-private-storage-initialization-write.js";
 import { isOwnedControllerRecordReset } from "./utils/is-owned-controller-record-reset.js";
 import { isPrivateInitializationLatchWrite } from "./utils/is-private-initialization-latch-write.js";
+import { shouldUseCuratedPortBehavior } from "../../utils/should-use-curated-port-behavior.js";
+import { isOmittedPrivateNullStateIdentityWrite } from "./utils/is-omitted-private-null-state-identity-write.js";
 import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
 import { hasRootKeyedEffectDependency } from "./utils/has-root-keyed-effect-dependency.js";
 import { isDirectLiteralStateReset } from "./utils/is-direct-literal-state-reset.js";
@@ -436,6 +438,8 @@ export const noAdjustStateOnPropChange = defineRule({
               (isPrivateInitializationLatchWrite(fact.callExpression, context) ||
                 isOwnedControllerRecordReset(fact.callExpression, context))) ||
             isPrivateStorageInitializationWrite(fact.writeSite, context) ||
+            (shouldUseCuratedPortBehavior(context.settings) &&
+              isOmittedPrivateNullStateIdentityWrite(fact.writeSite.node, context)) ||
             isOwnedRequestMapReset(fact.writeSite, context) ||
             isClosedDomQueryAccumulatorWrite(node.arguments[0], fact.writeSite, context.scopes) ||
             isPortalMountStateWrite(fact.writeSite, context) ||

@@ -195,6 +195,30 @@ describe("scan result cache", () => {
     },
   );
 
+  it("bypasses whole-scan replay when the opted-in CRA JSX compiler is present", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "cra-jsx-scope-cache", {
+      files: { "src/App.jsx": "export const App = () => <main />;" },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true, adoptExistingLintConfig: false });
+    const jsxScope: ReactDoctorConfig = { rules: { "react-doctor/react-in-jsx-scope": "warn" } };
+    const key = () =>
+      cacheKey(
+        projectDirectory,
+        options,
+        VERSION,
+        null,
+        createScanResultCacheInvocationState(),
+        jsxScope,
+      );
+    expect(await key()).not.toBeNull();
+    fs.mkdirSync(path.join(projectDirectory, "node_modules", "react-scripts"), {
+      recursive: true,
+    });
+    expect(await key()).toBeNull();
+    expect(await cacheKey(projectDirectory, options)).not.toBeNull();
+  });
+
   it("bypasses a workspace Vite lint cache when the hotkeys provider appears", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "packages/ui", {
       files: {

@@ -24,5 +24,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm build --filter=react-doctor
-      - run: pnpm --filter react-doctor exec vp test run tests/regressions/baseline-react-state-provider.test.ts --testTimeout 30000 --maxWorkers 2
-      - run: pnpm --filter oxlint-plugin-react-doctor exec vp test run src/plugin/utils/has-alternate-installed-react-provider.test.ts --testTimeout 30000
+      - run: pnpm --filter oxlint-plugin-react-doctor exec vp test run react-in-jsx-scope-stock-cra effect-needs-cleanup.private-fluent-emitter cross-file-dependencies --testTimeout 120000 --maxWorkers 3
+      - run: pnpm --filter react-doctor exec vp test run scan-result-cache.test.ts --testTimeout 120000 --maxWorkers 2

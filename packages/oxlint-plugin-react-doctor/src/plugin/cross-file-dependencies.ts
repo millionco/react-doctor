@@ -1,3 +1,4 @@
+import { collectPrivateFluentEventRegistrations } from "./utils/collect-private-fluent-event-registrations.js";
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
 import { lstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -341,6 +342,7 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
   if (
     !input.staticImports.some((entry) => entry.moduleRequest.value.startsWith(".")) ||
     (!(input.sourceText.includes("for") && input.sourceText.includes("of")) &&
+      !(input.sourceText.includes("on") && input.sourceText.includes("off")) &&
       !input.sourceText.includes("\\u"))
   )
     return;
@@ -350,6 +352,8 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
   walkAst(program, (node) => {
     if (isNodeOfType(node, "ForOfStatement"))
       isPrivateImportedPrimitiveIterable(stripParenExpression(node.right), context);
+    if (isNodeOfType(node, "ArrowFunctionExpression"))
+      collectPrivateFluentEventRegistrations(node, context);
   });
 };
 

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parseSync } from "oxc-parser";
 import {
   collectCrossFileDependencyProbes,
   hasAlternateReactHookProvider,
@@ -30,6 +31,20 @@ export const resolveMirroredLoadingProviderStamp = (
       if (!stat.isFile() || stat.size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
       const source = fs.readFileSync(filename, "utf8");
       const hasEscape = source.includes("\\");
+      if (
+        source.includes("import") &&
+        (source.includes("react-hook-form") || hasEscape) &&
+        (source.includes("watch") || hasEscape) &&
+        /\.[cm]?[jt]sx?$/iu.test(filename) &&
+        parseSync(filename, source).module.staticImports.some(
+          ({ moduleRequest, entries }) =>
+            moduleRequest.value === "react-hook-form" &&
+            entries.some(({ importName, isType }) => !isType && importName.name === "useForm"),
+        )
+      ) {
+        // Whole-result storage runs after lint and cannot attest the provider that lint saw.
+        return null;
+      }
       if (options.checkImportedHostYield && source.includes("await") && source.includes("import")) {
         // This census runs after lint. Probing now cannot attest which
         // relative provider the lint pass saw, so skip whole-result storage.

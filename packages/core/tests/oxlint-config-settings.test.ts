@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ProjectInfo, RuleSeverityOverride } from "../src/index.js";
-import { createOxlintConfig } from "../src/runners/oxlint/config.js";
+import {
+  createOxlintConfig,
+  isReactDoctorCrossFileRuleEnabled,
+} from "../src/runners/oxlint/config.js";
 
 const buildProject = (overrides: Partial<ProjectInfo> = {}): ProjectInfo => ({
   rootDirectory: "/tmp/project",
@@ -192,6 +195,31 @@ describe("createOxlintConfig customRulesOnly", () => {
       config.jsPlugins.some(
         (entry) => typeof entry === "object" && entry.name === "react-hooks-js",
       ),
+    ).toBe(false);
+  });
+});
+
+describe("cross-file rule selection", () => {
+  it("matches the Stencil JSX rule opt-in and explicit disablement", () => {
+    const project = viteWebProject;
+    const ruleId = "no-unknown-property";
+    const ruleKey = "react-doctor/no-unknown-property";
+
+    expect(isReactDoctorCrossFileRuleEnabled(ruleId, { project, customRulesOnly: true })).toBe(
+      false,
+    );
+    expect(
+      isReactDoctorCrossFileRuleEnabled(ruleId, {
+        project,
+        customRulesOnly: true,
+        severityControls: { rules: { [ruleKey]: "warn" } },
+      }),
+    ).toBe(true);
+    expect(
+      isReactDoctorCrossFileRuleEnabled(ruleId, {
+        project,
+        severityControls: { rules: { [ruleKey]: "off" } },
+      }),
     ).toBe(false);
   });
 });

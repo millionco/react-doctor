@@ -11,6 +11,7 @@ import { hasConfiguredReactImportOverride } from "./has-configured-react-import-
 import { resetManifestCaches } from "./read-nearest-package-manifest.js";
 import {
   getSelectedReactJsxConfiguration,
+  hasConfiguredClassicJsxFactory,
   type SelectedJsxCompilerConfigs,
   type SelectedReactJsxDialect,
 } from "./resolve-tsconfig-alias.js";
@@ -18,6 +19,7 @@ import type { RuleContext } from "./rule-context.js";
 
 export const REACT_STATE_PROVIDER_STOCK_FILES_SETTING = "reactStateProviderStockFiles";
 export const REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING = "reactStateJsxRuntimeStockFiles";
+export const STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING = "stencilClassicJsxSnapshotFiles";
 export const REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING =
   "reactStateJsxRuntimeClassicStockFiles";
 
@@ -33,6 +35,7 @@ export interface ReactStateProviderScope {
   readonly rootDirectory: string;
   readonly omittedRuntimeConfigs?: ReadonlySet<string>;
   readonly selectedJsxCompilerConfigs?: SelectedJsxCompilerConfigs;
+  readonly stencilClassicJsxFiles?: ReadonlySet<string>;
 }
 
 const hasStockReactProvider = (
@@ -155,6 +158,11 @@ export const hasStockReactStateProvider = (context: RuleContext): boolean =>
     context,
     REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
     hasStockReactProvider,
+  );
+
+export const hasSelectedStencilClassicJsxFactory = (context: RuleContext): boolean =>
+  matchesConfiguredStockFile(context, STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING, (filename) =>
+    Boolean(filename && hasConfiguredClassicJsxFactory(filename, "h")),
   );
 
 export const getStockReactStateJsxDialect = (context: RuleContext): SelectedReactJsxDialect => {

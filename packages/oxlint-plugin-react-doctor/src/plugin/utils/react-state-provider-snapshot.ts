@@ -1,3 +1,4 @@
+import { EFFECT_HOOK_NAMES } from "../constants/react.js";
 import type { StaticImport } from "oxc-parser";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -7,7 +8,10 @@ import {
   hasStockInstalledReactJsxRuntime,
 } from "./has-alternate-installed-react-provider.js";
 import { hasConfiguredJsxRuntime } from "./has-configured-jsx-runtime.js";
-import { hasConfiguredReactImportOverride } from "./has-configured-react-import-override.js";
+import {
+  hasConfiguredReactImportOverride,
+  mayUseClosedContextualCollectionCleanup,
+} from "./has-configured-react-import-override.js";
 import { resetManifestCaches } from "./read-nearest-package-manifest.js";
 import {
   getSelectedReactJsxConfiguration,
@@ -51,10 +55,13 @@ const hasStockReactProvider = (
     verifiedCompilerConfigs,
   ) && !hasAlternateInstalledReactProvider(filename, "react", scope?.rootDirectory);
 
-export const mayUseReactStateProvider = (source: string): boolean =>
+const mayUseCallbackRefReactStateProvider = (source: string): boolean =>
   source.includes("import") &&
   source.includes("<") &&
   (source.includes("addEventListener") || source.includes("\\u"));
+
+export const mayUseReactStateProvider = (source: string): boolean =>
+  mayUseCallbackRefReactStateProvider(source) || mayUseClosedContextualCollectionCleanup(source);
 
 export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImport>): boolean => {
   const hookNames = new Set<string>();
@@ -65,6 +72,30 @@ export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImp
     }
   }
   return hookNames.has("useCallback") && hookNames.has("useRef");
+};
+
+export const getReactProviderMaterializationKind = (
+  source: string,
+  imports?: ReadonlyArray<StaticImport>,
+): "react" | "jsx" | null => {
+  if (
+    mayUseCallbackRefReactStateProvider(source) &&
+    (imports === undefined || hasNamedReactCallbackRefImports(imports))
+  ) {
+    return "jsx";
+  }
+  if (!mayUseClosedContextualCollectionCleanup(source)) return null;
+  return imports === undefined ||
+    imports.some(
+      ({ moduleRequest, entries }) =>
+        moduleRequest.value === "react" &&
+        entries.some(
+          ({ importName, isType }) =>
+            !isType && importName.name !== null && EFFECT_HOOK_NAMES.has(importName.name),
+        ),
+    )
+    ? "react"
+    : null;
 };
 
 const getStockJsxDialect = (
@@ -107,7 +138,9 @@ export const captureReactStateProviderSnapshot = (
         decisions.push({
           filename,
           stock,
-          jsxDialect: getStockJsxDialect(filename, scope),
+          jsxDialect: mayUseCallbackRefReactStateProvider(source)
+            ? getStockJsxDialect(filename, scope)
+            : undefined,
         });
       }
     } catch {

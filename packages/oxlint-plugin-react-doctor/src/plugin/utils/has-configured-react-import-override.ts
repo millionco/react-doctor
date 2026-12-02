@@ -334,9 +334,17 @@ export const mayUseClosedExternalStoreCleanup = (sourceText: string): boolean =>
     sourceText.includes("Set")) ||
   sourceText.includes("\\");
 
+export const mayUseClosedContextualCollectionCleanup = (sourceText: string): boolean =>
+  sourceText.includes("import") &&
+  sourceText.includes("new") &&
+  sourceText.includes("return") &&
+  ((sourceText.includes("Set") && sourceText.includes("forEach") && sourceText.includes("off")) ||
+    sourceText.includes("\\u"));
+
 export const mayUseClosedSetCleanup = (sourceText: string): boolean =>
   (sourceText.includes("watch") && sourceText.includes("class")) ||
-  mayUseClosedExternalStoreCleanup(sourceText);
+  mayUseClosedExternalStoreCleanup(sourceText) ||
+  mayUseClosedContextualCollectionCleanup(sourceText);
 
 export const mayUseSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
   (sourceText.includes("useEffect") &&

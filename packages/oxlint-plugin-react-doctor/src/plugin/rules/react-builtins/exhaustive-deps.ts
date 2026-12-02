@@ -122,6 +122,7 @@ import {
   isPureDerivedFunction,
   resolveCoveredLookupSourceKeys,
 } from "./exhaustive-deps-covered-lookup.js";
+import { resolveGuardedRecordCaptureKeys } from "./exhaustive-deps-guarded-record-capture.js";
 import {
   getFunctionValueNode,
   isRecursiveInitializerCapture,
@@ -917,6 +918,7 @@ const collectCaptureDepKeys = (
   omittedMemoGuard?: EsTreeNode,
   allowFunctionalUpdaterForwarders = false,
   allowStaticComputedMembers = false,
+  allowGuardedRecordCaptures = false,
   ignoreCaptureReference?: (identifier: EsTreeNode) => boolean,
 ): CaptureCollection => {
   const keys = new Set<string>();
@@ -927,6 +929,10 @@ const collectCaptureDepKeys = (
     ? new Map<SymbolDescriptor, SymbolDescriptor | null>()
     : null;
   let stockReactProvider: boolean | undefined;
+  const guardedRecordProjections =
+    allowGuardedRecordCaptures && filename
+      ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
+      : null;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -1083,6 +1089,23 @@ const collectCaptureDepKeys = (
       const source = projectedAliases.get(symbol);
       if (source) {
         keys.add(source.name);
+        continue;
+      }
+    }
+    if (
+      guardedRecordProjections &&
+      filename &&
+      isNodeOfType(symbol.initializer, "ObjectExpression")
+    ) {
+      if (!guardedRecordProjections.has(symbol)) {
+        guardedRecordProjections.set(
+          symbol,
+          resolveGuardedRecordCaptureKeys(callback, symbol, scopes, filename),
+        );
+      }
+      const projected = guardedRecordProjections.get(symbol);
+      if (projected) {
+        for (const key of projected) keys.add(key);
         continue;
       }
     }
@@ -3820,6 +3843,10 @@ If the missing value is recreated every render, move it inside the hook or stabi
             omittedMemoGuard,
             shouldUseCuratedBehavior && isReactApiCall(node, "useEffect", context.scopes),
             allowStaticComputedMembers,
+            shouldUseCuratedBehavior &&
+              callbackArgument === callbackToAnalyze &&
+              (isReactApiCall(node, "useEffect", context.scopes) ||
+                isReactApiCall(node, "useCallback", context.scopes)),
             ignoreCaptureReference,
           );
         const {

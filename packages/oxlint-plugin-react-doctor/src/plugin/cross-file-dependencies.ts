@@ -30,6 +30,8 @@ import {
   hasNamedReactStateImport,
   mayUseFixedLiteralJsxReduction,
   mayUseNativeSearchParamsMemo,
+  mayUseNativeMeasurementHelper,
+  hasNamedReactMeasurementImports,
   mayUseReactStateProvider,
   resolveStockReactJsxDialect,
 } from "./utils/react-state-provider-snapshot.js";
@@ -1415,7 +1417,18 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-match-media-in-state-initializer", collectNearestManifestDependencies],
     ["no-create-ref-in-function-component", collectCreateRefDependencies],
     ["no-adjust-state-on-prop-change", collectNoAdjustStateDependencies],
-    ["no-chain-state-updates", collectEffectValueHelperDependencies],
+    [
+      "no-chain-state-updates",
+      (input) => {
+        collectEffectValueHelperDependencies(input);
+        if (
+          mayUseNativeMeasurementHelper(input.sourceText) &&
+          hasNamedReactMeasurementImports(input.staticImports)
+        ) {
+          resolveStockReactJsxDialect(input.absoluteFilePath);
+        }
+      },
+    ],
     ["no-set-state-after-await-in-effect", collectEffectValueHelperDependencies],
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],
     ["no-derived-state", collectDerivedStateDependencies],

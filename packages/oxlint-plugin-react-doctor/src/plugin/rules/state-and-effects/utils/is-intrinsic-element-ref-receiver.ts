@@ -16,6 +16,7 @@ interface IntrinsicElementRefOptions {
   allowsAttachment: (element: EsTreeNodeOfType<"JSXOpeningElement">) => boolean;
   allowsAncestor?: (ancestor: EsTreeNode, attachedBranch: EsTreeNode) => boolean;
   allowsElementMember?: (member: EsTreeNodeOfType<"MemberExpression">) => boolean;
+  allowsElementValue?: (value: EsTreeNode) => boolean;
   receiverCache?: WeakMap<SymbolDescriptor, boolean>;
 }
 
@@ -26,6 +27,7 @@ export const isIntrinsicElementRefReceiver = (
     allowsAttachment,
     allowsAncestor,
     allowsElementMember,
+    allowsElementValue,
     receiverCache,
   }: IntrinsicElementRefOptions,
 ): boolean => {
@@ -159,6 +161,7 @@ export const isIntrinsicElementRefReceiver = (
         parent.object === elementValue &&
         getStaticPropertyName(parent) !== null &&
         (allowsElementMember?.(parent) ?? true)) ||
+      allowsElementValue?.(elementValue) ||
       (isNodeOfType(parent, "IfStatement") && parent.test === elementValue) ||
       (isNodeOfType(parent, "ConditionalExpression") && parent.test === elementValue) ||
       (isNodeOfType(parent, "UnaryExpression") && parent.operator === "!") ||

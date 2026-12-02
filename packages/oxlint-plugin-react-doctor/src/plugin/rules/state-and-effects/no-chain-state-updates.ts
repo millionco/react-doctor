@@ -30,7 +30,10 @@ import {
 } from "./utils/effect/ast.js";
 import { isOwnedViewportSnapshotState } from "./utils/is-owned-viewport-snapshot-state.js";
 import { isNativeViewportStateWithMountSnapshot } from "./utils/is-native-viewport-state-with-mount-snapshot.js";
-import { isOwnedDomMeasurementValue } from "./utils/is-owned-dom-measurement-value.js";
+import {
+  isOwnedDomMeasurementHelperValue,
+  isOwnedDomMeasurementValue,
+} from "./utils/is-owned-dom-measurement-value.js";
 import { isMeasuredMemoizedSetterPayload } from "./utils/is-measured-memoized-setter-payload.js";
 import { readsPostMountValueThroughLocals } from "./utils/reads-post-mount-through-locals.js";
 import { createStateTriggerReachability } from "./utils/create-state-trigger-reachability.js";
@@ -327,12 +330,13 @@ export const noChainStateUpdates = defineRule({
           if (
             isNodeOfType(callExpr, "CallExpression") &&
             callExpr.arguments.length === 1 &&
-            isOwnedDomMeasurementValue(
+            (isOwnedDomMeasurementValue(
               callExpr.arguments[0],
               effectFn,
               context.scopes,
               ownedMeasurementReceivers,
-            )
+            ) ||
+              isOwnedDomMeasurementHelperValue(callExpr.arguments[0], node, context))
           ) {
             continue;
           }

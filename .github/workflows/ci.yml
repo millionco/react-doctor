@@ -29,7 +29,7 @@ env:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ (matrix.os == 'windows-latest' || matrix.os == 'macos-latest') && 30 || 20 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 20 }}
     # Fold the Node version AND the OS into turbo's `test` task hash
     # (turbo.json) so a cached result from one matrix leg is never replayed for
     # another — turbo does not hash the platform by default, so without the OS
@@ -44,8 +44,6 @@ jobs:
         os: [ubuntu-latest]
         node-version: ["20.19.0", "22.18.0", "24", "25", "26"]
         include:
-          - os: windows-latest
-            node-version: "22.18.0"
           - os: macos-latest
             node-version: "22.18.0"
     steps:
@@ -63,15 +61,11 @@ jobs:
       - run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Run tests
-        if: ${{ matrix.os != 'windows-latest' && matrix.node-version != '20.19.0' }}
+        if: ${{ matrix.node-version != '20.19.0' }}
         run: pnpm test
 
       - name: Run Node 20 tests serially
         if: ${{ matrix.node-version == '20.19.0' }}
-        run: pnpm test --concurrency=1
-
-      - name: Run Windows tests serially
-        if: ${{ matrix.os == 'windows-latest' }}
         run: pnpm test --concurrency=1
 
       # lint + typecheck run as dedicated jobs in code-quality.yml; don't pay for
@@ -134,7 +128,7 @@ jobs:
           pnpm check:published-deps
 
       - name: Smoke test packed CLI install
-        if: ${{ matrix.node-version == '22.18.0' && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest') }}
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node-version == '22.18.0' }}
         run: |
           pnpm build
           pnpm smoke:packed-cli-install
@@ -146,3 +140,66 @@ jobs:
       - name: Smoke test interactive TTY prompt
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.node-version == '22.18.0' }}
         run: pnpm smoke:tty-prompt
+
+  test-windows:
+    name: Windows tests (${{ matrix.suite }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      MATRIX_NODE_VERSION: "22.18.0"
+      MATRIX_OS: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [CLI, core and rules]
+    outputs:
+      cli-passed: ${{ matrix.suite == 'CLI' && steps.suite-passed.outputs.success || '' }}
+      core-passed: ${{ matrix.suite == 'core and rules' && steps.suite-passed.outputs.success || '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.MATRIX_NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Run CLI and API tests serially
+        if: ${{ matrix.suite == 'CLI' }}
+        run: pnpm exec turbo run test --concurrency=1 --filter=react-doctor --filter=@react-doctor/api
+
+      - name: Run remaining Windows tests serially
+        if: ${{ matrix.suite == 'core and rules' }}
+        run: pnpm test --concurrency=1 '--filter=!react-doctor' '--filter=!@react-doctor/api'
+
+      - name: Smoke test packed CLI install
+        if: ${{ matrix.suite == 'CLI' }}
+        run: |
+          pnpm build
+          pnpm smoke:packed-cli-install
+
+      - name: Record completed suite
+        id: suite-passed
+        run: Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'success=true' -Encoding utf8
+
+  windows-test-result:
+    name: test (windows-latest, 22.18.0)
+    needs: test-windows
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Windows test suites
+        env:
+          WINDOWS_RESULT: ${{ needs.test-windows.result }}
+          CLI_PASSED: ${{ needs.test-windows.outputs.cli-passed }}
+          CORE_PASSED: ${{ needs.test-windows.outputs.core-passed }}
+        run: |
+          test "$WINDOWS_RESULT" = success
+          test "$CLI_PASSED" = true
+          test "$CORE_PASSED" = true

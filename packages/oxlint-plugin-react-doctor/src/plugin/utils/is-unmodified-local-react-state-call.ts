@@ -45,6 +45,7 @@ const PROVIDER_GLOBAL_NAMES = new Set([
 ]);
 
 interface LocalReactStateCallOptions {
+  readonly hookName?: "useState" | "useReducer";
   readonly allowNumericDataAccess?: boolean;
   readonly allowDataOperations?: boolean;
   readonly readonlyStateIndexAccess?: EsTreeNode | null;
@@ -75,18 +76,27 @@ interface LocalReactStateProgramFacts {
   >;
 }
 
-const programFacts = new WeakMap<ScopeAnalysis, WeakMap<EsTreeNode, LocalReactStateProgramFacts>>();
+const stateProgramFacts = new WeakMap<
+  ScopeAnalysis,
+  WeakMap<EsTreeNode, LocalReactStateProgramFacts>
+>();
+const reducerProgramFacts = new WeakMap<
+  ScopeAnalysis,
+  WeakMap<EsTreeNode, LocalReactStateProgramFacts>
+>();
 
 export const isUnmodifiedLocalReactStateCall = (
   call: EsTreeNode,
   scopes: ScopeAnalysis,
   options: LocalReactStateCallOptions = {},
 ): boolean => {
+  const hookName = options.hookName ?? "useState";
   if (!isNodeOfType(call, "CallExpression")) return false;
   const callee = stripParenExpression(call.callee);
   const receiver = getRootIdentifier(callee);
   const symbol = receiver ? scopes.symbolFor(receiver) : null;
   if (!receiver || !symbol) return false;
+  const programFacts = hookName === "useReducer" ? reducerProgramFacts : stateProgramFacts;
   let scopeFacts = programFacts.get(scopes);
   if (!scopeFacts) {
     scopeFacts = new WeakMap();
@@ -111,13 +121,13 @@ export const isUnmodifiedLocalReactStateCall = (
       importDeclaration.importKind === "type" ||
       (isNodeOfType(symbol.declarationNode, "ImportSpecifier") &&
         symbol.declarationNode.importKind === "type") ||
-      !isReactApiCall(call, "useState", scopes)
+      !isReactApiCall(call, hookName, scopes)
     ) {
       return false;
     }
     let validProvider = facts.providerCalls.get(symbol);
     if (validProvider === undefined) {
-      validProvider = isProvenUnmodifiedReactApiCall(call, "useState", scopes);
+      validProvider = isProvenUnmodifiedReactApiCall(call, hookName, scopes);
       facts.providerCalls.set(symbol, validProvider);
     }
     if (!validProvider) return false;
@@ -127,7 +137,7 @@ export const isUnmodifiedLocalReactStateCall = (
     if (
       !isNodeOfType(callee, "MemberExpression") ||
       stripParenExpression(callee.object) !== receiver ||
-      getStaticPropertyName(callee) !== "useState" ||
+      getStaticPropertyName(callee) !== hookName ||
       symbol.kind !== "const" ||
       !isNodeOfType(declaration, "VariableDeclarator") ||
       declaration.id !== symbol.bindingIdentifier ||
@@ -155,9 +165,9 @@ export const isUnmodifiedLocalReactStateCall = (
           return (
             propertyName === null ||
             propertyName === "default" ||
-            (propertyName === "useState" && !isNonEscapingReactApiReference(member))
+            (propertyName === hookName && !isNonEscapingReactApiReference(member))
           );
-        }) || hasPossibleStaticPropertyMutationOrEscape(receiver, "useState", scopes)
+        }) || hasPossibleStaticPropertyMutationOrEscape(receiver, hookName, scopes)
       );
       facts.providerCalls.set(symbol, validProvider);
     }
@@ -165,7 +175,7 @@ export const isUnmodifiedLocalReactStateCall = (
     allowedRequire = initializer;
   }
   if (facts.hasProviderMutation === null) {
-    facts.hasProviderMutation = hasReactDefaultProviderMutation("useState", scopes);
+    facts.hasProviderMutation = hasReactDefaultProviderMutation(hookName, scopes);
   }
   if (facts.hasProviderMutation) return false;
   if (!facts.providerSymbolIds) {
@@ -399,7 +409,7 @@ export const isUnmodifiedLocalReactStateCall = (
     if (
       provider &&
       providerSymbolIds.has(provider.id) &&
-      (propertyName === null || propertyName === "useState")
+      (propertyName === null || propertyName === hookName)
     ) {
       hasProviderHazard = true;
     }

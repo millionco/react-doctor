@@ -17,9 +17,9 @@ export const getStableLexicalBindingValue = (
   )
     return stripParenExpression(symbol.initializer);
   if (symbol.kind !== "function" || !isNodeOfType(declaration, "FunctionDeclaration")) return null;
-  const inner = scopes.ownScopeFor(declaration)?.symbolsByName.get(symbol.name);
-  return inner?.declarationNode === declaration &&
-    inner.references.every((reference) => reference.flag === "read")
+  return declaration.id === symbol.bindingIdentifier &&
+    symbol.initializer === declaration &&
+    scopes.symbolFor(symbol.bindingIdentifier) === symbol
     ? declaration
     : null;
 };

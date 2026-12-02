@@ -89,7 +89,7 @@ const expectGuardedWriteWarning = (source = SOURCE) => {
 
 beforeEach(() => {
   resetFilesystemCaches();
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), "rd-locked-query-ref-"));
+  directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rd-locked-query-ref-"));
   filename = path.join(directory, "src", "client.tsx");
   write("src/client.tsx", SOURCE);
   write("package.json", JSON.stringify(MANIFEST));

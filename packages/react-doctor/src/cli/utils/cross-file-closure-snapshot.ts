@@ -100,6 +100,7 @@ export const createCrossFileClosureSnapshot = (
       if (
         mayUseReactStateProvider(sourceText) ||
         (sourceText.includes("for") && sourceText.includes("of")) ||
+        (sourceText.includes("on") && sourceText.includes("off")) ||
         sourceText.includes("\\u")
       ) {
         ruleIds.push("effect-needs-cleanup");

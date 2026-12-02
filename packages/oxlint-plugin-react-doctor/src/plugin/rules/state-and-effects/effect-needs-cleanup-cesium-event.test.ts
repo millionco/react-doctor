@@ -157,3 +157,73 @@ describe("Cesium event listener cleanup", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 });
+
+const borrowedEventSource = `
+  import { Event as CesiumEvent } from "cesium";
+  import { useEffect } from "react";
+
+  function Status({ active, onMessage }) {
+    const changed = new CesiumEvent();
+    const source = { get selectedEntityChanged() { return changed; } };
+    useEffect(() => {
+      if (!active) return;
+      const listener = (message) => onMessage(message);
+      source.selectedEntityChanged.addEventListener(listener);
+      return () => { source.selectedEntityChanged.removeEventListener(listener); };
+    }, [active, source, onMessage]);
+  }
+`;
+
+describe.each(["curated", "upstream"] as const)("closed borrowed Cesium Event (%s)", (mode) => {
+  const lint = (source: string) => {
+    const result = runRule(effectNeedsCleanup, source, {
+      settings: { "react-doctor": { portedRuleMode: mode } },
+    });
+    expect(result.parseErrors).toEqual([]);
+    return result.diagnostics;
+  };
+
+  it("matches an identical callback on the closed getter's existing Event", () => {
+    expect(lint(borrowedEventSource)).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      "another callback",
+      borrowedEventSource.replace("removeEventListener(listener)", "removeEventListener(() => {})"),
+    ],
+    [
+      "no matching cleanup",
+      borrowedEventSource.replace("removeEventListener(listener)", "close()"),
+    ],
+    [
+      "a different event each read",
+      borrowedEventSource.replace("return changed;", "return new CesiumEvent();"),
+    ],
+    ["an unknown borrowed event", borrowedEventSource.replace("new CesiumEvent();", "getEvent();")],
+    [
+      "an escaped carrier",
+      borrowedEventSource.replace("useEffect(() => {", "expose(source); useEffect(() => {"),
+    ],
+    [
+      "an escaped event",
+      borrowedEventSource.replace("useEffect(() => {", "expose(changed); useEffect(() => {"),
+    ],
+    [
+      "a replaced method",
+      borrowedEventSource.replace(
+        "useEffect(() => {",
+        "changed.removeEventListener = () => false; useEffect(() => {",
+      ),
+    ],
+    [
+      "a replaced getter",
+      borrowedEventSource.replace(
+        "useEffect(() => {",
+        "Object.defineProperty(source, 'selectedEntityChanged', { get: other }); useEffect(() => {",
+      ),
+    ],
+  ])("keeps the warning for %s", (_reason, source) => {
+    expect(lint(source)).toHaveLength(1);
+  });
+});

@@ -1,4 +1,7 @@
+import { revalidateNativeLintEvidenceRef } from "./observe-native-lint-evidence.js";
 import { spawn } from "node:child_process";
+import type { NativeLintEvidenceRef } from "./native-lint-evidence.js";
+import { setNativeLintEvidence } from "./native-lint-evidence.js";
 import {
   MILLISECONDS_PER_SECOND,
   OXLINT_OUTPUT_MAX_BYTES,
@@ -52,6 +55,7 @@ export const spawnOxlint = (
   // running until their own per-batch spawn timeout.
   abortSignal?: AbortSignal,
   onSpawn?: () => void,
+  nativeLintEvidence?: NativeLintEvidenceRef,
 ): Promise<string> =>
   new Promise<string>((resolve, reject) => {
     if (abortSignal?.aborted) {
@@ -61,6 +65,8 @@ export const spawnOxlint = (
       return;
     }
     onSpawn?.();
+    const environment = { ...SANITIZED_ENV };
+    setNativeLintEvidence(environment, revalidateNativeLintEvidenceRef(nativeLintEvidence));
     const child = spawn(
       nodeBinaryPath,
       buildProfiledNodeArguments({
@@ -70,7 +76,7 @@ export const spawnOxlint = (
       }),
       {
         cwd: rootDirectory,
-        env: SANITIZED_ENV,
+        env: environment,
         // HACK: oxlint's cli.js sets process.stdin._handle.setBlocking(true)
         // when stdout is not a TTY. This initializes and refs the child's stdin
         // handle, and since the parent never closes the pipe the child's event

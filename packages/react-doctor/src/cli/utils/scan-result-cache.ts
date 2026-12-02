@@ -42,6 +42,10 @@ import {
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
 import { canContainJsx, isCurrentJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
+import {
+  canHaveDelegatedIntervalEvidence,
+  hasDelegatedIntervalEvidenceCandidate,
+} from "./has-delegated-interval-evidence-candidate.js";
 import { canUseWorkspaceIndependentScanCache } from "./can-use-workspace-independent-scan-cache.js";
 import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
@@ -543,6 +547,7 @@ export const buildScanResultCacheKey = async (
 ): Promise<string | null> => {
   if (
     isCacheGloballyDisabled() ||
+    (input.options.baseline && canHaveDelegatedIntervalEvidence(input.projectDirectory)) ||
     input.options.baselineReport ||
     input.options.jsxRuntimeConfigRoot ||
     mayUseStandaloneViteIndexProof(input) ||
@@ -729,6 +734,14 @@ export const createScanResultCache = (
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
       if (!describesThisProject) return null;
       if (
+        hasDelegatedIntervalEvidenceCandidate(
+          projectDirectory,
+          payload.analyzedFiles ?? payload.scannedFilePaths,
+        )
+      ) {
+        return null;
+      }
+      if (
         (validateLoadingProviders || mirroredLoadingProviderStamp !== undefined) &&
         (mirroredLoadingProviderStamp === undefined ||
           resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles) !==
@@ -757,6 +770,14 @@ export const createScanResultCache = (
       return payload;
     },
     store: (key, payload) => {
+      if (
+        hasDelegatedIntervalEvidenceCandidate(
+          projectDirectory,
+          payload.analyzedFiles ?? payload.scannedFilePaths,
+        )
+      ) {
+        return;
+      }
       if (
         hasUnfingerprintableStencilLintInput(
           projectDirectory,

@@ -1,4 +1,6 @@
+import { hash } from "node:crypto";
 import {
+  DELEGATED_CLASS_INTERVAL_SNAPSHOT_INPUTS,
   JSX_RUNTIME_CONFIG_FILENAMES,
   JSX_COMPILER_MANIFEST_FILENAME,
   hasConfiguredJsxRuntimeAbove,
@@ -27,6 +29,16 @@ import {
   LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
   STAGED_FILES_PROJECT_CONFIG_FILENAMES,
 } from "./runners/oxlint/constants.js";
+import {
+  forgetSelectedDelegatedIntervalInputs,
+  mayContainDelegatedClassInterval,
+  recordSelectedDelegatedIntervalInputs,
+} from "./runners/oxlint/create-delegated-class-interval-evidence.js";
+import {
+  getDelegatedIntervalBrowserPaths,
+  readDelegatedIntervalBrowserRoles,
+  toBrowserTreePath,
+} from "./runners/oxlint/read-delegated-interval-browser-entry.js";
 import type { SnapshotConfigContents } from "./services/git.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
@@ -113,6 +125,7 @@ export const materializeSourceTree = (input: {
    */
   readonly configSubdirectories?: ReadonlyArray<string>;
   readonly snapshotConfigPaths?: ReadonlyArray<string>;
+  readonly readSnapshotPaths?: () => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
@@ -123,6 +136,7 @@ export const materializeSourceTree = (input: {
     let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
     const jsxConfigDirectories = new Set<string>();
+    const delegatedIntervalSourcePaths = new Set<string>();
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
       if (content === null) {
@@ -139,6 +153,13 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      if (
+        path.dirname(relativePath) === "." &&
+        relativePath.endsWith(".jsx") &&
+        mayContainDelegatedClassInterval(content)
+      ) {
+        delegatedIntervalSourcePaths.add(toBrowserTreePath(relativePath));
+      }
       const mayUseGuardedCopy = mayUseGuardedNestedCopyReactHost(content);
       if (mayUseGuardedCopy) guardedCopySources.push(relativePath);
       if (
@@ -437,6 +458,60 @@ export const materializeSourceTree = (input: {
         }
       });
     }
+    if (delegatedIntervalSourcePaths.size > 0 && input.readSnapshotConfig) {
+      const readIndex = (): { path: string; sha256: string } | null => {
+        const indexPath = path.join(sourceDirectory, ".git", "index");
+        try {
+          if (
+            process.env.GIT_INDEX_FILE ||
+            fs.realpathSync(indexPath) !== indexPath ||
+            !fs.lstatSync(indexPath).isFile()
+          )
+            return null;
+          return { path: indexPath, sha256: hash("sha256", fs.readFileSync(indexPath)) };
+        } catch {
+          return null;
+        }
+      };
+      const index = input.readSnapshotPaths === undefined ? null : readIndex();
+      const html = yield* input
+        .readSnapshotConfig(new Set(["index.html"]))
+        .pipe(Effect.orElseSucceed(() => null));
+      const selectedHtml = html?.configs.get("index.html");
+      const roles = readDelegatedIntervalBrowserRoles(selectedHtml);
+      if (roles) {
+        const selectedPaths =
+          input.snapshotConfigPaths ??
+          (input.readSnapshotPaths
+            ? yield* input.readSnapshotPaths().pipe(Effect.orElseSucceed(() => null))
+            : null);
+        const snapshot = yield* input
+          .readSnapshotConfig(
+            new Set([
+              ...DELEGATED_CLASS_INTERVAL_SNAPSHOT_INPUTS,
+              ...getDelegatedIntervalBrowserPaths(roles),
+              ...delegatedIntervalSourcePaths,
+            ]),
+          )
+          .pipe(Effect.orElseSucceed(() => null));
+        const indexCurrent =
+          input.readSnapshotPaths === undefined ||
+          (index !== null && readIndex()?.sha256 === index.sha256);
+        if (
+          indexCurrent &&
+          selectedPaths &&
+          snapshot &&
+          snapshot.configs.get("index.html") === selectedHtml
+        ) {
+          recordSelectedDelegatedIntervalInputs(resolvedTempDirectory, {
+            originalRoot: sourceDirectory,
+            configs: snapshot.configs,
+            files: selectedPaths,
+            index,
+          });
+        }
+      }
+    }
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,
@@ -449,6 +524,7 @@ export const materializeSourceTree = (input: {
         selectedJsxCompilerConfigs,
       },
       cleanup: () => {
+        forgetSelectedDelegatedIntervalInputs(resolvedTempDirectory);
         try {
           fs.rmSync(input.tempDirectory, { recursive: true, force: true });
         } catch {

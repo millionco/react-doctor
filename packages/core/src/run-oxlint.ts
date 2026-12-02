@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
+import { createDelegatedClassIntervalEvidence } from "./runners/oxlint/create-delegated-class-interval-evidence.js";
 import {
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   CROSS_FILE_RULE_IDS,
@@ -608,6 +609,19 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       .filter(({ stock }) => stock)
       .map(({ directory }) => directory);
     options.onJsxRuntimeConfigSnapshot?.(jsxRuntimeConfigSnapshot);
+    const preparedOriginalPaths = new Set(
+      [...preparedLintSources.sourcePathByLintPath.values()].map((filename) =>
+        path.resolve(rootDirectory, filename),
+      ),
+    );
+    const nativeLintEvidence = createDelegatedClassIntervalEvidence({
+      rootDirectory,
+      configDirectory,
+      files: candidateFiles.filter(
+        (filename) => !preparedOriginalPaths.has(path.resolve(rootDirectory, filename)),
+      ),
+      selectedRoot: options.jsxRuntimeConfigRoot,
+    });
     const buildConfig = (overrides: {
       extendsPaths: string[];
       disableReactHooksJsPlugin?: boolean;
@@ -771,6 +785,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     // oxlint saw, and `respectInlineDisables` is folded into the ruleset hash
     // so audit and default runs never share a cache entry.
     const useFileLintCache =
+      nativeLintEvidence === undefined &&
       perFileLintCacheEnabled &&
       !project.hasReactCompiler &&
       project.hasReactCompilerLintPlugin !== true &&
@@ -1124,6 +1139,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     const runBatches = () =>
       spawnLintBatches({
         baseArgs,
+        nativeLintEvidence,
         fileBatches,
         workingDirectory,
         rootDirectory,

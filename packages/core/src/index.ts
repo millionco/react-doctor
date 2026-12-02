@@ -137,6 +137,7 @@ export * from "./utils/warn-config-issue.js";
 export * from "./utils/yield-to-event-loop.js";
 export * from "./project-info/capabilities.js";
 export * from "./runners/oxlint/config.js";
+export { mayContainDelegatedClassInterval } from "./runners/oxlint/create-delegated-class-interval-evidence.js";
 export * from "./runners/oxlint/plugin-resolution.js";
 export { warmOxlintWorkerPool } from "./runners/oxlint/run-oxlint-job.js";
 export { warmDuplicateJsxWorker } from "./react-cleanup/run-duplicate-jsx-detection.js";

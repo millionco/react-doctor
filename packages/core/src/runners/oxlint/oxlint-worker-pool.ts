@@ -25,6 +25,8 @@ export interface OxlintWorkerProbeRequest {
   readonly ruleIds: ReadonlyArray<string>;
 }
 
+import type { NativeLintEvidenceRef } from "./native-lint-evidence.js";
+
 export interface OxlintWorkerJob {
   readonly argumentsList: ReadonlyArray<string>;
   readonly cwd: string;
@@ -35,6 +37,7 @@ export interface OxlintWorkerJob {
    * handling as a lint job.
    */
   readonly probeRequest?: OxlintWorkerProbeRequest;
+  readonly nativeLintEvidence?: NativeLintEvidenceRef;
   readonly timeoutMs: number;
   readonly outputMaxBytes: number;
   readonly filesystemCacheEpoch: number | null;
@@ -413,6 +416,9 @@ export const createOxlintWorkerPool = (options: OxlintWorkerPoolOptions): Oxlint
             id,
             cwd: job.cwd,
             argumentsList: job.argumentsList,
+            ...(job.nativeLintEvidence === undefined
+              ? {}
+              : { nativeLintEvidence: job.nativeLintEvidence }),
             filesystemCacheEpoch: job.filesystemCacheEpoch,
           }
         : {

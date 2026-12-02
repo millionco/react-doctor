@@ -3,6 +3,7 @@ import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
 import { getDirectConstInitializer } from "../../../utils/get-direct-const-initializer.js";
 import { getDestructuredBindingPropertyName } from "../../../utils/get-destructured-binding-property-name.js";
+import { getStaticPropertyName } from "../../../utils/get-static-property-name.js";
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { isWithinAssignmentTarget } from "../../../utils/is-within-assignment-target.js";
 import type { RuleContext } from "../../../utils/rule-context.js";
@@ -25,13 +26,22 @@ export const isAlwaysMatchingLiteralStarRegexCall = (
     call.arguments.length !== SINGLE_REGEX_ARGUMENT_COUNT ||
     isNodeOfType(call.arguments[0], "SpreadElement") ||
     !isNodeOfType(call.callee, "MemberExpression") ||
-    call.callee.optional ||
-    call.callee.computed ||
-    !isNodeOfType(call.callee.property, "Identifier")
+    call.callee.optional
   )
     return false;
-  const methodName = call.callee.property.name;
+  const methodName = getStaticPropertyName(call.callee);
   if (methodName !== "exec" && methodName !== "match") return false;
+  if (call.callee.computed) {
+    const argument = stripParenExpression(call.arguments[0]);
+    if (
+      methodName !== "exec" ||
+      !isNodeOfType(call.callee.property, "Literal") ||
+      !isNodeOfType(argument, "Literal") ||
+      typeof argument.value !== "string"
+    ) {
+      return false;
+    }
+  }
   const regexOperand = stripParenExpression(
     methodName === "exec" ? call.callee.object : call.arguments[0],
   );

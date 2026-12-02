@@ -261,6 +261,26 @@ const cases = [
     count: 1,
   },
   {
+    name: "quoted-exec-on-fresh-regex-with-string-literal",
+    code: 'export const width = (/^x*/)["exec"]("next")![0].length;',
+    count: 0,
+  },
+  {
+    name: "quoted-exec-keeps-warning-for-nonliteral-input",
+    code: 'export const width = (input: string) => (/^x*/)["exec"](input)![0].length;',
+    count: 1,
+  },
+  {
+    name: "quoted-exec-keeps-warning-for-provider-replacement",
+    code: 'RegExp.prototype.exec = () => null; export const width = (/^x*/)["exec"]("next")![0].length;',
+    count: 1,
+  },
+  {
+    name: "quoted-exec-keeps-warning-for-absent-capture",
+    code: 'export const width = (/^x*/)["exec"]("next")![1].length;',
+    count: 1,
+  },
+  {
     name: "computed-method-new-fact-is-unsupported",
     code: 'export const Example = (input: string) => <span>{input["match"](/:*$/)![0].length}</span>;\n',
     count: 1,

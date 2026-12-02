@@ -1,0 +1,4 @@
+// rule: no-array-index-deref-without-bounds-or-empty-guard
+// verdict: pass
+
+export const width = (/^x*/)["exec"]("next")![0].length;

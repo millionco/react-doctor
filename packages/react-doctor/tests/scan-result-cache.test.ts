@@ -760,6 +760,64 @@ createRoot(document.body).render(createElement(Report, { committed: "ready" }));
     expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
   });
 
+  it("invalidates guarded timer results when an ignored React override changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "timer-listener-provider-closure", {
+      files: {
+        ".gitignore": "/src/tsconfig.json\n/src/nested/rollup.config.mjs\n/src/.babelrc.cjs\n",
+        "src/nested/App.tsx": String.raw`import { useEffect as useListenerEffect } from "rea\x63t";
+export function Panel({ enabled }: { enabled: boolean }) {
+  useListenerEffect(() => {
+    if (enabled) {
+      const handler = () => {};
+      const timer = setTimeo\u0075t(() => document.addEventListener("resize", handler), 50);
+      return () => {
+        clearTimeout(timer);
+        document.removeEventListener("resize", handler);
+      };
+    }
+  }, [enabled]);
+  return null;
+}`,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+
+    const resolver = path.join(projectDirectory, "src", "tsconfig.json");
+    const bundler = path.join(projectDirectory, "src", "nested", "rollup.config.mjs");
+    const transform = path.join(projectDirectory, "src", ".babelrc.cjs");
+    const analyzedFiles = ["src/nested/App.tsx"];
+    const payload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+    createScanResultCache(projectDirectory).store(key, payload);
+    expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(resolver);
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(bundler);
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(transform);
+
+    fs.writeFileSync(resolver, '{"compilerOptions":{"paths":{"react":["./alternate"]}}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(resolver);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(bundler, "export default {};");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(bundler);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(transform, "module.exports = {};");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(transform);
+    expect(lookup()).not.toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

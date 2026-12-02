@@ -3,6 +3,7 @@ import { mayUseDeferredDocumentListener } from "./utils/may-use-deferred-documen
 import { lstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
+import { isOmittedPrivateNullStateIdentityWrite } from "./rules/state-and-effects/utils/is-omitted-private-null-state-identity-write.js";
 import { collectGuardedRecordCaptureDependencies } from "./rules/react-builtins/exhaustive-deps-guarded-record-capture.js";
 import { collectDisabledTerminalGuardDependencies } from "./rules/react-builtins/exhaustive-deps-disabled-terminal-state.js";
 import {
@@ -772,9 +773,21 @@ const collectBrowserGuardDependencies: CrossFileDependencyCollector = ({
 const collectNoAdjustStateDependencies: CrossFileDependencyCollector = (input) => {
   // Native attachment checks depend on path identity as well as file existence and content.
   // The sidecar fingerprint cannot express path identity. Re-lint potential users on every scan.
-  if (mayReadNativeMeasurementGraph(input.getProgram())) return false;
+  const program = input.getProgram();
+  if (mayReadNativeMeasurementGraph(program)) return false;
   collectEffectInputProviderDependencies(input);
   collectPropChangeStateDependencies(input);
+  if (
+    !input.sourceText.includes("\\u") &&
+    !(input.sourceText.includes("useState") && input.sourceText.includes("useRef"))
+  )
+    return;
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  const context = { scopes, filename: input.absoluteFilePath };
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "CallExpression")) isOmittedPrivateNullStateIdentityWrite(node, context);
+  });
 };
 
 const flattenProgramImportEntries = (program: EsTreeNode): ImportEntryName[] => {

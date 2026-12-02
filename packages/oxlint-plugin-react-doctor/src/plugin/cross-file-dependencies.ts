@@ -24,6 +24,7 @@ import {
   hasNamedReactCallbackRefImports,
   hasNamedReactStateImport,
   mayUseFixedLiteralJsxReduction,
+  mayUseNativeSearchParamsMemo,
   mayUseReactStateProvider,
   resolveStockReactJsxDialect,
 } from "./utils/react-state-provider-snapshot.js";
@@ -945,6 +946,13 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
   }
   if (mayUseGuardedRefCallback(input.sourceText) && reactImports.length > 0) {
     hasConfiguredReactHookOverride(input.absoluteFilePath);
+  }
+  if (
+    mayUseNativeSearchParamsMemo(input.sourceText) &&
+    reactImports.some(({ exportedName }) => exportedName === "useMemo")
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    hasAlternateInstalledReactProvider(input.absoluteFilePath);
   }
   const couldUseEffect = input.sourceText.includes("useEffect") || input.sourceText.includes("\\u");
   if (!couldUseEffect && !input.sourceText.includes("useCallback")) return;

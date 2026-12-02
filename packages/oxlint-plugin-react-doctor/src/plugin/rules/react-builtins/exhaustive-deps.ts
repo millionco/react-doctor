@@ -99,6 +99,7 @@ import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callba
 import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned-ref.js";
 import { resolveDebouncedDependencyCallback } from "./exhaustive-deps-debounced-callback.js";
 import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
+import { findNativeSearchParamsMemoReadCoverage } from "./exhaustive-deps-native-search-params.js";
 import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
 import { resolveImportedForwarderSourceKeys } from "./exhaustive-deps-imported-forwarder.js";
 import { isClosedMemoRefGetterCapture } from "./exhaustive-deps-closed-memo-ref-getter.js";
@@ -3964,9 +3965,15 @@ If the missing value is recreated every render, move it inside the hook or stabi
           missingCaptureKeys,
           scopes: context.scopes,
         });
+        const nativeQueryCoverage =
+          hookName === "useMemo"
+            ? findNativeSearchParamsMemoReadCoverage(node, missingCaptureKeys, context)
+            : null;
         const reportableMissingCaptureKeys = missingCaptureKeys.filter(
           (captureKey) =>
-            !literalIndexCoverage.has(captureKey) && !callbackCoveredKeys?.has(captureKey),
+            captureKey !== nativeQueryCoverage &&
+            !literalIndexCoverage.has(captureKey) &&
+            !callbackCoveredKeys?.has(captureKey),
         );
         const shouldGroupMissingDeps = !hasLiteralDepElement;
         const [soleMissingCapture] = missingCaptureKeys;

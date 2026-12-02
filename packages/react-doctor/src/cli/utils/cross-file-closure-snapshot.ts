@@ -97,6 +97,9 @@ export const createCrossFileClosureSnapshot = (
       if (mayUseReactStateProvider(sourceText)) ruleIds.push("effect-needs-cleanup");
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
         ruleIds.push("no-prop-callback-in-effect");
+      if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {
+        ruleIds.push("exhaustive-deps");
+      }
       if (ruleIds.length === 0) continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,

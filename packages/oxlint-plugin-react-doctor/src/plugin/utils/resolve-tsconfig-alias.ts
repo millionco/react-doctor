@@ -45,6 +45,8 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
   let inString = false;
   let inLineComment = false;
   let inBlockComment = false;
+  let pendingCommaOffset: number | null = null;
+  const trailingCommaOffsets: number[] = [];
   for (let index = 0; index < text.length; index++) {
     const character = text[index];
     const nextCharacter = text[index + 1];
@@ -80,6 +82,7 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
       continue;
     }
     if (character === '"') {
+      pendingCommaOffset = null;
       inString = true;
       output += character;
       continue;
@@ -94,10 +97,26 @@ const stripJsonComments = (text: string, strictJsonc = false): string => {
       index++;
       continue;
     }
+    if (character === ",") {
+      pendingCommaOffset = output.length;
+    } else if (character.trim() !== "") {
+      if (pendingCommaOffset !== null && (character === "}" || character === "]")) {
+        trailingCommaOffsets.push(pendingCommaOffset);
+      }
+      pendingCommaOffset = null;
+    }
     output += character;
   }
   if (strictJsonc && (inString || inBlockComment)) return "";
-  return output.replace(/,(\s*[}\]])/g, "$1");
+  if (trailingCommaOffsets.length === 0) return output;
+  const chunks: string[] = [];
+  let remainingStart = 0;
+  for (const offset of trailingCommaOffsets) {
+    chunks.push(output.slice(remainingStart, offset));
+    remainingStart = offset + 1;
+  }
+  chunks.push(output.slice(remainingStart));
+  return chunks.join("");
 };
 
 export const parseTsconfigJson = (
@@ -111,7 +130,7 @@ export const parseTsconfigJson = (
         ? normalizedSource
         : stripJsonComments(normalizedSource, parseMode === "jsonc"),
     );
-    return isObjectRecord(parsed) ? parsed : null;
+    return isObjectRecord(parsed) && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }

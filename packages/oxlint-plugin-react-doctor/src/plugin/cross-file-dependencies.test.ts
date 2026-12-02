@@ -1626,6 +1626,27 @@ describe("no-effect-chain compiler-dependent disposal collector", () => {
   });
 });
 
+it("records nested Motion provider probe state", () => {
+  const manifest = writeFixtureFile(
+    "package.json",
+    JSON.stringify({ dependencies: { "framer-motion": "^11.11.1", react: "18.3.1" } }),
+  );
+  const entry = writeFixtureFile(
+    "src/Tracker.tsx",
+    'import { useScroll } from "framer-motion"; export const Tracker = () => useScroll();',
+  );
+  const trace = collectFor(entry, ["effect-needs-cleanup"]);
+  expect(trace?.contentPaths.has(manifest)).toBe(true);
+  expect(trace?.contentPaths.has(fixturePath("src/tsconfig.json"))).toBe(true);
+  expect(trace?.contentPaths.has(fixturePath("src/pnpm-workspace.yaml"))).toBe(true);
+  expect(trace?.existencePaths.has(fixturePath("src/next.config.mjs"))).toBe(true);
+  expect(trace?.existencePaths.has(fixturePath("src/gatsby-node.ts"))).toBe(true);
+  expect(trace?.existencePaths.has(fixturePath("src/tsconfig.json"))).toBe(true);
+  fs.mkdirSync(fixturePath("src/tsconfig.json"));
+  const unreadable = collectFor(entry, ["effect-needs-cleanup"]);
+  expect(unreadable?.existencePaths.has(fixturePath("src/tsconfig.json"))).toBe(true);
+});
+
 it("records React provider inputs for a shared window timeout", () => {
   writeFixtureFile("package.json", JSON.stringify({ dependencies: { react: "19.2.7" } }));
   const entry = writeFixtureFile(

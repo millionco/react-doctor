@@ -1010,6 +1010,95 @@ export function Panel() {
     expect(lookup()).not.toBeNull();
   });
 
+  it("revalidates returned Motion cleanup after ignored provider edits", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nested-motion-provider", {
+      files: {
+        ".gitignore": "src/tsconfig.json\nsrc/next.config.mjs\n",
+        "src/App.tsx": String.raw`
+          import * as React from "react";
+          import { useScroll } from "framer\x2dmotion";
+          export function App() {
+            const { scrollY } = useScroll();
+            React.useEffect(() => scrollY.on("change", () => {}), [scrollY]);
+            return null;
+          }
+        `,
+      },
+    });
+    const manifest = path.join(projectDirectory, "package.json");
+    const original = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        ...original,
+        dependencies: { ...original.dependencies, "framer-motion": "^11.11.1" },
+      }),
+    );
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const analyzedFiles = ["src/App.tsx"];
+    const stockPayload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    createScanResultCache(projectDirectory).store(key, stockPayload);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const tsconfig = path.join(projectDirectory, "src", "tsconfig.json");
+    fs.writeFileSync(
+      tsconfig,
+      JSON.stringify({ compilerOptions: { paths: { "framer-motion": ["./provider"] } } }),
+    );
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...stockPayload,
+      diagnostics: [diagnostic(projectDirectory)],
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([
+      diagnostic(projectDirectory),
+    ]);
+    fs.unlinkSync(tsconfig);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory).store(key, stockPayload);
+    const noRemap = JSON.stringify({
+      compilerOptions: { paths: { "unused-motion": ["./provider"] } },
+    });
+    const withRemap = JSON.stringify({
+      compilerOptions: { paths: { "framer-motion": ["./provider"] } },
+    });
+    expect(withRemap.length).toBe(noRemap.length);
+    fs.writeFileSync(tsconfig, noRemap);
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    createScanResultCache(projectDirectory).store(key, {
+      ...stockPayload,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+    fs.writeFileSync(tsconfig, withRemap);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    fs.unlinkSync(tsconfig);
+    createScanResultCache(projectDirectory).store(key, stockPayload);
+
+    fs.mkdirSync(tsconfig);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    fs.rmdirSync(tsconfig);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const nextConfig = path.join(projectDirectory, "src", "next.config.mjs");
+    fs.writeFileSync(nextConfig, "export default {};\n");
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    fs.unlinkSync(nextConfig);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

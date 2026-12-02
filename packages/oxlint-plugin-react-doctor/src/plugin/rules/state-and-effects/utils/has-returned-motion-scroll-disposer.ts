@@ -1,3 +1,6 @@
+import * as path from "node:path";
+import { hasCompleteSymbolReferences } from "../../../utils/has-complete-symbol-references.js";
+import { hasStockMotionScrollProvider } from "../../../utils/has-configured-react-import-override.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { resolveConstIdentifierRootSymbol } from "../../../utils/resolve-const-identifier-root-symbol.js";
 import { getResolvedStaticPropertyName } from "../../../utils/get-resolved-static-property-name.js";
@@ -65,6 +68,9 @@ const motionScrollCallsByAnalysis = new WeakMap<
   Map<EsTreeNode, ReadonlySet<EsTreeNode> | null>
 >();
 
+const isMotionScrollModule = (source: string): boolean =>
+  source === "motion/react" || source === "framer-motion";
+
 const isMotionProviderModule = (source: string): boolean =>
   [...MOTION_PROVIDER_MODULE_ROOTS].some(
     (root) => source === root || source.startsWith(`${root}/`),
@@ -86,7 +92,8 @@ const isClosedRuntimeNamedImport = (
     declaration.importKind === "type" ||
     !isNodeOfType(symbol.declarationNode, "ImportSpecifier") ||
     symbol.declarationNode.importKind === "type" ||
-    getImportedName(symbol.declarationNode) !== importedName
+    getImportedName(symbol.declarationNode) !== importedName ||
+    !hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes)
   )
     return false;
   const cache =
@@ -109,6 +116,61 @@ const isClosedRuntimeNamedImport = (
   return valid;
 };
 
+const getClosedMotionScrollImportSource = (
+  identifier: EsTreeNode,
+  context: RuleContext,
+): string | null => {
+  if (!isNodeOfType(identifier, "Identifier")) return null;
+  const binding = context.scopes.symbolFor(identifier);
+  const declaration = binding ? getImportDeclarationForSymbol(binding) : null;
+  const source = declaration?.source.value;
+  return typeof source === "string" &&
+    isMotionScrollModule(source) &&
+    isClosedRuntimeNamedImport(identifier, source, "useScroll", context)
+    ? source
+    : null;
+};
+
+const isClosedReactEffectCall = (callee: EsTreeNode, context: RuleContext): boolean => {
+  if (isClosedRuntimeNamedImport(callee, "react", "useEffect", context)) return true;
+  if (
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.optional ||
+    callee.computed ||
+    !isNodeOfType(callee.property, "Identifier") ||
+    callee.property.name !== "useEffect" ||
+    !isNodeOfType(callee.object, "Identifier")
+  )
+    return false;
+  const binding = context.scopes.symbolFor(callee.object);
+  const declaration = binding ? getImportDeclarationForSymbol(binding) : null;
+  if (
+    !binding ||
+    binding.kind !== "import" ||
+    !declaration ||
+    declaration.source.value !== "react" ||
+    declaration.importKind === "type" ||
+    !isNodeOfType(binding.declarationNode, "ImportNamespaceSpecifier") ||
+    !hasCompleteSymbolReferences(binding, context.scopes.rootScope.node, context.scopes)
+  )
+    return false;
+  return binding.references.every(({ identifier, flag }) => {
+    if (isTypeScriptTypePosition(identifier)) return true;
+    const member = identifier.parent;
+    return (
+      flag === "read" &&
+      isNodeOfType(member, "MemberExpression") &&
+      member.object === identifier &&
+      !member.optional &&
+      !member.computed &&
+      !isWithinAssignmentTarget(member) &&
+      isNodeOfType(member.parent, "CallExpression") &&
+      member.parent.callee === member &&
+      !member.parent.optional
+    );
+  });
+};
+
 const hasUnresolvedMotionWriteReceiver = (
   member: EsTreeNodeOfType<"MemberExpression">,
   context: RuleContext,
@@ -127,8 +189,11 @@ const hasUnresolvedMotionWriteReceiver = (
   if (symbol?.kind !== "const" || !symbol.initializer) return false;
   const initialization = stripParenExpression(symbol.initializer);
   if (!isNodeOfType(initialization, "CallExpression") || initialization.optional) return false;
-  return [...MOTION_RUNTIME_IMPORT_NAMES].some((name) =>
-    isClosedRuntimeNamedImport(initialization.callee, "motion/react", name, context),
+  return (
+    getClosedMotionScrollImportSource(initialization.callee, context) !== null ||
+    [...MOTION_RUNTIME_IMPORT_NAMES].some((name) =>
+      isClosedRuntimeNamedImport(initialization.callee, "motion/react", name, context),
+    )
   );
 };
 
@@ -136,6 +201,7 @@ const hasOrdinaryMotionProviders = (context: RuleContext): boolean => {
   const cached = motionProviderValidityByAnalysis.get(context.scopes);
   if (cached !== undefined) return cached;
   let valid = true;
+  let reactNamespaceCount = 0;
   try {
     walkAst(context.scopes.rootScope.node, (node) => {
       if (!valid) return false;
@@ -150,6 +216,13 @@ const hasOrdinaryMotionProviders = (context: RuleContext): boolean => {
       if (isTypeScriptTypePosition(node)) return false;
       if (isNodeOfType(node, "ImportDeclaration")) {
         const source = node.source.value;
+        if (node.importKind !== "type" && node.specifiers.length === 0) valid = false;
+        if (source === "react" && node.importKind !== "type") {
+          reactNamespaceCount += node.specifiers.filter((specifier) =>
+            isNodeOfType(specifier, "ImportNamespaceSpecifier"),
+          ).length;
+          if (reactNamespaceCount > 1) valid = false;
+        }
         if (source === "vm" || source === "node:vm") {
           if (
             node.importKind !== "type" &&
@@ -161,6 +234,18 @@ const hasOrdinaryMotionProviders = (context: RuleContext): boolean => {
             valid = false;
           if (node.importKind !== "type" && !node.specifiers.length) valid = false;
         }
+        if (
+          source === "react" &&
+          node.importKind !== "type" &&
+          node.specifiers.some(
+            (specifier) =>
+              isNodeOfType(specifier, "ImportDefaultSpecifier") ||
+              (isNodeOfType(specifier, "ImportSpecifier") &&
+                specifier.importKind !== "type" &&
+                getImportedName(specifier) === "default"),
+          )
+        )
+          valid = false;
         if (typeof source !== "string" || !isMotionProviderModule(source)) return;
         if (node.importKind !== "type" && !node.specifiers.length) valid = false;
         for (const specifier of node.specifiers) {
@@ -179,8 +264,9 @@ const hasOrdinaryMotionProviders = (context: RuleContext): boolean => {
           }
           const importedName = getImportedName(specifier);
           if (
-            source !== "motion/react" ||
+            !isMotionScrollModule(source) ||
             !importedName ||
+            (source === "framer-motion" && importedName !== "useScroll") ||
             !MOTION_RUNTIME_IMPORT_NAMES.has(importedName) ||
             !isClosedRuntimeNamedImport(specifier.local, source, importedName, context)
           )
@@ -253,7 +339,7 @@ const getMotionEffectCall = (
     effectCallback !== callback ||
     !isNodeOfType(dependencies, "ArrayExpression") ||
     otherArguments.length ||
-    !isClosedRuntimeNamedImport(effectCall.callee, "react", "useEffect", context)
+    !isClosedReactEffectCall(effectCall.callee, context)
   )
     return null;
   return effectCall;
@@ -306,12 +392,20 @@ const collectMotionScrollCalls = (
     !isNodeOfType(initialization, "CallExpression") ||
     initialization.optional ||
     initialization.arguments.length ||
-    !isClosedRuntimeNamedImport(initialization.callee, "motion/react", "useScroll", context) ||
     declarationStart === null ||
     findRenderPhaseComponentOrHook(declaration, context.scopes) !==
       findEnclosingFunction(declaration)
   )
     return null;
+  const source = getClosedMotionScrollImportSource(initialization.callee, context);
+  if (!source) return null;
+  const hasPhysicalFilename = context.filename !== undefined && path.isAbsolute(context.filename);
+  if (
+    (source === "framer-motion" || hasPhysicalFilename) &&
+    !hasStockMotionScrollProvider(context.filename, source)
+  ) {
+    return null;
+  }
   const calls = new Set<EsTreeNode>();
   const keys = new Set<string>();
   for (const property of declaration.id.properties) {
@@ -330,7 +424,8 @@ const collectMotionScrollCalls = (
       !symbol ||
       symbol.kind !== "const" ||
       symbol.declarationNode !== declaration ||
-      symbol.bindingIdentifier !== property.value
+      symbol.bindingIdentifier !== property.value ||
+      !hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes)
     )
       return null;
     for (const reference of symbol.references) {
@@ -351,7 +446,7 @@ const collectMotionScrollCalls = (
         if (
           !isNodeOfType(effectCall, "CallExpression") ||
           effectCall.optional ||
-          !isClosedRuntimeNamedImport(effectCall.callee, "react", "useEffect", context)
+          !isClosedReactEffectCall(effectCall.callee, context)
         )
           return null;
         const [, dependencies] = effectCall.arguments;
@@ -393,20 +488,17 @@ export const hasReturnedMotionScrollDisposer = (
 ): boolean => {
   if (
     !isNodeOfType(registration, "CallExpression") ||
-    !isNodeOfType(registration.callee, "MemberExpression")
+    !isNodeOfType(registration.callee, "MemberExpression") ||
+    registration.callee.optional ||
+    registration.callee.computed ||
+    !isNodeOfType(registration.callee.property, "Identifier") ||
+    registration.callee.property.name !== "on"
   )
     return false;
   const receiver = registration.callee.object;
   if (!isNodeOfType(receiver, "Identifier")) return false;
   const symbol = context.scopes.symbolFor(receiver);
   if (!symbol || !isNodeOfType(symbol.declarationNode, "VariableDeclarator")) return false;
-  const effectCall = getMotionEffectCall(callback, context);
-  if (
-    !effectCall ||
-    getReturnedMotionEffect(registration, context) !== effectCall ||
-    !hasOrdinaryMotionProviders(context)
-  )
-    return false;
   const cache =
     motionScrollCallsByAnalysis.get(context.scopes) ??
     new Map<EsTreeNode, ReadonlySet<EsTreeNode> | null>();
@@ -414,5 +506,11 @@ export const hasReturnedMotionScrollDisposer = (
   const declaration = symbol.declarationNode;
   if (!cache.has(declaration))
     cache.set(declaration, collectMotionScrollCalls(declaration, context));
-  return cache.get(declaration)?.has(registration) ?? false;
+  if (!cache.get(declaration)?.has(registration)) return false;
+  const effectCall = getMotionEffectCall(callback, context);
+  return (
+    effectCall !== null &&
+    getReturnedMotionEffect(registration, context) === effectCall &&
+    hasOrdinaryMotionProviders(context)
+  );
 };

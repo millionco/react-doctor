@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
+  mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
   mayUseReactStateProvider,
   resetManifestCaches,
@@ -100,6 +101,7 @@ export const createCrossFileClosureSnapshot = (
       const ruleIds: string[] = [];
       if (
         mayUseReactStateProvider(sourceText) ||
+        mayUseDeferredDocumentListener(sourceText) ||
         (sourceText.includes("for") && sourceText.includes("of")) ||
         sourceText.includes("\\u")
       ) {

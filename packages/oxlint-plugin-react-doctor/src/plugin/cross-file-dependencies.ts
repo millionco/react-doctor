@@ -24,6 +24,7 @@ import {
   hasStockBatchedReactDomClient,
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
+  mayUsePushedNativeListenerCleanup,
   hasNamedMemoRefGetterImports,
   mayUseMemoRefGetterProvider,
   hasNamedReactCallbackRefImports,
@@ -374,7 +375,8 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     (usesReactEffect && mayUseSharedWindowTimeoutCleanup(input.sourceText)) ||
     ((mayUseClosedSetCleanup(input.sourceText) ||
       mayUseReturnedMemoListenerCleanup(input.sourceText) ||
-      mayUsePrivateMappedTimeoutCleanup(input.sourceText)) &&
+      mayUsePrivateMappedTimeoutCleanup(input.sourceText) ||
+      mayUsePushedNativeListenerCleanup(input.sourceText)) &&
       reactImports.length > 0)
   ) {
     hasAlternateReactHookProvider(input.absoluteFilePath);

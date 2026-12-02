@@ -18,6 +18,7 @@ import {
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
   mayUseMemoRefGetterProvider,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
@@ -141,7 +142,7 @@ export const materializeSourceTree = (input: {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
     const reactProviderFiles: string[] = [];
-    const guardedCopySources: string[] = [];
+    const physicalReactProviderFiles: string[] = [];
     const reactProviderJsxFiles = new Set<string>();
     const omittedHeadRuntimeConfigs = new Set<string>();
     let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
@@ -171,12 +172,14 @@ export const materializeSourceTree = (input: {
       ) {
         delegatedIntervalSourcePaths.add(toBrowserTreePath(relativePath));
       }
-      const mayUseGuardedCopy = mayUseGuardedNestedCopyReactHost(content);
       const mayUseLiteralReduction = mayUseFixedLiteralJsxReduction(content);
-      if (mayUseGuardedCopy) guardedCopySources.push(relativePath);
+      const needsPhysicalReactProvider =
+        mayUseGuardedNestedCopyReactHost(content) ||
+        mayUseQualifiedSharedWindowTimeoutCleanup(content);
+      if (needsPhysicalReactProvider) physicalReactProviderFiles.push(relativePath);
       if (input.readSnapshotConfig) {
         const providerKind = readReactProviderMaterializationKind(candidateTargetPath, content);
-        if (mayUseGuardedCopy || providerKind) reactProviderFiles.push(relativePath);
+        if (needsPhysicalReactProvider || providerKind) reactProviderFiles.push(relativePath);
         if (providerKind === "jsx") reactProviderJsxFiles.add(relativePath);
       }
       if (
@@ -280,7 +283,7 @@ export const materializeSourceTree = (input: {
         resolvedTempDirectory,
         new Set([...projectDirectories, ...resolutionDirectories]),
         input.readSnapshotConfig === undefined,
-        guardedCopySources,
+        physicalReactProviderFiles,
       ),
     );
     if (reactProviderFiles.length > 0 && input.readSnapshotConfig) {

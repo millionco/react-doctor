@@ -46,6 +46,7 @@ export {
   getUnverifiedReactCompilerSnapshotFilename,
   hasConfiguredReactImportOverrideAbove,
   REACT_IMPORT_SNAPSHOT_COMPILER_NAMES,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {

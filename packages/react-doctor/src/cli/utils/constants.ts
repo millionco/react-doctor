@@ -76,7 +76,7 @@ export const BASELINE_SOURCE_COPY_CONCURRENCY = 32;
 // Bumped to 10: entries for imported host yields now bypass whole-result storage.
 // Bumped to 20: caller-owned event lists can depend on files outside the local import graph.
 // Bumped to 24: private fluent event providers have cross-file probes.
-export const SCAN_RESULT_CACHE_SCHEMA_VERSION = 24;
+export const SCAN_RESULT_CACHE_SCHEMA_VERSION = 25;
 export const SCAN_RESULT_CACHE_MAX_ENTRY_COUNT = 20;
 export const SCAN_RESULT_CACHE_FILENAME = "scan-cache.json";
 // The dirty-worktree cache-key fingerprint content-hashes every path `git

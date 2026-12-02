@@ -360,3 +360,10 @@ export const mayUseReturnedMemoListenerCleanup = (sourceText: string): boolean =
     sourceText.includes("Set") &&
     sourceText.includes("off")) ||
   sourceText.includes("\\");
+
+export const mayUseQualifiedSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
+  mayUseSharedWindowTimeoutCleanup(sourceText) &&
+  ((sourceText.includes("react-dom/client") &&
+    sourceText.includes("createRoot") &&
+    sourceText.includes("useState")) ||
+    sourceText.includes("\\"));

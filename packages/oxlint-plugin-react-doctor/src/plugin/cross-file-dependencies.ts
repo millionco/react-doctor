@@ -946,19 +946,10 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   const program = input.getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);
-  let hasDestructuredHookCandidate = false;
   walkAst(program, (node) => {
     if (mayUseDeferredMemo && isNodeOfType(node, "CallExpression"))
       findDeferredBooleanMemoGuard(node, input.absoluteFilePath, scopes);
     if (!mayUseImportedHookMembers || !isNodeOfType(node, "VariableDeclarator")) return;
-    if (
-      isNodeOfType(node.id, "ObjectPattern") &&
-      isNodeOfType(node.init, "CallExpression") &&
-      isNodeOfType(node.init.callee, "Identifier") &&
-      HOOK_NAME_PATTERN.test(node.init.callee.name)
-    )
-      hasDestructuredHookCandidate = true;
-
     const bindings = isNodeOfType(node.id, "Identifier")
       ? [node.id]
       : isNodeOfType(node.id, "ObjectPattern")
@@ -971,10 +962,14 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
     for (const binding of bindings) {
       const symbol = scopes.symbolFor(binding);
       if (symbol)
-        getStableImportedHookMemberKeys({ symbol, scopes, filename: input.absoluteFilePath });
+        getStableImportedHookMemberKeys({
+          symbol,
+          scopes,
+          filename: input.absoluteFilePath,
+          markUncacheable: input.markUncacheable,
+        });
     }
   });
-  if (hasDestructuredHookCandidate) return false;
 };
 
 const collectPropTypesObjectValidatorDependencies: CrossFileDependencyCollector = ({
@@ -1002,7 +997,7 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
   for (const config of getPossibleTsupMemoConfigs(input.absoluteFilePath, input.sourceText)) {
     recordExistenceProbe(config);
   }
-  if (collectForwardedHookDependencies(input) === false) return false;
+  collectForwardedHookDependencies(input);
   const reactImports = flattenImportEntries(input.staticImports).filter(
     (entry) => entry.source === "react",
   );
@@ -1041,7 +1036,7 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
 };
 
 const collectMemoDefaultDependencies: CrossFileDependencyCollector = (input) => {
-  if (collectForwardedHookDependencies(input) === false) return false;
+  collectForwardedHookDependencies(input);
   if (
     !flattenImportEntries(input.staticImports).some(
       (entry) => entry.source.startsWith(".") && entry.exportedName === "default",

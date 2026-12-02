@@ -35,6 +35,7 @@ export interface ImportedHookMemberOptions {
   readonly symbol: SymbolDescriptor;
   readonly scopes: ScopeAnalysis;
   readonly filename: string | undefined;
+  readonly markUncacheable?: () => void;
 }
 
 const scopesByProgram = new WeakMap<EsTreeNode, ScopeAnalysis>();
@@ -167,6 +168,7 @@ export const getStableImportedHookMemberKeys = ({
   symbol,
   scopes,
   filename,
+  markUncacheable,
 }: ImportedHookMemberOptions): ReadonlySet<string> | null => {
   const declaration = symbol.declarationNode;
   const isDestructuredCallback =
@@ -251,6 +253,7 @@ export const getStableImportedHookMemberKeys = ({
     })
   )
     return null;
+  if (isDestructuredCallback) markUncacheable?.();
   const hasProviderHazardIn = (providerScopes: ScopeAnalysis): boolean => {
     if (hasReactDefaultProviderMutation(hookName, providerScopes)) return true;
     let hasProviderHazard = false;

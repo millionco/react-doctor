@@ -1,4 +1,5 @@
 import { collectPrivateFluentEventRegistrations } from "./utils/collect-private-fluent-event-registrations.js";
+import { mayUseNativeOffsetMeasurementReset } from "./rules/state-and-effects/utils/is-native-offset-measurement-reset.js";
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
 import { mayUseDeferredDocumentListener } from "./utils/may-use-deferred-document-listener.js";
 import { lstatSync } from "node:fs";
@@ -792,6 +793,7 @@ const collectBrowserGuardDependencies: CrossFileDependencyCollector = ({
 const collectNoAdjustStateDependencies: CrossFileDependencyCollector = (input) => {
   // Native attachment checks depend on path identity as well as file existence and content.
   // The sidecar fingerprint cannot express path identity. Re-lint potential users on every scan.
+  if (mayUseNativeOffsetMeasurementReset(input.sourceText)) return false;
   const program = input.getProgram();
   if (mayReadNativeMeasurementGraph(program)) return false;
   collectEffectInputProviderDependencies(input);

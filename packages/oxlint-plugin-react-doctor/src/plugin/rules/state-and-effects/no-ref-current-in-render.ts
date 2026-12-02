@@ -1,3 +1,4 @@
+import { hasLexicalReceiverReference } from "../../utils/has-lexical-receiver-reference.js";
 import { isTypedReduxStoreFactoryInitialization } from "./utils/is-typed-redux-store-factory-initialization.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
@@ -684,6 +685,7 @@ const isPredictableInitializationValue = (
   scopes: ScopeAnalysis,
   requiresClosedTruthyDomain: boolean,
 ): boolean => {
+  const initializationExpression = stripParenExpression(node);
   const value = resolveInitializationValue(node, scopes);
   return Boolean(
     value &&
@@ -692,7 +694,11 @@ const isPredictableInitializationValue = (
         isPassiveRefRecordInitialization(value, writeNode, renderOwner, scopes))) &&
     !containsNonDeterministicSource(value) &&
     ((isProvablyTruthyInitializationValue(value, scopes) &&
-      (!requiresClosedTruthyDomain || !refHasDeclaredType(refSymbol))) ||
+      (!requiresClosedTruthyDomain ||
+        !refHasDeclaredType(refSymbol) ||
+        (isNodeOfType(initializationExpression, "ArrowFunctionExpression") &&
+          !hasLexicalReceiverReference(initializationExpression, scopes)) ||
+        isNodeOfType(initializationExpression, "FunctionExpression"))) ||
       refHasClosedFalsySentinelDomain(refSymbol, value, scopes)),
   );
 };

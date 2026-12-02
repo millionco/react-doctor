@@ -32,6 +32,7 @@ interface OwnedAbortSignalCommandOptions {
   call: EsTreeNode;
   context: RuleContext;
   isParentCallbackExpression: (expression: EsTreeNode) => boolean;
+  isAllowedInterveningCall?: (call: EsTreeNode) => boolean;
 }
 
 const unsafeNativeProviderByScopes = new WeakMap<ScopeAnalysis, boolean>();
@@ -225,6 +226,7 @@ export const getOwnedAbortSignalCommandProof = ({
   call,
   context,
   isParentCallbackExpression,
+  isAllowedInterveningCall,
 }: OwnedAbortSignalCommandOptions): OwnedAbortSignalCommandProof | null => {
   if (
     !isNodeOfType(call, "CallExpression") ||
@@ -284,7 +286,7 @@ export const getOwnedAbortSignalCommandProof = ({
     const start = getNodeStartIndex(node);
     if (start < getNodeEndIndex(creation) || start >= getNodeStartIndex(call)) return;
     if (
-      isNodeOfType(node, "CallExpression") ||
+      (isNodeOfType(node, "CallExpression") && !isAllowedInterveningCall?.(node)) ||
       isNodeOfType(node, "NewExpression") ||
       isNodeOfType(node, "AwaitExpression") ||
       isNodeOfType(node, "YieldExpression")

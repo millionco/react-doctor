@@ -441,7 +441,22 @@ const collectEffectInputProviderDependencies: CrossFileDependencyCollector = (in
   collectImportedInputProviderDependencies(input);
 };
 
+const collectEffectStateHistoryDependencies: CrossFileDependencyCollector = (input) => {
+  if (!input.sourceText.includes("typeof")) return;
+  const entries = flattenImportEntries(input.staticImports);
+  const reactExports = new Set(
+    entries.filter((entry) => entry.source === "react").map((entry) => entry.exportedName),
+  );
+  if (reactExports.has("useEffect") && reactExports.has("useState")) {
+    const filename = input.absoluteFilePath;
+    hasConfiguredReactImportOverride(filename, "react");
+    hasAlternateInstalledReactProvider(filename);
+    hasStockBatchedReactDomClient(filename);
+  }
+};
+
 const collectDerivedStateEffectDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectStateHistoryDependencies(input);
   collectEffectInputProviderDependencies(input);
   collectNativeEventWriterHostDependencies(input.getProgram(), input.absoluteFilePath);
 };

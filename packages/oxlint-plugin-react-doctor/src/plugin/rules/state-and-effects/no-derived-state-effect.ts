@@ -14,6 +14,7 @@ import { isObservedCommittedStateSnapshot } from "./utils/is-observed-committed-
 import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-repair.js";
 import { hasUserInputSetterWriter } from "./utils/has-user-input-setter-writer.js";
 import { isMatchedSdkStateSnapshot } from "./utils/is-matched-sdk-state-snapshot.js";
+import { isStateHistoryAccumulation } from "./utils/is-state-history-accumulation.js";
 
 export const noDerivedStateEffect = defineRule({
   id: "no-derived-state-effect",
@@ -34,7 +35,8 @@ export const noDerivedStateEffect = defineRule({
           ((fact.isRenderKnownCopy &&
             !fact.resetsSourceState &&
             !fact.hasConsumedStateAccumulator &&
-            !isDirectNumericStateAccumulation(context, node, fact)) ||
+            !isDirectNumericStateAccumulation(context, node, fact) &&
+            !isStateHistoryAccumulation(context, node, fact)) ||
             isRenderKnownSelectionRepair(analysis, node, fact)) &&
           !hasAdjacentImperativeRefCommand(analysis, context, node, fact.callExpression) &&
           !isCachedAsyncResultIdentityStamp(

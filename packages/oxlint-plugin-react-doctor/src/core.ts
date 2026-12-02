@@ -54,6 +54,7 @@ export {
 export {
   APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS,
   captureReactStateProviderSnapshot,
+  FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
   hasNamedMemoRefGetterImports,
   mayUseAppendOnlyExternalStoreProvider,
   mayUseMemoRefGetterProvider,
@@ -108,6 +109,7 @@ export {
   collectCrossFileDependencyProbes,
 } from "./plugin/cross-file-dependencies.js";
 export {
+  mayUseClosedFluentClassCleanup,
   mayUseClosedSetCleanup,
   mayUseReturnedMemoListenerCleanup,
 } from "./plugin/utils/has-configured-react-import-override.js";

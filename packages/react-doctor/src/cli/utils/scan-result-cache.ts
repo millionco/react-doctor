@@ -806,6 +806,14 @@ export const createScanResultCache = (
           })
         : undefined;
       if (mirroredLoadingProviderStamp === null) return;
+      // The worker used the provider verdict captured before lint.
+      if (
+        payload.reactStateProviderSnapshot?.some(
+          ({ fluentClassStock }) => fluentClassStock !== undefined,
+        ) &&
+        !isCurrentReactStateProviderSnapshot(payload.reactStateProviderSnapshot)
+      )
+        return;
       const reactProviderDirectories = collectReactProviderDirectories(payload);
       if (reactProviderDirectories === null) return;
       // Never reconstruct the compiler decision after analysis. An ignored

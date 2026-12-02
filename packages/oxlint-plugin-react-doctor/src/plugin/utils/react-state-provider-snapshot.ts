@@ -9,7 +9,9 @@ import {
 } from "./has-alternate-installed-react-provider.js";
 import { hasConfiguredJsxRuntime } from "./has-configured-jsx-runtime.js";
 import {
+  hasConfiguredReactHookOverride,
   hasConfiguredReactImportOverride,
+  mayUseClosedFluentClassCleanup,
   mayUseClosedContextualCollectionCleanup,
 } from "./has-configured-react-import-override.js";
 import { resetManifestCaches } from "./read-nearest-package-manifest.js";
@@ -31,6 +33,7 @@ import {
 } from "./has-only-static-next-compiler-config.js";
 import { isPathInside } from "./is-path-inside.js";
 
+export const FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING = "fluentClassProviderStockFiles";
 export const REACT_STATE_PROVIDER_STOCK_FILES_SETTING = "reactStateProviderStockFiles";
 export const REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING = "reactStateJsxRuntimeStockFiles";
 export const STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING = "stencilClassicJsxSnapshotFiles";
@@ -49,7 +52,8 @@ export interface ExternalStoreProviderDecision {
 
 export interface ReactStateProviderDecision {
   readonly filename: string;
-  readonly stock: boolean;
+  readonly stock?: boolean;
+  readonly fluentClassStock?: boolean;
   readonly jsxDialect?: SelectedReactJsxDialect;
   readonly externalStoreProviders?: ReadonlyArray<ExternalStoreProviderDecision>;
 }
@@ -62,6 +66,7 @@ export interface ReactStateProviderScope {
   readonly selectedJsxCompilerConfigs?: SelectedJsxCompilerConfigs;
   readonly stencilClassicJsxFiles?: ReadonlySet<string>;
   readonly externalStoreProviderSelection?: ExternalStoreProviderSelection;
+  readonly hasUnprojectedFluentClassProviderConfig?: boolean;
 }
 
 const hasStockReactProvider = (
@@ -76,6 +81,26 @@ const hasStockReactProvider = (
     scope?.omittedRuntimeConfigs,
     verifiedCompilerConfigs,
   ) && !hasAlternateInstalledReactProvider(filename, "react", scope?.rootDirectory);
+
+export const resolveStockFluentClassReactProvider = (
+  filename: string | undefined,
+  scope?: ReactStateProviderScope,
+): boolean =>
+  !scope?.hasUnprojectedFluentClassProviderConfig &&
+  !hasConfiguredReactHookOverride(filename, scope?.rootDirectory, scope?.omittedRuntimeConfigs) &&
+  !hasAlternateInstalledReactProvider(
+    filename,
+    "react",
+    scope?.rootDirectory,
+    scope?.omittedRuntimeConfigs,
+    true,
+  );
+
+const isNamedReactEffectRuntimeImport = ({
+  importName,
+  isType,
+}: StaticImport["entries"][number]): boolean =>
+  !isType && importName.name !== null && EFFECT_HOOK_NAMES.has(importName.name);
 
 export const mayUseFixedLiteralJsxReduction = (source: string): boolean =>
   source.includes("<") && source.includes("reduce") && source.includes("push");
@@ -237,6 +262,16 @@ export const getReactProviderMaterializationKind = (
     return "react";
   }
   if (
+    mayUseClosedFluentClassCleanup(source) &&
+    (imports === undefined ||
+      imports.some(
+        ({ moduleRequest, entries }) =>
+          moduleRequest.value === "react" && entries.some(isNamedReactEffectRuntimeImport),
+      ))
+  ) {
+    return "react";
+  }
+  if (
     mayUseNativeSearchParamsMemo(source) &&
     (imports === undefined ||
       imports.some(
@@ -255,11 +290,7 @@ export const getReactProviderMaterializationKind = (
   return imports === undefined ||
     imports.some(
       ({ moduleRequest, entries }) =>
-        moduleRequest.value === "react" &&
-        entries.some(
-          ({ importName, isType }) =>
-            !isType && importName.name !== null && EFFECT_HOOK_NAMES.has(importName.name),
-        ),
+        moduleRequest.value === "react" && entries.some(isNamedReactEffectRuntimeImport),
     )
     ? "react"
     : null;
@@ -301,9 +332,13 @@ export const captureReactStateProviderSnapshot = (
     try {
       const source = fs.readFileSync(filename, "utf8");
       const externalStoreProviders = getExternalStoreProviderDecisions(filename, source, scope);
+      const fluentClass = mayUseClosedFluentClassCleanup(source)
+        ? { fluentClassStock: resolveStockFluentClassReactProvider(filename, scope) }
+        : {};
       if (mayUseReactStateProvider(source)) {
         decisions.push({
           filename,
+          ...fluentClass,
           stock: hasStockReactProvider(filename, scope),
           jsxDialect:
             mayUseCallbackRefReactStateProvider(source) ||
@@ -320,9 +355,12 @@ export const captureReactStateProviderSnapshot = (
       ) {
         decisions.push({
           filename,
+          ...fluentClass,
           stock: hasStockReactProvider(filename, scope),
           externalStoreProviders,
         });
+      } else if (fluentClass.fluentClassStock !== undefined) {
+        decisions.push({ filename, ...fluentClass });
       }
     } catch {
       // Keep the existing warning if an importer cannot be read.
@@ -336,17 +374,20 @@ export const isCurrentReactStateProviderSnapshot = (
   snapshot: ReactStateProviderSnapshot,
 ): boolean => {
   resetManifestCaches();
-  return snapshot.every(({ filename, stock, jsxDialect, externalStoreProviders }) => {
-    const currentStock = hasStockReactProvider(filename);
-    return (
-      currentStock === stock &&
-      (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect) &&
-      (externalStoreProviders?.every(
-        ({ source, stock }) => isSupportedExternalStoreProvider(filename, source) === stock,
-      ) ??
-        true)
-    );
-  });
+  return snapshot.every(
+    ({ filename, stock, jsxDialect, fluentClassStock, externalStoreProviders }) => {
+      return (
+        (stock === undefined || hasStockReactProvider(filename) === stock) &&
+        (fluentClassStock === undefined ||
+          resolveStockFluentClassReactProvider(filename) === fluentClassStock) &&
+        (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect) &&
+        (externalStoreProviders?.every(
+          ({ source, stock }) => isSupportedExternalStoreProvider(filename, source) === stock,
+        ) ??
+          true)
+      );
+    },
+  );
 };
 
 const stockFileSets = new WeakMap<ReadonlyArray<string>, ReadonlySet<string>>();
@@ -382,6 +423,12 @@ export const hasStockAppendOnlyExternalStoreProvider = (
     (filename) => isSupportedExternalStoreProvider(filename, source),
   );
 };
+export const hasStockFluentClassReactProvider = (context: RuleContext): boolean =>
+  matchesConfiguredStockFile(
+    context,
+    FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
+    resolveStockFluentClassReactProvider,
+  );
 
 export const hasStockReactStateProvider = (context: RuleContext): boolean =>
   matchesConfiguredStockFile(

@@ -16,6 +16,7 @@ import {
   hasConfiguredReactImportOverrideAbove,
   getReactProviderMaterializationKind,
   mayUseAppendOnlyExternalStoreProvider,
+  mayUseClosedFluentClassCleanup,
   mayUseFixedLiteralJsxReduction,
   hasStockInstalledReactJsxRuntime,
   mayUseGuardedNestedCopyReactHost,
@@ -55,6 +56,7 @@ import { materializeReactProviderLinks } from "./utils/materialize-react-provide
 const readReactProviderMaterializationKind = (filename: string, source: string) => {
   if (
     !mayUseReactStateProvider(source) &&
+    !mayUseClosedFluentClassCleanup(source) &&
     !mayUseIdentityUpdaterReactProvider(source) &&
     !mayUseMemoRefGetterProvider(source)
   )
@@ -145,6 +147,8 @@ export const materializeSourceTree = (input: {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
     const reactProviderFiles: string[] = [];
+    let hasFluentClassProviderCandidate = false;
+    let hasUnprojectedFluentClassProviderConfig = false;
     const physicalReactProviderFiles: string[] = [];
     const externalStoreProviderConfigPaths = new Set<string>();
     let externalStoreProviderSelection: ExternalStoreProviderSelection | undefined;
@@ -200,6 +204,9 @@ export const materializeSourceTree = (input: {
         const providerKind = readReactProviderMaterializationKind(candidateTargetPath, content);
         if (needsPhysicalReactProvider || providerKind) reactProviderFiles.push(relativePath);
         if (providerKind === "jsx") reactProviderJsxFiles.add(relativePath);
+        if (providerKind && mayUseClosedFluentClassCleanup(content)) {
+          hasFluentClassProviderCandidate = true;
+        }
       }
       if (
         !input.readSnapshotConfig ||
@@ -417,6 +424,14 @@ export const materializeSourceTree = (input: {
             // A changing or unreadable live copy keeps the usual provider check.
           }
         }
+        if (hasFluentClassProviderCandidate) {
+          hasUnprojectedFluentClassProviderConfig = hasConfiguredReactImportOverrideAbove(
+            input.directory,
+            omittedOriginalConfigs,
+            "react",
+            true,
+          );
+        }
         if (hasConfiguredReactImportOverrideAbove(input.directory, omittedOriginalConfigs)) {
           markUnverified(resolvedTempDirectory);
           return;
@@ -617,6 +632,7 @@ export const materializeSourceTree = (input: {
         omittedRuntimeConfigs: omittedHeadRuntimeConfigs,
         selectedJsxCompilerConfigs,
         externalStoreProviderSelection,
+        hasUnprojectedFluentClassProviderConfig,
       },
       cleanup: () => {
         forgetSelectedDelegatedIntervalInputs(resolvedTempDirectory);

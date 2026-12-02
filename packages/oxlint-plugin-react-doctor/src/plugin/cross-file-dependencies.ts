@@ -15,6 +15,7 @@ import { collectGuardedRecordCaptureDependencies } from "./rules/react-builtins/
 import { collectDisabledTerminalGuardDependencies } from "./rules/react-builtins/exhaustive-deps-disabled-terminal-state.js";
 import {
   hasConfiguredReactImportOverride,
+  mayUseClosedFluentClassCleanup,
   mayUseClosedLocalWatchCleanup,
   mayUseClosedSetCleanup,
   mayUseReturnedMemoListenerCleanup,
@@ -115,6 +116,7 @@ import {
   mayUsePrivateMappedTimeoutCleanup,
   mayUseTokenizedStringDependency,
 } from "./utils/has-configured-react-import-override.js";
+import { resolveStockFluentClassReactProvider } from "./utils/react-state-provider-snapshot.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import {
@@ -374,6 +376,9 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
   ) {
     hasConfiguredReactJsxOverride(input.absoluteFilePath);
+  }
+  if (usesReactEffect && mayUseClosedFluentClassCleanup(input.sourceText)) {
+    resolveStockFluentClassReactProvider(input.absoluteFilePath);
   }
   if (
     (usesReactEffect && mayUseSharedWindowTimeoutCleanup(input.sourceText)) ||

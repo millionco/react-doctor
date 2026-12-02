@@ -1611,6 +1611,64 @@ export function useSelectedTokens(value: unknown) {
     expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
   });
 
+  it("refuses results linted before a private fluent class React provider changed", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "fluent-class-provider", {
+      files: {
+        ".gitignore": "src/vitest.config.ts\n",
+        "src/Owner.ts": `
+import { useEffect } from "react";
+class Owner {
+  handlers = new Map();
+  on(key: string, callback: () => void) { this.handlers.set(key, callback); return this; }
+  destroy() { this.handlers.clear(); }
+}
+export function useOwner() {
+  useEffect(() => {
+    const owner = new Owner().on("start", () => {}).on("stop", () => {});
+    return () => owner.destroy();
+  }, []);
+}
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+    const analyzedFiles = ["src/Owner.ts"];
+    const providers = captureReactStateProviderSnapshot(projectDirectory, analyzedFiles);
+    expect(providers[0]?.fluentClassStock).toBe(true);
+    const stock = basePayload(projectDirectory, {
+      analyzedFiles,
+      diagnostics: [],
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+      reactStateProviderSnapshot: providers,
+    });
+    createScanResultCache(projectDirectory).store(key, stock);
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([]);
+
+    fs.writeFileSync(
+      path.join(projectDirectory, "src", "vitest.config.ts"),
+      'export default { resolve: { alias: { react: "./provider" } } };\n',
+    );
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    createScanResultCache(projectDirectory).store("late-result", stock);
+    expect(createScanResultCache(projectDirectory).lookup("late-result")).toBeNull();
+
+    const after = captureReactStateProviderSnapshot(projectDirectory, analyzedFiles);
+    expect(after[0]?.fluentClassStock).toBe(false);
+    const fresh = basePayload(projectDirectory, {
+      ...stock,
+      diagnostics: [diagnostic(projectDirectory)],
+      reactStateProviderSnapshot: after,
+    });
+    createScanResultCache(projectDirectory).store(key, fresh);
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual(
+      fresh.diagnostics,
+    );
+  });
+
   it("merges entries stored by independently loaded cache instances", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "merged-writers", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

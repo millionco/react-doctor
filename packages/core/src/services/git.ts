@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   getSelectedJsxConfigExtendsPaths,
   JSX_RUNTIME_CONFIG_FILENAMES,
+  REACT_TEST_PROVIDER_CONFIG_FILENAMES,
 } from "oxlint-plugin-react-doctor/core";
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
@@ -162,7 +163,9 @@ export interface SnapshotConfigContents {
 }
 
 const PROJECT_RUNTIME_CONFIG_FILENAMES = new Set(
-  [...JSX_RUNTIME_CONFIG_FILENAMES].filter((filename) => filename !== "package.json"),
+  [...JSX_RUNTIME_CONFIG_FILENAMES, ...REACT_TEST_PROVIDER_CONFIG_FILENAMES].filter(
+    (filename) => filename !== "package.json",
+  ),
 );
 
 const parseSnapshotConfigBlobs = (

@@ -1,3 +1,4 @@
+import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
 import { lstatSync } from "node:fs";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
 import {
@@ -314,6 +315,19 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     hasConfiguredJsxRuntime(input.absoluteFilePath);
     hasStockInstalledReactJsxRuntime(input.absoluteFilePath);
   }
+  if (
+    !input.staticImports.some((entry) => entry.moduleRequest.value.startsWith(".")) ||
+    (!(input.sourceText.includes("for") && input.sourceText.includes("of")) &&
+      !input.sourceText.includes("\\u"))
+  )
+    return;
+  const program = input.getProgram();
+  attachParentReferences(program);
+  const context = { scopes: analyzeScopes(program), filename: input.absoluteFilePath };
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "ForOfStatement"))
+      isPrivateImportedPrimitiveIterable(stripParenExpression(node.right), context);
+  });
 };
 
 const collectImportedHostYieldDependencies: CrossFileDependencyCollector = ({

@@ -61,6 +61,40 @@ const collectFor = (absoluteFilePath: string, ruleIds: ReadonlyArray<string>) =>
 
 const fixturePath = (relativePath: string): string => path.join(temporaryDirectory, relativePath);
 
+describe("no-effect-chain React provider dependencies", () => {
+  it("tracks identity updater and paired empty reset inputs through one rule", () => {
+    const sourcePath = writeFixtureFile(
+      "src/panel.tsx",
+      `
+import { createElement, useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+const Panel = ({ resetKey }) => {
+  const [value, setValue] = useState(0);
+  const [items, setItems] = useState([]);
+  const visibleItems = useMemo(() => items, [items]);
+  useEffect(() => {
+    setValue((previousValue) => previousValue);
+  }, [resetKey]);
+  useEffect(() => {
+    setItems([]);
+  }, [resetKey]);
+  return createElement("output", null, value, visibleItems.length);
+};
+
+export const paint = (host) => createRoot(host).render(createElement(Panel));
+`,
+    );
+
+    const trace = collectFor(sourcePath, ["no-effect-chain"]);
+
+    expect(
+      trace?.existencePaths.has(fixturePath("src/.react-doctor-unverified-react-import")),
+    ).toBe(true);
+    expect(trace?.existencePaths.has(fixturePath("src/node_modules/react-dom.js"))).toBe(true);
+  });
+});
+
 describe("no-derived-state SDK version dependencies", () => {
   it.each([null, "null", '{"version":"2.34.0"}'])(
     "records and replays installed metadata probes for type-only SDK imports: %s",

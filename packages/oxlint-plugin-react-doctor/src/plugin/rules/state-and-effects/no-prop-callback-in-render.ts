@@ -24,6 +24,7 @@ import { walkAst } from "../../utils/walk-ast.js";
 import { getDownstreamRefs, getUpstreamRefs } from "./utils/effect/ast.js";
 import { isOpaqueImportedObjectResultReference } from "./utils/is-opaque-imported-object-result-reference.js";
 import { getProgramAnalysis, type ProgramAnalysis } from "./utils/effect/get-program-analysis.js";
+import { hasFreshLocalDestructuredCallback } from "./utils/effect/has-fresh-local-destructured-callback.js";
 import {
   isCustomHookParameter,
   isProp,
@@ -408,7 +409,9 @@ export const noPropCallbackInRender = defineRule({
           (reference) =>
             isPropCallbackInvocationRef(analysis, reference, {
               nativeMethodScopes: context.scopes,
-            }) && hasProvenComponentPropOrigin(analysis, reference, context.scopes),
+            }) &&
+            hasProvenComponentPropOrigin(analysis, reference, context.scopes) &&
+            !hasFreshLocalDestructuredCallback(analysis, reference),
         )
       ) {
         return;

@@ -27,6 +27,7 @@ import { isNonEscapingReactApiReference } from "./is-non-escaping-react-api-refe
 import { isReactApiCall } from "./is-react-api-call.js";
 import { isProvenUnmodifiedReactApiCall } from "./is-proven-unmodified-react-api-call.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
+import { resolveConstIdentifierAlias } from "./resolve-const-identifier-alias.js";
 import { walkAst } from "./walk-ast.js";
 
 const PROVIDER_GLOBAL_NAMES = new Set([
@@ -45,6 +46,7 @@ const PROVIDER_GLOBAL_NAMES = new Set([
 
 interface LocalReactStateCallOptions {
   readonly allowNumericDataAccess?: boolean;
+  readonly allowDataOperations?: boolean;
   readonly readonlyStateIndexAccess?: EsTreeNode | null;
   readonly allowFiniteCharacterMapLookup?: boolean;
   readonly propTypesObjectValidator?: (node: EsTreeNode) => boolean;
@@ -60,6 +62,7 @@ interface LocalReactStateProgramFacts {
   providerCalls: Map<SymbolDescriptor, boolean>;
   hasProviderMutation: boolean | null;
   providerSymbolIds: Set<number> | null;
+  dataOperationProviderHazards: LocalReactStateProgramFacts["providerHazards"];
   providerHazards: Map<
     EsTreeNode | null,
     Map<
@@ -97,6 +100,7 @@ export const isUnmodifiedLocalReactStateCall = (
       hasProviderMutation: null,
       providerSymbolIds: null,
       providerHazards: new Map(),
+      dataOperationProviderHazards: new Map(),
     };
     scopeFacts.set(program, facts);
   }
@@ -174,10 +178,13 @@ export const isUnmodifiedLocalReactStateCall = (
       }
     }
   }
-  let providerHazards = facts.providerHazards.get(allowedRequire);
+  const hazardsByRequire = options.allowDataOperations
+    ? facts.dataOperationProviderHazards
+    : facts.providerHazards;
+  let providerHazards = hazardsByRequire.get(allowedRequire);
   if (!providerHazards) {
     providerHazards = new Map();
-    facts.providerHazards.set(allowedRequire, providerHazards);
+    hazardsByRequire.set(allowedRequire, providerHazards);
   }
   const allowNumericDataAccess = Boolean(options.allowNumericDataAccess);
   let finiteCharacterMapHazards = providerHazards.get(allowNumericDataAccess);
@@ -202,8 +209,62 @@ export const isUnmodifiedLocalReactStateCall = (
   const providerSymbolIds = new Set(facts.providerSymbolIds);
   if (allowedRequire) providerSymbolIds.add(symbol.id);
   let hasProviderHazard = false;
+  let hasOrdinaryDataOperation = false;
   walkAst(scopes.rootScope.node, (child) => {
     if (hasProviderHazard) return false;
+    const objectReference =
+      options.allowDataOperations && isNodeOfType(child, "Identifier") && child.name === "Object"
+        ? findTransparentExpressionRoot(child)
+        : null;
+    const member = objectReference?.parent;
+    const memberRoot = isNodeOfType(member, "MemberExpression")
+      ? findTransparentExpressionRoot(member)
+      : null;
+    const invocation = memberRoot?.parent;
+    const isObjectDataCall = Boolean(
+      options.allowDataOperations &&
+      isNodeOfType(child, "Identifier") &&
+      child.name === "Object" &&
+      isNodeOfType(member, "MemberExpression") &&
+      member.object === objectReference &&
+      !member.optional &&
+      (getStaticPropertyName(member) === "keys" ||
+        getStaticPropertyName(member) === "values" ||
+        getStaticPropertyName(member) === "entries") &&
+      isNodeOfType(invocation, "CallExpression") &&
+      invocation.callee === memberRoot &&
+      !invocation.optional,
+    );
+    const dataPattern =
+      isNodeOfType(child, "Property") && isNodeOfType(child.parent, "ObjectPattern")
+        ? child.parent
+        : null;
+    const dataDeclaration = dataPattern?.parent;
+    const dataSource =
+      isNodeOfType(child, "MemberExpression") && child.computed && !isMemberMutationTarget(child)
+        ? child.object
+        : isNodeOfType(child, "Property") &&
+            child.computed &&
+            dataPattern &&
+            isNodeOfType(dataDeclaration, "VariableDeclarator") &&
+            dataDeclaration.id === dataPattern
+          ? dataDeclaration.init
+          : null;
+    const dataReceiver = options.allowDataOperations ? getRootIdentifier(dataSource) : null;
+    const dataBinding = dataReceiver
+      ? resolveConstIdentifierAlias(dataReceiver, scopes, true)
+      : null;
+    const dataKey = isNodeOfType(child, "MemberExpression")
+      ? child.property
+      : isNodeOfType(child, "Property")
+        ? child.key
+        : null;
+    const isLocalDataAccess =
+      dataBinding?.kind === "parameter" &&
+      !providerSymbolIds.has(dataBinding.id) &&
+      isNodeOfType(dataKey, "Identifier") &&
+      scopes.symbolFor(dataKey)?.kind === "parameter";
+    if (isObjectDataCall || isLocalDataAccess) hasOrdinaryDataOperation = true;
     if (isNodeOfType(child, "Identifier") && PROVIDER_GLOBAL_NAMES.has(child.name)) {
       const binding = scopes.symbolFor(child);
       if (
@@ -244,7 +305,8 @@ export const isUnmodifiedLocalReactStateCall = (
       isProvenGlobalNamespaceReference(child, "eval", scopes) ||
       (isProvenGlobalNamespaceReference(child, "Object", scopes) &&
         !isClosedLiteralObjectFreezeReference(child, scopes) &&
-        !options.propTypesObjectValidator?.(child)) ||
+        !options.propTypesObjectValidator?.(child) &&
+        !isObjectDataCall) ||
       isProvenGlobalNamespaceReference(child, "Reflect", scopes)
     ) {
       hasProviderHazard = true;
@@ -279,6 +341,7 @@ export const isUnmodifiedLocalReactStateCall = (
       }) === null &&
       child !== options.readonlyStateIndexAccess &&
       !(options.allowNumericDataAccess && isNumericDataMemberAccess(child, scopes)) &&
+      !isLocalDataAccess &&
       !(options.allowFiniteCharacterMapLookup && isFiniteCharacterMapLookup(child, scopes))
     ) {
       hasProviderHazard = true;
@@ -341,6 +404,7 @@ export const isUnmodifiedLocalReactStateCall = (
       hasProviderHazard = true;
     }
   });
+  if (options.allowDataOperations && !hasOrdinaryDataOperation) hasProviderHazard = true;
   if (shouldCacheProviderHazard)
     hazardsByValidator.set(options.propTypesObjectValidator, {
       generation: options.propTypesObjectValidatorGeneration,

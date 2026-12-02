@@ -7,6 +7,8 @@ import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getRootIdentifier } from "../../utils/get-root-identifier.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { isBindingAssignmentTarget } from "../../utils/is-binding-assignment-target.js";
 import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { shouldUseCuratedPortBehavior } from "../../utils/should-use-curated-port-behavior.js";
@@ -138,6 +140,8 @@ export const hookUseState = defineRule({
               (allowDestructuredState && isDestructurePattern(valueElement))),
           );
           let hasBindingWrite = false;
+          const calleeIdentifier = getRootIdentifier(node.callee);
+          const calleeSymbol = calleeIdentifier ? context.scopes.symbolFor(calleeIdentifier) : null;
           walkAst(idPattern, (child) => {
             if (!isNodeOfType(child, "Identifier")) return;
             const symbol = context.scopes.symbolFor(child);
@@ -159,6 +163,13 @@ export const hookUseState = defineRule({
             (isUnmodifiedLocalReactStateCall(node, context.scopes, {
               readonlyStateIndexAccess,
             }) ||
+              (allowValueOnlyState &&
+                calleeSymbol &&
+                getValueImportSource(calleeSymbol) === "react" &&
+                isUnmodifiedLocalReactStateCall(node, context.scopes, {
+                  allowDataOperations: true,
+                  readonlyStateIndexAccess,
+                })) ||
               (hasRefNotificationReactCall(node, "useState", context, {
                 allowNativeWindowEventListeners: true,
                 propTypesObjectValidator,

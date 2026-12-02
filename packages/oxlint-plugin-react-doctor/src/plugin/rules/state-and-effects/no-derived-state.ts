@@ -14,6 +14,8 @@ import { hasUserInputSetterWriter } from "./utils/has-user-input-setter-writer.j
 import { hasNativeResizeStateWriter } from "./utils/has-native-resize-state-writer.js";
 import { isHistoryDependentStateWrite } from "./utils/is-history-dependent-state-write.js";
 import { isObservedCommittedStateSnapshot } from "./utils/is-observed-committed-state-snapshot.js";
+import { getEffectFn } from "./utils/effect/react.js";
+import { retainsStateAfterOrderedPropComparison } from "./utils/retains-state-after-ordered-prop-comparison.js";
 import { isRenderKnownSelectionRepair } from "./utils/is-render-known-selection-repair.js";
 import { isCachedAsyncResultIdentityStamp } from "./utils/is-cached-async-result-identity-stamp.js";
 import { isMatchedSdkStateSnapshot } from "./utils/is-matched-sdk-state-snapshot.js";
@@ -124,6 +126,14 @@ export const noDerivedState = defineRule({
           }
           if (isMatchedSdkStateSnapshot({ context, effectCall: node, fact })) continue;
           if (isObservedCommittedStateSnapshot(node, fact.callExpression, context.scopes)) continue;
+          if (
+            retainsStateAfterOrderedPropComparison(
+              fact,
+              getEffectFn(analysis, node),
+              context.scopes,
+            )
+          )
+            continue;
           reportStateWrite(fact.callExpression, fact.stateDeclarator, "effect");
         }
       },

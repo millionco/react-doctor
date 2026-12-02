@@ -1,0 +1,27 @@
+name: Windows provider probe
+
+on:
+  push:
+    branches: [codex/ci-windows-provider-probe-2776]
+
+permissions:
+  contents: read
+
+jobs:
+  provider-probe:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      REACT_DOCTOR_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.18.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: pnpm build --filter=react-doctor
+      - run: pnpm --filter react-doctor exec vp test run tests/regressions/baseline-react-state-provider.test.ts

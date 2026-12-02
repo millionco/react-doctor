@@ -1,12 +1,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { clearConfigCache } from "@react-doctor/core";
+import * as Effect from "effect/Effect";
+import { clearConfigCache, Git } from "@react-doctor/core";
 import {
   captureReactStateProviderSnapshot,
+  getUnverifiedReactCompilerSnapshotFilename,
+  hasAlternateInstalledReactProvider,
+  REACT_IMPORT_SNAPSHOT_COMPILER_NAMES,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { hasConfiguredReactImportOverride } from "../../../oxlint-plugin-react-doctor/src/plugin/utils/has-configured-react-import-override.js";
 import { materializeBaselineFiles } from "../../src/cli/utils/materialize-baseline-files.js";
 import { inspect } from "../../src/inspect.js";
 import { commitAll, initGitRepo, setupReactProject, writeFile } from "./_helpers.js";
@@ -99,7 +104,44 @@ describe.each(["physical", "linked"])(
           });
           const scope = baseline?.reactStateProviderScope;
           const sourceDirectories = [baselineDirectory, path.join(baselineDirectory, "src")];
+          const snapshotResult = await Effect.runPromise(
+            Effect.gen(function* () {
+              const git = yield* Git;
+              return yield* git.snapshotConfigContents({
+                directory: project,
+                ref: baseRef,
+                paths: new Set(["tsconfig.json", "package.json", "vite.config.mts"]),
+                checkedAncestorConfigNames: ["tsconfig.json", "package.json", "vite.config.mts"],
+              });
+            }).pipe(Effect.provide(Git.layerNode)),
+          );
+          const baselineSource = path.resolve(baselineDirectory, SOURCE);
           materializationDetails = JSON.stringify({
+            selectedNames: [...(snapshotResult?.configs ?? [])].map(([name]) => name),
+            matchedHeadConfigs: [...(snapshotResult?.headOnlyRuntimeConfigs ?? [])].map(([name]) =>
+              path.basename(name),
+            ),
+            relativeBaselineScope: scope?.rootDirectory === baselineDirectory,
+            configuredBaselineOverride: hasConfiguredReactImportOverride(
+              baselineSource,
+              "react",
+              scope?.rootDirectory,
+              scope?.omittedRuntimeConfigs,
+            ),
+            alternateBaselineProvider: hasAlternateInstalledReactProvider(
+              baselineSource,
+              "react",
+              scope?.rootDirectory,
+            ),
+            rootFiles: fs.readdirSync(baselineDirectory),
+            srcFiles: fs.readdirSync(path.join(baselineDirectory, "src")),
+            compilerMarkers: sourceDirectories.map((sourceDirectory) =>
+              REACT_IMPORT_SNAPSHOT_COMPILER_NAMES.filter((name) =>
+                fs.existsSync(
+                  path.join(sourceDirectory, getUnverifiedReactCompilerSnapshotFilename(name)),
+                ),
+              ),
+            ),
             didMaterialize: Boolean(baseline),
             isComplete: baseline?.isComplete,
             candidateFiles: baseline?.reactProviderCandidateFiles,

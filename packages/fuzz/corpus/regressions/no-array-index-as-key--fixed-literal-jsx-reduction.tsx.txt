@@ -1,0 +1,8 @@
+// rule: no-array-index-as-key
+// The selected stock automatic JSX runtime is part of this regression case.
+export function ToneLegend() {
+  return ["light", "dark"].reduce<import("react").ReactNode[]>((elements, tone, index) => {
+    elements.push(<span key={index}>{tone}</span>);
+    return elements;
+  }, []);
+}

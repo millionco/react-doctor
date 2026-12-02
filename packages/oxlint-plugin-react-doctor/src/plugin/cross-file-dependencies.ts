@@ -20,7 +20,9 @@ import {
 import {
   hasNamedReactCallbackRefImports,
   hasNamedReactStateImport,
+  mayUseFixedLiteralJsxReduction,
   mayUseReactStateProvider,
+  resolveStockReactJsxDialect,
 } from "./utils/react-state-provider-snapshot.js";
 import { isPureIdentityReactStateUpdate } from "./utils/is-pure-identity-react-state-update.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
@@ -1056,6 +1058,7 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
   collectInheritedStringTokenDependencies(input);
   const { absoluteFilePath, staticImports, sourceText } = input;
   if (mayNeedJsxRuntimeConfiguration(sourceText)) hasConfiguredJsxRuntime(absoluteFilePath);
+  if (mayUseFixedLiteralJsxReduction(sourceText)) resolveStockReactJsxDialect(absoluteFilePath);
   const hasReactMemoImport = staticImports.some(
     ({ moduleRequest, entries }) =>
       moduleRequest.value === "react" &&

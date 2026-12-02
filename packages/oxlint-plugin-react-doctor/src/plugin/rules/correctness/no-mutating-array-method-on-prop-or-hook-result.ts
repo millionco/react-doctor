@@ -1,3 +1,4 @@
+import { getClosedDispatchTableCalls } from "../../utils/get-closed-dispatch-table-calls.js";
 import { LOCAL_UTILITY_ARGUMENT_CALL_DEPTH_LIMIT } from "./utils/constants.js";
 import { getClosedLocalUtilityCalls } from "../../utils/get-closed-local-utility-calls.js";
 import { componentOrHookDisplayNameForFunction } from "../../utils/component-or-hook-display-name.js";
@@ -8,6 +9,7 @@ import { findVariableInitializer } from "../../utils/find-variable-initializer.j
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import type { BindingInfo } from "../../utils/find-variable-initializer.js";
 import { findSameFileTypeDeclarations } from "../../utils/find-same-file-type-declaration.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { getCalleeName } from "../../utils/get-callee-name.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
@@ -1028,13 +1030,60 @@ const resolveUtilityArgumentSource = (
     : UNKNOWN_ARRAY_SOURCE;
 };
 
+const hasClosedDispatchedArrayProjection = (
+  binding: BindingInfo,
+  propertyPath: ReadonlyArray<string>,
+  context: RuleContext,
+): boolean => {
+  const symbol = context.scopes.symbolFor(binding.bindingIdentifier);
+  if (
+    !symbol ||
+    !hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes)
+  ) {
+    return false;
+  }
+  return symbol.references.every(({ identifier, flag }) => {
+    if (flag !== "read" || isWithinAssignmentTarget(identifier)) return false;
+    let receiver: EsTreeNode = identifier;
+    while (
+      isNodeOfType(receiver.parent, "MemberExpression") &&
+      receiver.parent.object === receiver
+    ) {
+      receiver = receiver.parent;
+    }
+    const selectedPath = staticMemberPath(receiver);
+    return Boolean(
+      selectedPath?.length &&
+      propertyPath.every((propertyName, index) => selectedPath[index] === propertyName),
+    );
+  });
+};
+
+const isFreshDispatchedArrayArgument = (
+  argument: EsTreeNode,
+  propertyPath: ReadonlyArray<string>,
+): boolean => {
+  let value = stripParenExpression(argument);
+  for (const propertyName of propertyPath) {
+    if (propertyName === "__proto__") return false;
+    const propertyValue = getStaticObjectPropertyValue(value, propertyName);
+    if (!propertyValue) return false;
+    value = stripParenExpression(propertyValue);
+  }
+  return isNodeOfType(value, "ArrayExpression");
+};
+
 const resolveUtilityParameterSource = (
   binding: BindingInfo,
   memberPath: ReadonlyArray<string> | null,
   method: string,
   context: RuleContext,
 ): SharedArrayResolution => {
-  const calls = getClosedLocalUtilityCalls(binding.scopeOwner, context);
+  const directCalls = getClosedLocalUtilityCalls(binding.scopeOwner, context);
+  const dispatchCalls = directCalls
+    ? null
+    : getClosedDispatchTableCalls(binding.scopeOwner, context);
+  const calls = directCalls ?? dispatchCalls;
   if (!calls || !isFunctionLike(binding.scopeOwner) || !memberPath) return PROP_ARRAY_SOURCE;
   const parameters = stripThisParameter(binding.scopeOwner.params);
   const parameterIndex = parameters.findIndex(
@@ -1056,7 +1105,10 @@ const resolveUtilityParameterSource = (
   const cached = facts.resolutions.get(key);
   if (cached) return cached;
   facts.resolutions.set(key, PROP_ARRAY_SOURCE);
-  if (!hasStableArrayProjection(binding, memberPath, context)) return PROP_ARRAY_SOURCE;
+  const hasStableProjection = dispatchCalls
+    ? hasClosedDispatchedArrayProjection(binding, memberPath, context)
+    : hasStableArrayProjection(binding, memberPath, context);
+  if (!hasStableProjection) return PROP_ARRAY_SOURCE;
   const allowedArguments = calls.map((caller) => caller.arguments[parameterIndex] ?? caller);
   let result = EXEMPT_ARRAY_SOURCE;
   utilityCallDepths.set(context, callDepth + 1);
@@ -1071,6 +1123,13 @@ const resolveUtilityParameterSource = (
         break;
       }
       const argument = caller.arguments[parameterIndex];
+      if (dispatchCalls) {
+        if (!argument || !isFreshDispatchedArrayArgument(argument, path)) {
+          result = PROP_ARRAY_SOURCE;
+          break;
+        }
+        continue;
+      }
       const resolution = argument
         ? resolveUtilityArgumentSource(argument, path, caller, method, 0, context, allowedArguments)
         : UNKNOWN_ARRAY_SOURCE;

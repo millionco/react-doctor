@@ -12,6 +12,7 @@ import { isSymbolReadOnly } from "./is-symbol-read-only.js";
 import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { resolveImportedApiReference } from "./resolve-imported-api-reference.js";
 import { someAst } from "./some-ast.js";
+import { stripParenExpression } from "./strip-paren-expression.js";
 
 const isNamedProviderCall = (
   call: EsTreeNode | null | undefined,
@@ -169,36 +170,165 @@ const isOwnedRootRender = (
   );
 };
 
+const getOnlyOwnedRead = (
+  binding: SymbolDescriptor | null,
+  program: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  const reference = binding?.references[0];
+  return binding?.references.length === 1 &&
+    reference?.flag === "read" &&
+    !isWithinAssignmentTarget(reference.identifier) &&
+    hasCompleteSymbolReferences(binding, program, scopes)
+    ? reference.identifier
+    : null;
+};
+
+const getConfinedInstanceFieldAccess = (
+  component: EsTreeNode,
+  program: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  if (!isNodeOfType(component, "ArrowFunctionExpression")) return null;
+  const field = component.parent;
+  const classBody = field?.parent;
+  const owner = classBody?.parent;
+  if (
+    !isNodeOfType(field, "PropertyDefinition") ||
+    field.value !== component ||
+    field.computed ||
+    field.static ||
+    field.declare ||
+    field.decorators?.length ||
+    !isNodeOfType(field.key, "Identifier") ||
+    !isNodeOfType(classBody, "ClassBody") ||
+    classBody.body.length !== 1 ||
+    !isNodeOfType(owner, "ClassDeclaration") ||
+    owner.parent !== program ||
+    owner.declare ||
+    owner.superClass ||
+    owner.decorators?.length ||
+    !isNodeOfType(owner.id, "Identifier")
+  ) {
+    return null;
+  }
+  const className = owner.id.name;
+  if (
+    someAst(
+      component,
+      (node) =>
+        isNodeOfType(node, "ThisExpression") ||
+        (isNodeOfType(node, "Identifier") && node.name === className),
+    )
+  ) {
+    return null;
+  }
+  const classReference = getOnlyOwnedRead(scopes.symbolFor(owner.id), program, scopes);
+  const creation = classReference?.parent;
+  const declaration = creation?.parent;
+  if (
+    !isNodeOfType(creation, "NewExpression") ||
+    creation.callee !== classReference ||
+    creation.arguments.length !== 0 ||
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    !isNodeOfType(declaration.parent, "VariableDeclaration") ||
+    declaration.parent.parent !== program ||
+    declaration.parent.declarations.length !== 1 ||
+    !isNodeOfType(declaration.id, "Identifier")
+  ) {
+    return null;
+  }
+  const instance = scopes.symbolFor(declaration.id);
+  if (!instance || getDirectConstInitializer(instance) !== creation) return null;
+  const instanceReference = getOnlyOwnedRead(instance, program, scopes);
+  const fieldAccess = instanceReference?.parent;
+  return isNodeOfType(fieldAccess, "MemberExpression") &&
+    fieldAccess.object === instanceReference &&
+    !fieldAccess.computed &&
+    !fieldAccess.optional &&
+    isNodeOfType(fieldAccess.property, "Identifier") &&
+    fieldAccess.property.name === field.key.name
+    ? fieldAccess
+    : null;
+};
+
+const INSTANCE_PROTOTYPE_NAMES = new Set([
+  "constructor",
+  "prototype",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "defaultView",
+  "contentWindow",
+]);
+const INSTANCE_RUNTIME_GLOBAL_NAMES = new Set([
+  "eval",
+  "Function",
+  "Object",
+  "Reflect",
+  "globalThis",
+  "global",
+  "self",
+  "window",
+]);
+
+const canObserveInstancePrototype = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  if (isNodeOfType(node, "Identifier")) {
+    return INSTANCE_RUNTIME_GLOBAL_NAMES.has(node.name) && scopes.isGlobalReference(node);
+  }
+  if (isNodeOfType(node, "CallExpression")) {
+    const callee = stripParenExpression(node.callee);
+    if (isNodeOfType(callee, "Identifier") && callee.name === "eval") return true;
+  }
+  if (isNodeOfType(node, "ImportSpecifier"))
+    return getImportedName(node)?.startsWith("__") === true;
+  if (!isNodeOfType(node, "MemberExpression") && !isNodeOfType(node, "Property")) return false;
+  const key = getStaticPropertyKeyName(node, { allowComputedString: true });
+  return key === null ? node.computed : INSTANCE_PROTOTYPE_NAMES.has(key);
+};
+
 export const hasPrivateReactDomRenderProps = (
   component: EsTreeNode,
   scopes: ScopeAnalysis,
-  options?: { requireConfinedRoots?: boolean },
+  options?: { requireConfinedRoots?: boolean; allowPrivateInstanceField?: boolean },
 ): boolean => {
   const program = scopes.rootScope.node;
   if (!isNodeOfType(program, "Program")) return false;
-  const [owner] = getFunctionBindingSymbols(component, scopes);
-  if (
-    !owner ||
-    owner.references.length === 0 ||
-    hasInternalFunctionReferences(component, owner, scopes) ||
-    !isSymbolReadOnly(owner) ||
-    !hasCompleteSymbolReferences(owner, program, scopes)
-  ) {
-    return false;
-  }
-  const declaration = owner.declarationNode;
-  const topLevel = isNodeOfType(declaration, "FunctionDeclaration")
-    ? declaration
-    : declaration.parent;
-  if (topLevel?.parent !== program) return false;
-  if (
-    isNodeOfType(declaration, "VariableDeclarator") &&
-    getDirectConstInitializer(owner) !== component
-  ) {
-    return false;
+  const instanceField = options?.allowPrivateInstanceField
+    ? getConfinedInstanceFieldAccess(component, program, scopes)
+    : null;
+  let elementTypes: ReadonlyArray<EsTreeNode>;
+  if (instanceField) {
+    elementTypes = [instanceField];
+  } else {
+    const [owner] = getFunctionBindingSymbols(component, scopes);
+    if (
+      !owner ||
+      owner.references.length === 0 ||
+      hasInternalFunctionReferences(component, owner, scopes) ||
+      !isSymbolReadOnly(owner) ||
+      !hasCompleteSymbolReferences(owner, program, scopes)
+    ) {
+      return false;
+    }
+    const declaration = owner.declarationNode;
+    const topLevel = isNodeOfType(declaration, "FunctionDeclaration")
+      ? declaration
+      : declaration.parent;
+    if (topLevel?.parent !== program) return false;
+    if (
+      isNodeOfType(declaration, "VariableDeclarator") &&
+      getDirectConstInitializer(owner) !== component
+    ) {
+      return false;
+    }
+    elementTypes = owner.references.map(({ identifier }) => identifier);
   }
   if (
     someAst(program, (node) => {
+      if (instanceField && canObserveInstancePrototype(node, scopes)) return true;
       if (
         isNodeOfType(node, "WithStatement") ||
         isNodeOfType(node, "ImportExpression") ||
@@ -236,12 +366,12 @@ export const hasPrivateReactDomRenderProps = (
   ) {
     return false;
   }
-  return owner.references.every(({ identifier }) => {
-    const element = identifier.parent;
+  return elementTypes.every((elementType) => {
+    const element = elementType.parent;
     if (
       !isNodeOfType(element, "CallExpression") ||
       element.arguments.length !== 2 ||
-      element.arguments[0] !== identifier ||
+      element.arguments[0] !== elementType ||
       !isNamedProviderCall(element, "react", "createElement", scopes)
     ) {
       return false;

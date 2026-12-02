@@ -1177,11 +1177,13 @@ export const rulesOfHooks = defineRule({
     const privateRenderScopes = new WeakMap<EsTreeNode, boolean>();
     let hasConfiguredProvider: boolean | undefined;
     const isPrivatelyMountedComponent = (node: EsTreeNode, name: string): boolean => {
-      if (!UNDERSCORE_DIGIT_COMPONENT_NAME_PATTERN.test(name)) return false;
+      const isInstanceField = isNodeOfType(node.parent, "PropertyDefinition");
+      if (!isInstanceField && !UNDERSCORE_DIGIT_COMPONENT_NAME_PATTERN.test(name)) return false;
       const cached = privateRenderScopes.get(node);
       if (cached !== undefined) return cached;
       const hasOwnedRender = hasPrivateReactDomRenderProps(node, context.scopes, {
         requireConfinedRoots: true,
+        allowPrivateInstanceField: isInstanceField,
       });
       if (hasOwnedRender) {
         hasConfiguredProvider ??=
@@ -1264,7 +1266,8 @@ export const rulesOfHooks = defineRule({
           isInsideClassComponent(node) &&
           getPlainClassHookFieldName(enclosing.node, context.scopes, () =>
             getServiceHookFieldName(enclosing.node, context.scopes, context.filename),
-          ) === null
+          ) === null &&
+          !isPrivatelyMountedComponent(enclosing.node, enclosing.name)
         ) {
           if (
             isPackageImportedNonReactHookCallee(node) ||

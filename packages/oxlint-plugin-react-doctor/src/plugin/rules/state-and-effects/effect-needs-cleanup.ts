@@ -144,6 +144,7 @@ import {
 import { isOwnedCesiumEventListenerPair } from "./utils/is-owned-cesium-event-listener-pair.js";
 import { doesPrivateEntriesSnapshotReleaseListener } from "./utils/does-private-entries-snapshot-release-listener.js";
 import { hasCleanedUpTimeoutListener } from "./utils/has-cleaned-up-timeout-listener.js";
+import { hasSingleLayoutOwnedMutationObserver } from "./utils/has-single-layout-owned-mutation-observer.js";
 import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capture.js";
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { hasReturnedOwnedHistoryListener } from "./utils/has-returned-owned-history-listener.js";
@@ -15634,6 +15635,12 @@ const hasGuaranteedRefOwnedUnmountCleanup = (
       effectStatement.parent !== componentFunction.body
     ) {
       continue;
+    }
+    if (
+      usage.registrationVerbName === "observe" &&
+      hasSingleLayoutOwnedMutationObserver(effectCall, retainedFunction, usage.node, context)
+    ) {
+      return true;
     }
     const effectCallback = getCleanupEffectCallback(effectCall, context);
     if (

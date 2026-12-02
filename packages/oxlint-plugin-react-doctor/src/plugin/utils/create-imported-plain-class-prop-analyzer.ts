@@ -209,13 +209,11 @@ const hasReadonlyReactProviders = (module: SourceProjectModule): boolean =>
         symbol.bindingIdentifier,
         "Component",
         module.scopes,
-        (reference) => isReadonlyReactNamespaceJsxReference(reference, module.scopes),
       ) ||
       hasPossibleStaticPropertyMutationOrEscape(
         symbol.bindingIdentifier,
         "createElement",
         module.scopes,
-        (reference) => isReadonlyReactNamespaceJsxReference(reference, module.scopes),
       )
     )
       return false;

@@ -49,6 +49,7 @@ import { isLiveComputedStyleStateChoice } from "./utils/is-live-computed-style-s
 import { createNativeMeasurementAdjustmentCheck } from "./utils/create-native-measurement-adjustment-check.js";
 import { createMountPropResetProof } from "./is-unreachable-mount-prop-reset.js";
 import { isPortalMountStateWrite } from "./utils/is-portal-mount-state-write.js";
+import { isStableProjectedEffectDependency } from "./utils/is-stable-projected-effect-dependency.js";
 import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 import { isStateSnapshotWithDeferredReset } from "./utils/is-state-snapshot-with-deferred-reset.js";
 import { isReturnedSubscriptionStateReset } from "./utils/is-returned-subscription-state-reset.js";
@@ -397,6 +398,10 @@ export const noAdjustStateOnPropChange = defineRule({
           (dependency) =>
             !isState(analysis, dependency) &&
             !isStableEffectCallbackDependency(dependency.identifier, node, context.scopes) &&
+            !(
+              isNodeOfType(dependency.identifier, "Identifier") &&
+              isStableProjectedEffectDependency(dependency.identifier, node, context.scopes)
+            ) &&
             getUpstreamRefs(analysis, dependency).some(
               (reference) =>
                 isProp(analysis, reference) && !isOnlyCalledInEffect(reference, node, analysis),

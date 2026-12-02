@@ -5,6 +5,10 @@ import { getOwnedNativeEmitterCleanup } from "./utils/get-owned-native-emitter-c
 import { collectPlatformCleanedNativeAcquisitions } from "./utils/collect-platform-cleaned-native-acquisitions.js";
 import { collectStableMatcherCleanedNativeAcquisitions } from "./utils/collect-stable-matcher-cleaned-native-acquisitions.js";
 import { collectNativeClassCallbackRefReceivers } from "../../utils/collect-native-class-callback-ref-receivers.js";
+import {
+  TIMER_CALLEE_NAMES_REQUIRING_CLEANUP,
+  TIMER_CLEANUP_CALLEE_NAMES,
+} from "../../constants/dom.js";
 import { collectPatternNames } from "../../utils/collect-pattern-names.js";
 import { areNodesOnExclusiveConditionalBranches } from "../../utils/are-nodes-on-exclusive-conditional-branches.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
@@ -305,6 +309,50 @@ const getTimerCalleeName = (node: EsTreeNode, scopes: ScopeAnalysis): string | n
   return getStaticPropertyName(callee);
 };
 
+const timerHandleReleaseKeys = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  timerCalleeName: string,
+  handleKey: string | null,
+  scopes: ScopeAnalysis,
+  classBody: EsTreeNode | null,
+): ReadonlyArray<string> => {
+  if (!handleKey) return [];
+  const exactReleaseName =
+    timerCalleeName === "setInterval"
+      ? "clearInterval"
+      : timerCalleeName === "setTimeout"
+        ? "clearTimeout"
+        : timerCalleeName;
+  const releaseKeys = [`timer:${exactReleaseName}:${handleKey}`];
+  if (
+    call.optional ||
+    (TIMER_CLEANUP_CALLEE_NAMES.has(timerCalleeName) && call.arguments.length !== 1) ||
+    !classBody ||
+    getClassBodyIndex(classBody).hasOpaqueTimerInstanceAccess
+  ) {
+    return releaseKeys;
+  }
+
+  if (TIMER_CALLEE_NAMES_REQUIRING_CLEANUP.has(timerCalleeName)) {
+    const enclosingMember = getEnclosingClassMember(call, classBody);
+    const memberName = enclosingMember ? getClassMemberName(enclosingMember) : null;
+    if (
+      !enclosingMember ||
+      (memberName !== "constructor" && memberName !== "componentDidMount") ||
+      findEnclosingFunction(call) !== getMemberFunction(enclosingMember) ||
+      findEnclosingRepeatingLoop(call)
+    ) {
+      return releaseKeys;
+    }
+  }
+
+  const timer = getClosedGlobalTimerCall(call, scopes);
+  if (timer?.name === timerCalleeName) {
+    releaseKeys.push(`timer:timeout-or-interval:${timer.realm}:${handleKey}`);
+  }
+  return releaseKeys;
+};
+
 interface ClassInstanceWrite {
   readonly node: EsTreeNode;
   readonly enclosingMemberName: string | null;
@@ -315,6 +363,7 @@ interface ClassBodyIndex {
   readonly accessorNames: ReadonlySet<string>;
   readonly memberFunctionsByName: ReadonlyMap<string, EsTreeNode>;
   readonly instanceWritesByName: ReadonlyMap<string, ReadonlyArray<ClassInstanceWrite>>;
+  readonly hasOpaqueTimerInstanceAccess: boolean;
 }
 
 const classBodyIndexCache = new WeakMap<EsTreeNode, ClassBodyIndex>();
@@ -325,6 +374,8 @@ const getClassBodyIndex = (classBody: EsTreeNode): ClassBodyIndex => {
   const accessorNames = new Set<string>();
   const memberFunctionsByName = new Map<string, EsTreeNode>();
   const instanceWritesByName = new Map<string, ClassInstanceWrite[]>();
+  const calledInstanceMemberNames = new Set<string>();
+  let hasOpaqueTimerInstanceAccess = false;
   if (isNodeOfType(classBody, "ClassBody")) {
     for (const member of classBody.body) {
       const memberName = getClassMemberName(member);
@@ -344,6 +395,33 @@ const getClassBodyIndex = (classBody: EsTreeNode): ClassBodyIndex => {
       }
     }
     walkAst(classBody, (candidate) => {
+      if (isNodeOfType(candidate, "ThisExpression")) {
+        const receiver = findTransparentExpressionRoot(candidate);
+        const member = receiver.parent;
+        if (!isNodeOfType(member, "MemberExpression") || member.object !== receiver) {
+          hasOpaqueTimerInstanceAccess = true;
+        } else {
+          const memberName = getStaticPropertyName(member);
+          const memberReference = findTransparentExpressionRoot(member);
+          const consumer = memberReference.parent;
+          if (!memberName || memberName === "componentDidMount" || memberName === "constructor") {
+            hasOpaqueTimerInstanceAccess = true;
+          } else if (
+            isNodeOfType(consumer, "CallExpression") &&
+            consumer.callee === memberReference
+          ) {
+            calledInstanceMemberNames.add(memberName);
+          } else if (
+            isWithinAssignmentTarget(memberReference) &&
+            !(
+              isNodeOfType(consumer, "AssignmentExpression") && consumer.left === memberReference
+            ) &&
+            !isNodeOfType(consumer, "UpdateExpression")
+          ) {
+            hasOpaqueTimerInstanceAccess = true;
+          }
+        }
+      }
       const target = isNodeOfType(candidate, "AssignmentExpression")
         ? stripParenExpression(candidate.left)
         : isNodeOfType(candidate, "UpdateExpression")
@@ -371,6 +449,15 @@ const getClassBodyIndex = (classBody: EsTreeNode): ClassBodyIndex => {
     accessorNames,
     memberFunctionsByName,
     instanceWritesByName,
+    hasOpaqueTimerInstanceAccess:
+      hasOpaqueTimerInstanceAccess ||
+      [...calledInstanceMemberNames].some(
+        (memberName) =>
+          accessorNames.has(memberName) ||
+          instanceWritesByName.has(memberName) ||
+          (!memberFunctionsByName.has(memberName) &&
+            !COMPONENT_MUTATION_METHOD_NAMES.has(memberName)),
+      ),
   };
   classBodyIndexCache.set(classBody, index);
   return index;
@@ -1732,7 +1819,7 @@ const cleanupReleaseKeys = (
     !isNodeOfType(handleArgument, "SpreadElement")
   ) {
     const handleKey = serializeLifecycleReference(handleArgument, scopes, classBody);
-    return handleKey ? [`timer:${timerCalleeName}:${handleKey}`] : [];
+    return timerHandleReleaseKeys(call, timerCalleeName, handleKey, scopes, classBody);
   }
   return [];
 };
@@ -2554,7 +2641,7 @@ const isMountHazard = (
       node,
       listenerIdentityKey: null,
       registrationCount: 1,
-      releaseKeys: handleKey ? [`timer:clearInterval:${handleKey}`] : [],
+      releaseKeys: timerHandleReleaseKeys(node, timerCalleeName, handleKey, scopes, classBody),
     };
   }
   if (timerCalleeName === "setTimeout" && node.arguments?.[0]) {
@@ -2566,7 +2653,7 @@ const isMountHazard = (
       node,
       listenerIdentityKey: null,
       registrationCount: 1,
-      releaseKeys: handleKey ? [`timer:clearTimeout:${handleKey}`] : [],
+      releaseKeys: timerHandleReleaseKeys(node, timerCalleeName, handleKey, scopes, classBody),
     };
   }
   return null;

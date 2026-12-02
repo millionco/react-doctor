@@ -9,6 +9,7 @@ import {
   runRuleOnParsedFixture,
 } from "../../oxlint-plugin-react-doctor/src/test-utils/run-rule.js";
 import { discoverProject } from "../src/project-info/discover-project.js";
+import { OXLINT_SPAWN_TIMEOUT_MS } from "../src/constants.js";
 import { runOxlint } from "../src/run-oxlint.js";
 import { parseSourceText } from "../../oxlint-plugin-react-doctor/src/plugin/utils/parse-source-file.js";
 import type { RuleContext } from "../../oxlint-plugin-react-doctor/src/plugin/utils/rule-context.js";
@@ -2054,12 +2055,17 @@ ${SNAPSHOT_FILES["src/owner.js"].replace("load().then", `load(${argumentSource})
     expect(await runNativeSnapshotLeaf()).toEqual([]);
   });
 
-  it("keeps the native-engine warning for ambiguous supported source extensions", async () => {
-    expect(await runNativeSnapshotLeaf(true)).toEqual([]);
-    writeSnapshotFile("src/leaf.jsx", "export default () => null;");
-    expect(runSnapshotLeaf()).toHaveLength(1);
-    expect(await runNativeSnapshotLeaf(true)).toHaveLength(1);
-  });
+  it(
+    "keeps the native-engine warning for ambiguous supported source extensions",
+    async () => {
+      const includePaths = ["src/leaf.js"];
+      expect(await runNativeSnapshotLeaf(true, false, includePaths)).toEqual([]);
+      writeSnapshotFile("src/leaf.jsx", "export default () => null;");
+      expect(runSnapshotLeaf()).toHaveLength(1);
+      expect(await runNativeSnapshotLeaf(true, false, includePaths)).toHaveLength(1);
+    },
+    OXLINT_SPAWN_TIMEOUT_MS,
+  );
 
   it("keeps the warning for ambiguous supported source index extensions", () => {
     const requestSource = SNAPSHOT_FILES["src/request.js"];

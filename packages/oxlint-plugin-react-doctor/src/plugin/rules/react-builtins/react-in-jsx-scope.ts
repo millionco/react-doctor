@@ -12,6 +12,7 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import { getValueImportDeclaration } from "../../utils/get-value-import-declaration.js";
 import { hasAutomaticClassicRemixJsx } from "../../utils/has-automatic-classic-remix-jsx.js";
 import { hasAutomaticElectronRendererJsx } from "../../utils/has-automatic-electron-renderer-jsx.js";
+import { hasAutomaticStockCraJsx } from "../../utils/has-automatic-stock-cra-jsx.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { usesConfiguredAutomaticJsxRuntime } from "../../utils/uses-configured-automatic-jsx-runtime.js";
 import { isJsxFactoryBound } from "../../utils/is-jsx-factory-bound.js";
@@ -100,7 +101,8 @@ export const reactInJsxScope = defineRule({
         usesConfiguredAutomaticJsxRuntime(context) ||
         fileEmitsWithAutomaticTypeScriptJsx(context) ||
         hasAutomaticElectronRendererJsx(context) ||
-        hasAutomaticClassicRemixJsx(context));
+        hasAutomaticClassicRemixJsx(context) ||
+        hasAutomaticStockCraJsx(context));
     let factoryPragmas: JsxFactoryPragmas | null = null;
     return {
       Program(node) {

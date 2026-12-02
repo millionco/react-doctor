@@ -1,3 +1,4 @@
+import { isFixedLiteralJsxReductionKey } from "./utils/is-fixed-literal-jsx-reduction-key.js";
 import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
 import { isClosedLiteralTextPlaceholder } from "../../utils/is-closed-literal-text-placeholder.js";
 import { hasFixedAnimatedSlotKeys } from "./utils/has-fixed-animated-slot-keys.js";
@@ -2700,6 +2701,12 @@ export const noArrayIndexAsKey = defineRule({
             node,
             context.scopes,
           )
+        )
+          return;
+        if (
+          indexUse.binding.iteratorCall === null &&
+          indexUse.binding.indexParameterPosition === 2 &&
+          isFixedLiteralJsxReductionKey(node, context)
         )
           return;
         if (isClosedLocalTextWrapperKey({ attribute: node, context })) return;

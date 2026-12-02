@@ -55,13 +55,18 @@ const hasStockReactProvider = (
     verifiedCompilerConfigs,
   ) && !hasAlternateInstalledReactProvider(filename, "react", scope?.rootDirectory);
 
+export const mayUseFixedLiteralJsxReduction = (source: string): boolean =>
+  source.includes("<") && source.includes("reduce") && source.includes("push");
+
 const mayUseCallbackRefReactStateProvider = (source: string): boolean =>
   source.includes("import") &&
   source.includes("<") &&
   (source.includes("addEventListener") || source.includes("\\u"));
 
 export const mayUseReactStateProvider = (source: string): boolean =>
-  mayUseCallbackRefReactStateProvider(source) || mayUseClosedContextualCollectionCleanup(source);
+  mayUseFixedLiteralJsxReduction(source) ||
+  mayUseCallbackRefReactStateProvider(source) ||
+  mayUseClosedContextualCollectionCleanup(source);
 
 export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImport>): boolean => {
   const hookNames = new Set<string>();
@@ -78,6 +83,7 @@ export const getReactProviderMaterializationKind = (
   source: string,
   imports?: ReadonlyArray<StaticImport>,
 ): "react" | "jsx" | null => {
+  if (mayUseFixedLiteralJsxReduction(source)) return "jsx";
   if (
     mayUseCallbackRefReactStateProvider(source) &&
     (imports === undefined || hasNamedReactCallbackRefImports(imports))
@@ -98,7 +104,7 @@ export const getReactProviderMaterializationKind = (
     : null;
 };
 
-const getStockJsxDialect = (
+export const resolveStockReactJsxDialect = (
   filename: string | undefined,
   scope?: ReactStateProviderScope,
 ): SelectedReactJsxDialect => {
@@ -138,9 +144,10 @@ export const captureReactStateProviderSnapshot = (
         decisions.push({
           filename,
           stock,
-          jsxDialect: mayUseCallbackRefReactStateProvider(source)
-            ? getStockJsxDialect(filename, scope)
-            : undefined,
+          jsxDialect:
+            mayUseCallbackRefReactStateProvider(source) || mayUseFixedLiteralJsxReduction(source)
+              ? resolveStockReactJsxDialect(filename, scope)
+              : undefined,
         });
       }
     } catch {
@@ -159,7 +166,7 @@ export const isCurrentReactStateProviderSnapshot = (
     const currentStock = hasStockReactProvider(filename);
     return (
       currentStock === stock &&
-      (jsxDialect === undefined || getStockJsxDialect(filename) === jsxDialect)
+      (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect)
     );
   });
 };
@@ -209,7 +216,7 @@ export const getStockReactStateJsxDialect = (context: RuleContext): SelectedReac
   );
   if (automaticFiles === undefined && classicFiles === undefined) {
     resetManifestCaches();
-    return getStockJsxDialect(context.filename);
+    return resolveStockReactJsxDialect(context.filename);
   }
   const automatic =
     automaticFiles !== undefined &&

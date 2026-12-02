@@ -51,6 +51,7 @@ export {
 export {
   captureReactStateProviderSnapshot,
   isCurrentReactStateProviderSnapshot,
+  mayUseFixedLiteralJsxReduction,
   mayUseReactStateProvider,
   hasNamedReactCallbackRefImports,
   getReactProviderMaterializationKind,

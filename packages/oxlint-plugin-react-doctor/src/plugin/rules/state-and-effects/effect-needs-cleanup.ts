@@ -36,6 +36,7 @@ import {
   getStockReactStateJsxDialect,
   hasStockReactStateProvider,
 } from "../../utils/react-state-provider-snapshot.js";
+import { resolveJsxElementType } from "../../utils/resolve-jsx-element-type.js";
 import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { isKeyedDraftTypeReference } from "../../utils/is-keyed-draft-type-reference.js";
 import { hasPossibleStaticPropertyMutationOrEscape } from "../../utils/has-static-property-write-before.js";
@@ -12434,7 +12435,12 @@ const findCallbackRefSameReceiverEarlyExits = (
   return earlyExits;
 };
 
-const isSingleIntrinsicRefUse = (callback: EsTreeNode, context: RuleContext): boolean => {
+const isSingleIntrinsicRefUse = (
+  callback: EsTreeNode,
+  refHook: EsTreeNodeOfType<"CallExpression">,
+  hasMultipleListenerCalls: boolean,
+  context: RuleContext,
+): boolean => {
   const callbackRoot = findTransparentExpressionRoot(callback);
   const callbackCall = callbackRoot.parent;
   if (
@@ -12471,7 +12477,6 @@ const isSingleIntrinsicRefUse = (callback: EsTreeNode, context: RuleContext): bo
     attribute.name.name !== "ref" ||
     !isNodeOfType(opening, "JSXOpeningElement") ||
     !isNodeOfType(opening.name, "JSXIdentifier") ||
-    !/^[a-z][a-zA-Z0-9]*$/.test(opening.name.name) ||
     opening.attributes.some(
       (candidate) =>
         candidate !== attribute &&
@@ -12484,6 +12489,8 @@ const isSingleIntrinsicRefUse = (callback: EsTreeNode, context: RuleContext): bo
   ) {
     return false;
   }
+  const usesHostAlias = !/^[a-z][a-zA-Z0-9]*$/.test(opening.name.name);
+  if (usesHostAlias && !HTML_TAGS.has(resolveJsxElementType(opening, context.scopes))) return false;
   const element = findTransparentExpressionRoot(opening.parent);
   const owner = findEnclosingFunction(callback);
   const ownerBinding = owner ? getDirectFunctionBindingIdentifier(owner) : null;
@@ -12513,7 +12520,7 @@ const isSingleIntrinsicRefUse = (callback: EsTreeNode, context: RuleContext): bo
   ) {
     return false;
   }
-  return references.every(({ identifier, flag }) => {
+  const hasOnlyReactElementUses = references.every(({ identifier, flag }) => {
     if (flag !== "read") return false;
     const root = findTransparentExpressionRoot(identifier);
     const use = root.parent;
@@ -12526,6 +12533,11 @@ const isSingleIntrinsicRefUse = (callback: EsTreeNode, context: RuleContext): bo
       isReactApiCall(use, "createElement", context.scopes)
     );
   });
+  return (
+    hasOnlyReactElementUses &&
+    ((!hasMultipleListenerCalls && !usesHostAlias) ||
+      hasClosedRefListenerRuntime(callback, refHook, context))
+  );
 };
 
 const isPassiveRefListenerHandler = (
@@ -12630,7 +12642,7 @@ const getStaticRefListenerReceiver = (
   return stripParenExpression(callee.object);
 };
 
-const hasClosedGroupedRefListenerRuntime = (
+const hasClosedRefListenerRuntime = (
   callback: EsTreeNode,
   refHook: EsTreeNodeOfType<"CallExpression">,
   context: RuleContext,
@@ -12871,9 +12883,7 @@ const isReactRefListenerDetachRelease = (
     findEnclosingFunction(initializer) !== findEnclosingFunction(callback) ||
     !isNodeOfType(initializer.arguments[0], "Literal") ||
     initializer.arguments[0].value !== null ||
-    !isSingleIntrinsicRefUse(callback, context) ||
-    (hasMultipleListenerCalls &&
-      !hasClosedGroupedRefListenerRuntime(callback, initializer, context))
+    !isSingleIntrinsicRefUse(callback, initializer, hasMultipleListenerCalls, context)
   ) {
     return false;
   }

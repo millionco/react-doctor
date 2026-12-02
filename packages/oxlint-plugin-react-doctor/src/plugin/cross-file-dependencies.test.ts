@@ -453,6 +453,40 @@ describe("no-hydration-branch-on-browser-global collector", () => {
 });
 
 describe("effect-needs-cleanup provider dependency collection", () => {
+  it("tracks the same compiler and provider probes for a local native host alias", () => {
+    const config = writeFixtureFile("tsconfig.json", '{"compilerOptions":{"jsx":"react-jsx"}}');
+    const packageManifest = writeFixtureFile(
+      "package.json",
+      '{"dependencies":{"react":"19.2.3","react-dom":"19.2.3"}}',
+    );
+    const source = `import { useCallback, useRef } from "react";
+      function Panel() {
+        const attached = useRef(null);
+        const onScroll = () => {};
+        const bind = useCallback((node) => {
+          if (node) {
+            attached.current = node;
+            node.addEventListener("scroll", onScroll);
+          } else if (attached.current) {
+            attached.current.removeEventListener("scroll", onScroll);
+          }
+        }, [onScroll]);
+        return <div ref={bind} />;
+      }
+      export function App() { return <Panel />; }`;
+    const filename = "src/Panel.tsx";
+    const direct = writeFixtureFile(filename, source);
+    const directTrace = collectFor(direct, ["effect-needs-cleanup"]);
+    expect(directTrace?.contentPaths.has(config)).toBe(true);
+    expect(directTrace?.contentPaths.has(packageManifest)).toBe(true);
+    expect(directTrace?.existencePaths.has(fixturePath("vite.config.ts"))).toBe(true);
+    const alias = writeFixtureFile(
+      filename,
+      source.replace("return <div", 'const Host = "div"; return <Host'),
+    );
+    expect(collectFor(alias, ["effect-needs-cleanup"])).toEqual(directTrace);
+  });
+
   it("refreshes DotLottie provider decisions when the focal file is cached", () => {
     const consumer = writeFixtureFile(
       "Playback.tsx",

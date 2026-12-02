@@ -87,6 +87,10 @@ import {
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
 import { hasPotentialMountPropReset } from "./rules/state-and-effects/find-negated-effect-prop.js";
+import {
+  hasPotentialCallerEventListProof,
+  mayHaveCallerEventListProof,
+} from "./utils/has-potential-caller-event-list-proof.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
 import {
   hasConfiguredJsxRuntime,
@@ -1475,6 +1479,15 @@ export const collectCrossFileDependencyProbes = (input: {
         entry.moduleRequest.value === "@react-three/drei" &&
         entry.entries.some((binding) => !binding.isType),
     )
+  ) {
+    return null;
+  }
+
+  // Caller ownership may depend on modules the focal file never imports.
+  if (
+    input.ruleIds.includes("effect-needs-cleanup") &&
+    mayHaveCallerEventListProof(input.sourceText) &&
+    hasPotentialCallerEventListProof(getProgram())
   ) {
     return null;
   }

@@ -37,6 +37,8 @@ import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { nodesCanCoExecute } from "../../utils/nodes-can-co-execute.js";
 import { isProvenBrowserApiReceiver } from "../../utils/is-proven-browser-api-receiver.js";
 import { isProvenIntrinsicJsxElement } from "../../utils/is-proven-intrinsic-jsx-element.js";
+import { hasStockReactStateProvider } from "../../utils/react-state-provider-snapshot.js";
+import { isPureIdentityReactStateUpdate } from "../../utils/is-pure-identity-react-state-update.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isSetterIdentifier } from "../../utils/is-setter-identifier.js";
@@ -522,6 +524,7 @@ const collectStateWritesInEffect = (
   analysisFunctions: ReadonlySet<EsTreeNode>,
   setterSymbolIdToStateName: ReadonlyMap<number, string>,
   scopes: ScopeAnalysis,
+  hasDefaultReactProvider: () => boolean,
 ): Map<string, EffectStateWriteInfo> => {
   const stateWrites = new Map<string, EffectStateWriteInfo>();
   visitSynchronousFunctionBodies(analysisFunctions, (child) => {
@@ -529,6 +532,8 @@ const collectStateWritesInEffect = (
     if (!isNodeOfType(child.callee, "Identifier")) return;
     const stateName = getStateNameForSetterCall(child, setterSymbolIdToStateName, scopes);
     if (!stateName) return;
+
+    if (isPureIdentityReactStateUpdate(child, scopes) && hasDefaultReactProvider()) return;
     const writeInfo = stateWrites.get(stateName) ?? {
       values: new Set<boolean | number | string | null | undefined>(),
       hasUnknownValue: false,
@@ -2663,6 +2668,9 @@ export const noEffectChain = defineRule({
   create: (context: RuleContext) => {
     const isContextDisposal = createContextDisposalEffectCheck(context);
     const isUnreachableMountEffect = createUnreachableMountEffectProof(context);
+    let defaultReactProvider: boolean | undefined;
+    const hasDefaultReactProvider = () =>
+      (defaultReactProvider ??= hasStockReactStateProvider(context));
     const checkComponent = (componentBody: EsTreeNode | null | undefined): void => {
       if (!componentBody || !isNodeOfType(componentBody, "BlockStatement")) return;
 
@@ -2706,6 +2714,7 @@ export const noEffectChain = defineRule({
           stateWriteAnalysisFunctions,
           setterSymbolIdToStateName,
           context.scopes,
+          hasDefaultReactProvider,
         );
         const writtenStateNames = new Set(stateWrites.keys());
         const externalSyncAnchors = collectExternalSyncAnchors(

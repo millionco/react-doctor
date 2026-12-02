@@ -242,6 +242,7 @@ export const hasAlternateInstalledReactProvider = (
   filename: string | undefined,
   packageName: "react" | "react-dom" = "react",
   configurationRoot?: string,
+  omittedRuntimeConfigs?: ReadonlySet<string>,
 ): boolean => {
   if (!filename || !path.isAbsolute(filename)) return true;
   try {
@@ -249,12 +250,22 @@ export const hasAlternateInstalledReactProvider = (
     const file = fs.lstatSync(filename, { throwIfNoEntry: false });
     if (!file) return false;
     recordRealpathProbe(filename);
-    const target = fs.realpathSync.native(filename);
+    const physicalFilename = fs.realpathSync.native(filename);
+    if (physicalFilename === filename) return false;
+    if (configurationRoot !== undefined) recordRealpathProbe(configurationRoot);
+    const physicalConfigurationRoot =
+      configurationRoot === undefined ? undefined : fs.realpathSync.native(configurationRoot);
+    if (physicalConfigurationRoot && !isPathInside(physicalFilename, physicalConfigurationRoot)) {
+      return true;
+    }
     const source = packageName === "react-dom" ? "react-dom/client" : "react";
     return (
-      target !== filename &&
-      (hasConfiguredReactImportOverride(target, source, configurationRoot) ||
-        hasAlternateProviderNear(target, packageName, configurationRoot))
+      hasConfiguredReactImportOverride(
+        physicalFilename,
+        source,
+        physicalConfigurationRoot,
+        omittedRuntimeConfigs,
+      ) || hasAlternateProviderNear(physicalFilename, packageName, physicalConfigurationRoot)
     );
   } catch {
     return true;

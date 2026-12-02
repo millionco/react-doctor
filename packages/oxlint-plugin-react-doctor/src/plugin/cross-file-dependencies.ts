@@ -1,3 +1,4 @@
+import { isSupportedExternalStoreProvider } from "./rules/correctness/utils/is-supported-external-store-provider.js";
 import { collectPrivateFluentEventRegistrations } from "./utils/collect-private-fluent-event-registrations.js";
 import { mayUseNativeOffsetMeasurementReset } from "./rules/state-and-effects/utils/is-native-offset-measurement-reset.js";
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
@@ -1140,6 +1141,11 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
       entries.some(({ importName }) => importName.name === "memo"),
   );
   if (hasReactMemoImport) resolveModulePath(absoluteFilePath, "react");
+  for (const entry of flattenImportEntries(staticImports)) {
+    if (entry.exportedName === "useSyncExternalStore") {
+      isSupportedExternalStoreProvider(absoluteFilePath, entry.source);
+    }
+  }
 };
 
 const collectJsxScopeDependencies: CrossFileDependencyCollector = ({

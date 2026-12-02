@@ -806,7 +806,7 @@ const readStrictTsconfig = (configPath: string): Record<string, unknown> | null 
   }
 };
 
-const hasUnsupportedOrMatchingAlias = (
+export const hasUnsupportedOrMatchingAlias = (
   config: Record<string, unknown>,
   source: string,
 ): boolean => {

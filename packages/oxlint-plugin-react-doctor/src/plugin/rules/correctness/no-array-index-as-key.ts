@@ -1,3 +1,4 @@
+import { isAppendOnlyExternalStoreMap } from "./utils/is-append-only-external-store-map.js";
 import { isFixedLiteralJsxReductionKey } from "./utils/is-fixed-literal-jsx-reduction-key.js";
 import { isMemoizedCountSlotMap } from "../../utils/is-memoized-count-slot-map.js";
 import { isClosedLiteralTextPlaceholder } from "../../utils/is-closed-literal-text-placeholder.js";
@@ -2710,6 +2711,12 @@ export const noArrayIndexAsKey = defineRule({
         )
           return;
         if (isClosedLocalTextWrapperKey({ attribute: node, context })) return;
+        if (
+          indexUse.binding.iteratorCall &&
+          node.value.expression === indexUse.identifier &&
+          isAppendOnlyExternalStoreMap(indexUse.binding.iteratorCall, indexUse.identifier, context)
+        )
+          return;
         const indexName = indexUse.identifier.name;
         const iteratorCall = indexUse.binding.iteratorCall;
         const keyedElement = node.parent?.parent;

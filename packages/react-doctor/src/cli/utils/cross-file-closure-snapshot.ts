@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { readRealpathIdentity } from "@react-doctor/core";
+import { isErrnoException, readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
   hasPotentialCallerEventListSource,
+  mayUseAppendOnlyExternalStoreProvider,
   mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
@@ -74,10 +75,16 @@ const fingerprint = (snapshot: Omit<CrossFileClosureSnapshot, "fingerprint">): s
       members.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
       return [filename, hash(JSON.stringify(members))];
     });
-    const realpaths = snapshot.realpathPaths.map((filename) => [
-      filename,
-      readRealpathIdentity(filename),
-    ]);
+    const realpaths = snapshot.realpathPaths.map((filename) => {
+      try {
+        return [filename, readRealpathIdentity(filename)];
+      } catch (error) {
+        if (isErrnoException(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
+          return [filename, null];
+        }
+        throw error;
+      }
+    });
     return hash(JSON.stringify([content, existence, directories, realpaths]));
   } catch {
     return null;
@@ -143,6 +150,7 @@ export const createCrossFileClosureSnapshot = (
         (sourceText.includes("useState") && sourceText.includes("useRef"))
       )
         ruleIds.push("no-adjust-state-on-prop-change");
+      if (mayUseAppendOnlyExternalStoreProvider(sourceText)) ruleIds.push("no-array-index-as-key");
       if (ruleIds.length === 0) continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,

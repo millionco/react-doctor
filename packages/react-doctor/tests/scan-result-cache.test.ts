@@ -10,7 +10,10 @@ import {
   type Diagnostic,
   type ReactDoctorConfig,
 } from "@react-doctor/core";
-import { captureJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
+import {
+  captureJsxRuntimeConfigSnapshot,
+  captureReactStateProviderSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import { inspect, type ResolvedInspectOptions } from "../src/inspect.js";
 import {
   buildScanResultCacheKey,
@@ -1109,6 +1112,43 @@ createRoot(document.body).render(createElement(_3D, {}));`,
     expect(await cacheKey(projectDirectory, options)).toBe(key);
     expect(await scan()).toHaveLength(0);
     expect(lookup()?.diagnostics).toHaveLength(0);
+  });
+
+  it("rejects an append-only verdict captured before the installed provider changed", async () => {
+    const file = "src/Registry.tsx";
+    const projectDirectory = setupReactProject(tempDirectory, "stale-append-only-provider", {
+      files: {
+        [file]: `import { useSyncExternalStore } from "react";
+          export const Registry = () => useSyncExternalStore(subscribe, getSnapshot)
+            .map((Entry, index) => <Entry key={index} />);
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions({ lint: true }));
+    if (key === null) throw new Error("missing fixture cache key");
+    const analyzedFiles = [file];
+    const snapshot = captureReactStateProviderSnapshot(projectDirectory, analyzedFiles);
+    expect(snapshot).toMatchObject([
+      {
+        filename: path.join(projectDirectory, file),
+        externalStoreProviders: [{ source: "react", stock: false }],
+      },
+    ]);
+    const makePayload = (stock: boolean) =>
+      basePayload(projectDirectory, {
+        analyzedFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+        reactStateProviderSnapshot: snapshot.map((decision) => ({
+          ...decision,
+          externalStoreProviders: [{ source: "react", stock }],
+        })),
+      });
+    createScanResultCache(projectDirectory).store(key, makePayload(true));
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory).store(key, makePayload(false));
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
   });
 
   it("revalidates an external-store diagnostic when the ignored installed React entry changes", async () => {

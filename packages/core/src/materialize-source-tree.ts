@@ -1,7 +1,9 @@
 import { hash } from "node:crypto";
 import {
   DELEGATED_CLASS_INTERVAL_SNAPSHOT_INPUTS,
+  EXTERNAL_STORE_RUNTIME_CONFIG_FILENAMES,
   JSX_RUNTIME_CONFIG_FILENAMES,
+  type ExternalStoreProviderSelection,
   JSX_COMPILER_MANIFEST_FILENAME,
   hasConfiguredJsxRuntimeAbove,
   hasConfiguredJsxRuntimeInManifest,
@@ -13,6 +15,7 @@ import {
   type ReactStateProviderScope,
   hasConfiguredReactImportOverrideAbove,
   getReactProviderMaterializationKind,
+  mayUseAppendOnlyExternalStoreProvider,
   mayUseFixedLiteralJsxReduction,
   hasStockInstalledReactJsxRuntime,
   mayUseGuardedNestedCopyReactHost,
@@ -143,6 +146,8 @@ export const materializeSourceTree = (input: {
     const unmaterializedFiles: string[] = [];
     const reactProviderFiles: string[] = [];
     const physicalReactProviderFiles: string[] = [];
+    const externalStoreProviderConfigPaths = new Set<string>();
+    let externalStoreProviderSelection: ExternalStoreProviderSelection | undefined;
     const reactProviderJsxFiles = new Set<string>();
     const omittedHeadRuntimeConfigs = new Set<string>();
     let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
@@ -171,6 +176,20 @@ export const materializeSourceTree = (input: {
         mayContainDelegatedClassInterval(content)
       ) {
         delegatedIntervalSourcePaths.add(toBrowserTreePath(relativePath));
+      }
+      if (input.readSnapshotConfig && mayUseAppendOnlyExternalStoreProvider(content)) {
+        for (const directory of ancestorDirectories(path.dirname(candidateTargetPath), {
+          includeStart: true,
+        })) {
+          const relative = path
+            .relative(resolvedTempDirectory, directory)
+            .split(path.sep)
+            .join("/");
+          for (const name of EXTERNAL_STORE_RUNTIME_CONFIG_FILENAMES) {
+            externalStoreProviderConfigPaths.add(path.posix.join(relative, name));
+          }
+          if (directory === resolvedTempDirectory) break;
+        }
       }
       const mayUseLiteralReduction = mayUseFixedLiteralJsxReduction(content);
       const needsPhysicalReactProvider =
@@ -207,6 +226,25 @@ export const materializeSourceTree = (input: {
     const selectedJsxConfigs =
       selectedJsxConfigSnapshot === null ? null : selectedJsxConfigSnapshot?.configs;
     const sourceDirectory = path.resolve(input.directory);
+    if (input.readSnapshotConfig && externalStoreProviderConfigPaths.size > 0) {
+      const selected = yield* input
+        .readSnapshotConfig(
+          externalStoreProviderConfigPaths,
+          EXTERNAL_STORE_RUNTIME_CONFIG_FILENAMES,
+        )
+        .pipe(Effect.orElseSucceed(() => null));
+      if (selected !== null && !selected.hasUnverifiedJsxConfigAncestor) {
+        externalStoreProviderSelection = {
+          originalRoot: sourceDirectory,
+          configs: new Map(
+            [...externalStoreProviderConfigPaths].map((relativePath) => [
+              path.resolve(sourceDirectory, relativePath),
+              selected.configs.get(relativePath),
+            ]),
+          ),
+        };
+      }
+    }
     const projectDirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
     const intermediateDirectories = new Set<string>();
     for (const subdirectory of projectDirectories) {
@@ -578,6 +616,7 @@ export const materializeSourceTree = (input: {
         rootDirectory: resolvedTempDirectory,
         omittedRuntimeConfigs: omittedHeadRuntimeConfigs,
         selectedJsxCompilerConfigs,
+        externalStoreProviderSelection,
       },
       cleanup: () => {
         forgetSelectedDelegatedIntervalInputs(resolvedTempDirectory);

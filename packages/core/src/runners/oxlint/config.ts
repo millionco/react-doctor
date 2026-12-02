@@ -50,6 +50,7 @@ export interface OxlintConfigOptions {
   projectIndexModuleSources?: ReadonlyArray<string>;
   jsxRuntimeStockDirectories?: ReadonlyArray<string>;
   stockReactStateProviderFiles?: ReadonlyArray<string>;
+  appendOnlyExternalStoreStockFiles?: Readonly<Record<string, ReadonlyArray<string>>>;
   stockReactStateJsxRuntimeFiles?: ReadonlyArray<string>;
   stockReactStateJsxRuntimeClassicFiles?: ReadonlyArray<string>;
   stencilClassicJsxFiles?: ReadonlyArray<string>;
@@ -172,6 +173,7 @@ export const createOxlintConfig = ({
   projectIndexModuleSources,
   jsxRuntimeStockDirectories,
   stockReactStateProviderFiles,
+  appendOnlyExternalStoreStockFiles,
   stockReactStateJsxRuntimeFiles,
   stockReactStateJsxRuntimeClassicFiles,
   stencilClassicJsxFiles,
@@ -418,6 +420,7 @@ export const createOxlintConfig = ({
         ...(stockReactStateProviderFiles !== undefined && ruleSelection !== "cacheable"
           ? { [REACT_STATE_PROVIDER_STOCK_FILES_SETTING]: [...stockReactStateProviderFiles] }
           : {}),
+        ...(ruleSelection !== "cacheable" ? appendOnlyExternalStoreStockFiles : {}),
         ...(stockReactStateJsxRuntimeFiles !== undefined && ruleSelection !== "cacheable"
           ? { [REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING]: [...stockReactStateJsxRuntimeFiles] }
           : {}),

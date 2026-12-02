@@ -56,6 +56,16 @@ export const mayUseReactStateProvider = (source: string): boolean =>
   source.includes("<") &&
   (source.includes("addEventListener") || source.includes("\\u"));
 
+export const mayUseIdentityUpdaterReactProvider = (source: string): boolean =>
+  source.includes("import") && (source.includes("useState") || source.includes("\\u"));
+
+export const hasNamedReactStateImport = (imports: ReadonlyArray<StaticImport>): boolean =>
+  imports.some(
+    ({ moduleRequest, entries }) =>
+      moduleRequest.value === "react" &&
+      entries.some(({ isType, importName }) => !isType && importName.name === "useState"),
+  );
+
 export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImport>): boolean => {
   const hookNames = new Set<string>();
   for (const entry of imports) {
@@ -103,12 +113,13 @@ export const captureReactStateProviderSnapshot = (
     try {
       const source = fs.readFileSync(filename, "utf8");
       if (mayUseReactStateProvider(source)) {
-        const stock = hasStockReactProvider(filename, scope);
         decisions.push({
           filename,
-          stock,
+          stock: hasStockReactProvider(filename, scope),
           jsxDialect: getStockJsxDialect(filename, scope),
         });
+      } else if (mayUseIdentityUpdaterReactProvider(source)) {
+        decisions.push({ filename, stock: hasStockReactProvider(filename, scope) });
       }
     } catch {
       // Keep the existing warning if an importer cannot be read.

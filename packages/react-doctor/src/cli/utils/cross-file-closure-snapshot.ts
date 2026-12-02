@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
+  hasPotentialCallerEventListSource,
   mayUseGuardedNestedCopyReactHost,
   mayUseReactStateProvider,
   resetManifestCaches,
@@ -40,6 +41,8 @@ const fingerprint = (snapshot: Omit<CrossFileClosureSnapshot, "fingerprint">): s
   try {
     const content = snapshot.contentPaths.map((filename) => {
       const bytes = readSource(filename);
+      if (bytes !== null && hasPotentialCallerEventListSource(filename, bytes.toString("utf8")))
+        throw new Error("Unbounded cross-file ownership proof");
       return [filename, bytes === null ? "absent" : hash(bytes)];
     });
     const existence = snapshot.existencePaths.map((filename) => {
@@ -97,6 +100,7 @@ export const createCrossFileClosureSnapshot = (
       const bytes = readSource(filename);
       if (bytes === null) return null;
       const sourceText = bytes.toString("utf8");
+      if (hasPotentialCallerEventListSource(filename, sourceText)) return null;
       const ruleIds: string[] = [];
       if (
         mayUseReactStateProvider(sourceText) ||

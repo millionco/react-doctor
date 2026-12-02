@@ -104,7 +104,7 @@ const configSource = `
   });
 `;
 const makeStylesheet = () => {
-  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "plain-css-proof-"));
+  const projectRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "plain-css-proof-"));
   temporaryDirectories.push(projectRoot);
   const filename = path.join(projectRoot, "owned.css");
   fs.writeFileSync(path.join(projectRoot, "package.json"), JSON.stringify({ private: true }));

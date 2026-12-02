@@ -288,6 +288,30 @@ describe("scan result cache", () => {
     },
   );
 
+  it("bypasses whole-scan replay for classic Remix compiler reads with JSX scope enabled", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "classic-remix-cache", {
+      files: {
+        "app/routes/settings.tsx": "export const Settings = () => <main />;",
+        "remix.config.js": "module.exports = {};",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true, adoptExistingLintConfig: false });
+    expect(await cacheKey(projectDirectory, options)).not.toBeNull();
+    expect(
+      await cacheKey(
+        projectDirectory,
+        options,
+        VERSION,
+        null,
+        createScanResultCacheInvocationState(),
+        {
+          rules: { "react-doctor/react-in-jsx-scope": "warn" },
+        },
+      ),
+    ).toBeNull();
+  });
+
   it("bypasses replay when Electron can adopt external lint rules", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "electron-adopted-lint", {
       files: {
@@ -522,11 +546,13 @@ export class StencilPanel {
     expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
   });
 
-  it("uses the same compiler decision in native lint and per-file cache replay", async () => {
-    const file = "src/nested/Items.tsx";
-    const projectDirectory = setupReactProject(tempDirectory, "frozen-jsx-config", {
-      files: {
-        [file]: `
+  it.each(["physical", "linked"])(
+    "uses the same compiler decision in native lint and per-file cache replay for a %s project",
+    async (projectPath) => {
+      const file = "src/nested/Items.tsx";
+      const physicalProject = setupReactProject(tempDirectory, "frozen-jsx-config", {
+        files: {
+          [file]: `
           const rows = [{ title: "Menu", items: ["Home", "Settings"] }];
           const Items = () => (
             <section>
@@ -539,32 +565,38 @@ export class StencilPanel {
           );
           export function App() { return <Items />; }
         `,
-      },
-    });
-    const configPath = path.join(projectDirectory, "src/nested/tsconfig.app.json");
-    const project = buildTestProject({ rootDirectory: projectDirectory });
-    const scan = async (afterObservation?: () => void) => {
-      const diagnostics = await runOxlint({
-        rootDirectory: projectDirectory,
-        project,
-        perFileLintCacheEnabled: true,
-        sidecarLintCacheEnabled: true,
-        onJsxRuntimeConfigSnapshot: afterObservation,
-        userConfig: { rules: { "react-doctor/no-array-index-as-key": "warn" } },
+        },
       });
-      return diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
-    };
+      const projectDirectory =
+        projectPath === "linked" ? path.join(tempDirectory, "linked-project") : physicalProject;
+      if (projectDirectory !== physicalProject) {
+        fs.symlinkSync(physicalProject, projectDirectory, "junction");
+      }
+      const configPath = path.join(projectDirectory, "src/nested/tsconfig.app.json");
+      const project = buildTestProject({ rootDirectory: projectDirectory });
+      const scan = async (afterObservation?: () => void) => {
+        const diagnostics = await runOxlint({
+          rootDirectory: projectDirectory,
+          project,
+          perFileLintCacheEnabled: true,
+          sidecarLintCacheEnabled: true,
+          onJsxRuntimeConfigSnapshot: afterObservation,
+          userConfig: { rules: { "react-doctor/no-array-index-as-key": "warn" } },
+        });
+        return diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
+      };
 
-    expect(
-      await scan(() => {
-        fs.writeFileSync(configPath, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
-      }),
-    ).toHaveLength(0);
-    const configured = await scan();
-    expect(configured).toHaveLength(1);
-    expect(await scan(() => fs.unlinkSync(configPath))).toEqual(configured);
-    expect(await scan()).toHaveLength(0);
-  });
+      expect(
+        await scan(() => {
+          fs.writeFileSync(configPath, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+        }),
+      ).toHaveLength(0);
+      const configured = await scan();
+      expect(configured).toHaveLength(1);
+      expect(await scan(() => fs.unlinkSync(configPath))).toEqual(configured);
+      expect(await scan()).toHaveLength(0);
+    },
+  );
 
   it("bounds JSX compiler discovery to the materialized Git tree", () => {
     const materializedRoot = path.join(tempDirectory, "snapshot");
@@ -819,6 +851,61 @@ createRoot(document.body).render(createElement(Report, { committed: "ready" }));
     ]);
     fs.rmSync(installed, { recursive: true, force: true });
     expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+  });
+
+  it("invalidates class listener results when an ignored React override changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "class-listener-provider-closure", {
+      files: {
+        ".gitignore": "/src/tsconfig.json\n/src/nested/rollup.config.mjs\n/src/.babelrc.cjs\n",
+        "src/nested/App.tsx": String.raw`import { useEffect as useListenerEffect } from "rea\x63t";
+export function Panel() {
+  const listener = () => {};
+  class Registration {
+    wat\u0063h() {
+      document.addEventListener("keydown", listener);
+      return () => document.removeEventListener("keydown", listener);
+    }
+  }
+  useListenerEffect(() => new Registration().wat\u0063h(), []);
+  return null;
+}`,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+
+    const resolver = path.join(projectDirectory, "src", "tsconfig.json");
+    const bundler = path.join(projectDirectory, "src", "nested", "rollup.config.mjs");
+    const babel = path.join(projectDirectory, "src", ".babelrc.cjs");
+    const analyzedFiles = ["src/nested/App.tsx"];
+    const payload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+    createScanResultCache(projectDirectory).store(key, payload);
+    expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(resolver);
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(bundler);
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(babel);
+
+    fs.writeFileSync(resolver, '{"compilerOptions":{"paths":{"react":["./alternate"]}}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(resolver);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(bundler, "export default {};");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(bundler);
+    expect(lookup()).not.toBeNull();
+    fs.writeFileSync(babel, "module.exports = {};");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(babel);
+    expect(lookup()).not.toBeNull();
   });
 
   it("merges entries stored by independently loaded cache instances", async () => {

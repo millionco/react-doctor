@@ -11,6 +11,7 @@ import { hasOnlyExclusiveConstantSetterSiblings } from "../../utils/has-only-exc
 import { walkAst } from "../../utils/walk-ast.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 
@@ -154,7 +155,9 @@ const isRepeatedWithinHandler = (call: EsTreeNode, handler: EsTreeNode): boolean
 const hasAnotherSetterCallOnSamePath = (
   setterCallNode: EsTreeNodeOfType<"CallExpression">,
   setterName: string,
+  context: RuleContext,
 ): boolean => {
+  const setterBinding = context.scopes.symbolFor(setterCallNode.callee);
   const enclosingFunction = findEnclosingFunction(setterCallNode);
   if (!enclosingFunction) return false;
   const canProveExclusiveCalls =
@@ -178,6 +181,23 @@ const hasAnotherSetterCallOnSamePath = (
       !isRepeatedWithinHandler(child, enclosingFunction)
     ) {
       return;
+    }
+    const otherSetterBinding = context.scopes.symbolFor(child.callee);
+    if (
+      setterBinding?.kind === "const" &&
+      otherSetterBinding?.kind === "const" &&
+      setterBinding !== otherSetterBinding
+    ) {
+      const pair = resolveReactUseStatePair(setterCallNode.callee, context.scopes);
+      const otherPair = resolveReactUseStatePair(child.callee, context.scopes);
+      if (
+        pair?.setterSymbol === setterBinding &&
+        otherPair?.setterSymbol === otherSetterBinding &&
+        isDirectNamedReactHookCall(pair.declarator.init, "useState", context.scopes) &&
+        isDirectNamedReactHookCall(otherPair.declarator.init, "useState", context.scopes)
+      ) {
+        return;
+      }
     }
     hasAnotherCall = true;
     return false;
@@ -227,7 +247,7 @@ export const rerenderFunctionalSetstate = defineRule({
       // an update.
       const canSyncArithmeticGoStale = (): boolean =>
         isInsideDeferredCallback(node) ||
-        (hasAnotherSetterCallOnSamePath(node, calleeName) &&
+        (hasAnotherSetterCallOnSamePath(node, calleeName, context) &&
           !hasOnlyExclusiveConstantSetterSiblings(node, context.scopes));
 
       if (

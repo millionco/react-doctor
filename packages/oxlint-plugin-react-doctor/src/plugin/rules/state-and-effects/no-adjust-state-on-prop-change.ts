@@ -25,6 +25,7 @@ import { resolveImportedExportName } from "../../utils/find-exported-function-bo
 import { resolveCrossFileFunctionExportWithFilePath } from "../../utils/resolve-cross-file-function-export.js";
 import { isOwnedRequestMapReset } from "./utils/is-owned-request-map-reset.js";
 import { isReleasedObjectUrlStateWrite } from "./utils/is-released-object-url-state-write.js";
+import { isOwnedObjectUrlPreviewClear } from "./utils/is-owned-object-url-preview-clear.js";
 import { isOnlyCalledInEffect } from "./utils/is-only-called-in-effect.js";
 import { isStableEffectCallbackDependency } from "./utils/is-stable-effect-callback-dependency.js";
 import { defineRule } from "../../utils/define-rule.js";
@@ -446,6 +447,7 @@ export const noAdjustStateOnPropChange = defineRule({
             (!fact.isForwardedWrite &&
               isPrivateInitializationFlagWrite(fact.writeSite, node, context)) ||
             isReleasedObjectUrlStateWrite(fact.writeSite, context) ||
+            isOwnedObjectUrlPreviewClear(fact.writeSite, node, context.scopes) ||
             isStateSnapshotWithDeferredReset(fact.writeSite, context) ||
             hasDeferredOrExternalEffectWork(analysis, node, context, fact.writeSite)
           ) {

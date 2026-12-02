@@ -13,6 +13,12 @@ import { readNamedVite8CallbackCompiler } from "../../utils/read-named-vite8-cal
 import { STOCK_VITE8_CALLBACK_PROFILE } from "../../utils/stock-vite8-callback-profile.js";
 import { hasVerifiedStockTsupMemoFactory } from "../../utils/read-verified-stock-tsup-memo-factory.js";
 import { readDeferredMemoCaptureShape } from "./exhaustive-deps-deferred-memo-capture.js";
+import { qualifyNamedViteRegisteredBoolean } from "../../utils/qualify-named-vite-registered-boolean.js";
+import { readCuratedViteSourceProject } from "../../utils/read-curated-vite-source-project.js";
+import {
+  getEffectBooleanShortCircuitTargets,
+  isCaptureSkippedByVerifiedFalseProp,
+} from "./exhaustive-deps-verified-boolean-branches.js";
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
 import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
@@ -911,6 +917,7 @@ const collectCaptureDepKeys = (
   omittedMemoGuard?: EsTreeNode,
   allowFunctionalUpdaterForwarders = false,
   allowStaticComputedMembers = false,
+  ignoreCaptureReference?: (identifier: EsTreeNode) => boolean,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const projectedLiterals = privateLiteralReads
@@ -934,6 +941,7 @@ const collectCaptureDepKeys = (
     const symbol = reference.resolvedSymbol;
     if (!symbol) continue;
     if (isRecursiveInitializerCapture(symbol, callback)) continue;
+    if (ignoreCaptureReference?.(reference.identifier)) continue;
     const coveredListenerKeys = coveredWindowListenerCaptures?.get(symbol);
     if (coveredListenerKeys) {
       for (const key of coveredListenerKeys) keys.add(key);
@@ -3335,7 +3343,13 @@ If the missing value is recreated every render, move it inside the hook or stabi
   category: "Correctness",
   create: (hostContext) => {
     const shouldUseCuratedBehavior = shouldUseCuratedPortBehavior(hostContext.settings);
-    let didVerifyFreshCallbackCompiler: boolean | undefined;
+    let viteSourceProject: ReturnType<typeof readCuratedViteSourceProject> | undefined;
+    const getViteSourceProject = () => {
+      if (viteSourceProject === undefined) {
+        viteSourceProject = readCuratedViteSourceProject(hostContext);
+      }
+      return viteSourceProject;
+    };
     const nodeStartOffset = (node: EsTreeNode): number | null => {
       const nodeWithOffsets = node as { start?: number; range?: [number, number] };
       if (typeof nodeWithOffsets.start === "number") return nodeWithOffsets.start;
@@ -3767,47 +3781,53 @@ If the missing value is recreated every render, move it inside the hook or stabi
           memoShape && hasVerifiedStockTsupMemoFactory(memoShape.factory, hostContext)
             ? memoShape.guard
             : undefined;
+        const collectCurrentCaptureKeys = (
+          ignoreCaptureReference?: (identifier: EsTreeNode) => boolean,
+        ) =>
+          collectCaptureDepKeys(
+            callbackToAnalyze ?? callbackArgument,
+            context.scopes,
+            declaredExactBindingKeys,
+            declaredKeys,
+            SOLE_WRITER_GUARD_HOOKS.has(hookName),
+            context.filename,
+            node,
+            shouldUseCuratedBehavior && hookName === "useCallback" ? node : undefined,
+            projectedMemoTest?.guard,
+            shouldUseCuratedBehavior &&
+              hookName === "useEffect" &&
+              callbackToAnalyze === callbackExpression &&
+              isReactApiCall(node, "useEffect", context.scopes, { resolveNamedAliases: true })
+              ? getCoveredWindowListenerCaptures(callbackExpression, depsArgument, context.scopes)
+              : undefined,
+            shouldUseCuratedBehavior && hookName === "useEffect"
+              ? getCoveredLookupEffect(
+                  node,
+                  callbackToAnalyze ?? callbackArgument,
+                  depsArgument,
+                  context.scopes,
+                )
+              : undefined,
+            declaredSymbols ? { hookCall: node, declaredSymbols } : undefined,
+            hookName === "useMemo"
+              ? findDeferredBooleanMemoGuard(node, context.filename, context.scopes)
+              : undefined,
+            declaredAliasSymbols ?? undefined,
+            shouldUseCuratedBehavior &&
+              isDirectNamedReactHookCall(node, "useEffect", context.scopes)
+              ? declaredKeyToReportNode
+              : undefined,
+            omittedMemoGuard,
+            shouldUseCuratedBehavior && isReactApiCall(node, "useEffect", context.scopes),
+            allowStaticComputedMembers,
+            ignoreCaptureReference,
+          );
         const {
           keys: captureKeys,
           stableCapturedNames,
           moduleScopeCapturedNames,
           outerFunctionCapturedNames,
-        } = collectCaptureDepKeys(
-          callbackToAnalyze ?? callbackArgument,
-          context.scopes,
-          declaredExactBindingKeys,
-          declaredKeys,
-          SOLE_WRITER_GUARD_HOOKS.has(hookName),
-          context.filename,
-          node,
-          shouldUseCuratedBehavior && hookName === "useCallback" ? node : undefined,
-          projectedMemoTest?.guard,
-          shouldUseCuratedBehavior &&
-            hookName === "useEffect" &&
-            callbackToAnalyze === callbackExpression &&
-            isReactApiCall(node, "useEffect", context.scopes, { resolveNamedAliases: true })
-            ? getCoveredWindowListenerCaptures(callbackExpression, depsArgument, context.scopes)
-            : undefined,
-          shouldUseCuratedBehavior && hookName === "useEffect"
-            ? getCoveredLookupEffect(
-                node,
-                callbackToAnalyze ?? callbackArgument,
-                depsArgument,
-                context.scopes,
-              )
-            : undefined,
-          declaredSymbols ? { hookCall: node, declaredSymbols } : undefined,
-          hookName === "useMemo"
-            ? findDeferredBooleanMemoGuard(node, context.filename, context.scopes)
-            : undefined,
-          declaredAliasSymbols ?? undefined,
-          shouldUseCuratedBehavior && isDirectNamedReactHookCall(node, "useEffect", context.scopes)
-            ? declaredKeyToReportNode
-            : undefined,
-          omittedMemoGuard,
-          shouldUseCuratedBehavior && isReactApiCall(node, "useEffect", context.scopes),
-          allowStaticComputedMembers,
-        );
+        } = collectCurrentCaptureKeys();
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(
           captureKeys,
@@ -3818,26 +3838,46 @@ If the missing value is recreated every render, move it inside the hook or stabi
         );
 
         const freshCallbackCoverage = shouldUseCuratedBehavior
-          ? getFreshCallbackCoveredBindings(node, context.scopes, () => {
-              if (didVerifyFreshCallbackCompiler !== undefined)
-                return didVerifyFreshCallbackCompiler;
-              const root = getReactDoctorStringSetting(context.settings, "rootDirectory");
-              const filename = hostContext.filename;
-              const source = hostContext.getSourceText?.();
-              didVerifyFreshCallbackCompiler = Boolean(
-                root &&
-                filename &&
-                source &&
-                readNamedVite8CallbackCompiler(
-                  root,
-                  path.resolve(root, filename),
-                  source,
-                  STOCK_VITE8_CALLBACK_PROFILE,
-                ),
-              );
-              return didVerifyFreshCallbackCompiler;
-            })
+          ? getFreshCallbackCoveredBindings(
+              node,
+              context.scopes,
+              () => getViteSourceProject() !== null,
+            )
           : new Set<string>();
+        // Use the unfiltered captures for unused and unstable dependency checks.
+        // Only the missing-dependency pass can ignore an unreachable read.
+        let reachableCaptureKeys: Set<string> | null = null;
+        if (shouldUseCuratedBehavior && callbackToAnalyze === callbackArgument) {
+          const falseProps = new Set<SymbolDescriptor>();
+          for (const [binding, target] of getEffectBooleanShortCircuitTargets(
+            node,
+            context.scopes,
+          )) {
+            const project = getViteSourceProject();
+            if (!project) break;
+            if (qualifyNamedViteRegisteredBoolean(project, target)?.value === false) {
+              falseProps.add(binding);
+            }
+          }
+          if (falseProps.size > 0) {
+            reachableCaptureKeys = collectCurrentCaptureKeys((identifier) =>
+              isCaptureSkippedByVerifiedFalseProp(
+                identifier,
+                callbackArgument,
+                context.scopes,
+                falseProps,
+              ),
+            ).keys;
+            for (const key of forcedCaptureKeys) reachableCaptureKeys.add(key);
+            addAggregatePropsDependency(
+              reachableCaptureKeys,
+              declaredKeys,
+              callbackArgument,
+              context.scopes,
+              shouldUseCuratedBehavior,
+            );
+          }
+        }
         const missingCaptureKeys: string[] = [];
         for (const captureKey of captureKeys) {
           let isCoveredByDeclared = false;
@@ -3848,6 +3888,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
             }
           }
           if (isCoveredByDeclared || freshCallbackCoverage.has(captureKey)) continue;
+          if (reachableCaptureKeys && !reachableCaptureKeys.has(captureKey)) continue;
           missingCaptureKeys.push(captureKey);
         }
         const callbackCoveredKeys =

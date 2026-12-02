@@ -43,9 +43,12 @@ const fingerprint = (snapshot: Omit<CrossFileClosureSnapshot, "fingerprint">): s
     });
     const existence = snapshot.existencePaths.map((filename) => {
       const stat = fs.statSync(filename, { throwIfNoEntry: false });
+      const isSymlink = stat && fs.lstatSync(filename, { throwIfNoEntry: false })?.isSymbolicLink();
+      const target = isSymlink ? fs.realpathSync(filename) : null;
       return [
         filename,
         !stat ? "missing" : stat.isFile() ? "file" : stat.isDirectory() ? "directory" : "other",
+        target,
       ];
     });
     const directories = snapshot.directoryPaths.map((filename) => {
@@ -94,7 +97,13 @@ export const createCrossFileClosureSnapshot = (
       if (bytes === null) return null;
       const sourceText = bytes.toString("utf8");
       const ruleIds: string[] = [];
-      if (mayUseReactStateProvider(sourceText)) ruleIds.push("effect-needs-cleanup");
+      if (
+        mayUseReactStateProvider(sourceText) ||
+        (sourceText.includes("for") && sourceText.includes("of")) ||
+        sourceText.includes("\\u")
+      ) {
+        ruleIds.push("effect-needs-cleanup");
+      }
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
         ruleIds.push("no-prop-callback-in-effect");
       if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {

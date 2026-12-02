@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { MAX_CORPUS_FILES } from "../src/constants.js";
-import { loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
+import { createIsolatedFuzzFixtureDirectory, loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -76,6 +76,31 @@ describe("loadFuzzCorpus", () => {
     );
     expect(entries.find((entry) => entry.relativePath === "opted-in.tsx")?.fixtureFilename).toBe(
       path.join(directory, "opted-in.tsx"),
+    );
+  });
+
+  it("materializes only explicitly isolated seeds when opted in", () => {
+    const directory = makeCorpusDirectory();
+    const isolatedFixtureDirectory = createIsolatedFuzzFixtureDirectory();
+    temporaryDirectories.push(isolatedFixtureDirectory);
+    const code = "// fixture-context: isolated\r\n// verdict: pass\r\nexport const seed = true;";
+    fs.mkdirSync(path.join(directory, "nested"));
+    fs.writeFileSync(path.join(directory, "nested", "seed.tsx"), code);
+    fs.writeFileSync(path.join(directory, "logical.tsx"), "export const logical = true;");
+
+    expect(
+      loadFuzzCorpus(directory).find((entry) => entry.relativePath === "nested/seed.tsx"),
+    ).not.toHaveProperty("fixtureFilename");
+    const isolated = loadFuzzCorpus(directory, { isolatedFixtureDirectory });
+    const fixtureFilename = path.join(isolatedFixtureDirectory, "nested", "seed.tsx");
+    expect(isolated.find((entry) => entry.relativePath === "nested/seed.tsx")).toMatchObject({
+      verdict: "pass",
+      fixtureFilename,
+    });
+    expect(fs.readFileSync(fixtureFilename, "utf8")).toBe(code);
+    expect(fs.existsSync(path.join(isolatedFixtureDirectory, ".git"))).toBe(true);
+    expect(isolated.find((entry) => entry.relativePath === "logical.tsx")).not.toHaveProperty(
+      "fixtureFilename",
     );
   });
 

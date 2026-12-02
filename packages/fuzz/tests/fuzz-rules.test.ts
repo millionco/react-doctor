@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { analyzeReducedMotionSource } from "../../core/src/check-reduced-motion.js";
 import { reactDoctorRules } from "../../oxlint-plugin-react-doctor/src/plugin/rule-registry.js";
 import { livenessFixtures } from "../../oxlint-plugin-react-doctor/src/plugin/liveness/liveness-fixtures.js";
 import { defineRule } from "../../oxlint-plugin-react-doctor/src/plugin/utils/define-rule.js";
 import { fuzzRuleWithStats } from "../src/fuzz-rule.js";
 import type { FuzzFinding } from "../src/fuzz-rule.js";
-import { loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
+import { createIsolatedFuzzFixtureDirectory, loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
 import type { FuzzCorpusEntry } from "../src/load-fuzz-corpus.js";
 import {
   DEFAULT_FUZZ_ITERATIONS,
@@ -69,18 +69,6 @@ const fuzzRuleEntries = [
   { id: requireReducedMotionFuzzRule.id, rule: requireReducedMotionFuzzRule },
 ];
 
-// The built-in corpus combines confirmed false-positive regressions with
-// intentional liveness targets; FUZZ_CORPUS_DIR adds external real-world
-// files on top.
-const corpusDirectory = process.env.FUZZ_CORPUS_DIR;
-const builtinCorpus: FuzzCorpusEntry[] = isFuzzEnabled
-  ? loadFuzzCorpus(path.join(packageRoot, "corpus"), {
-      maximumFiles: Number.POSITIVE_INFINITY,
-    })
-  : [];
-const externalCorpus: FuzzCorpusEntry[] =
-  isFuzzEnabled && corpusDirectory ? loadFuzzCorpus(corpusDirectory) : [];
-const corpus: FuzzCorpusEntry[] = [...builtinCorpus, ...externalCorpus];
 const findingsDirectory = path.join(packageRoot, "tmp", "fuzz-findings");
 
 let reproducerSequence = 0;
@@ -123,16 +111,33 @@ const firedRuleIds = new Set<string>();
 const silentRuleIds = new Set<string>();
 
 describe.skipIf(!isFuzzEnabled)("adversarial rule fuzzing", () => {
-  if (corpusDirectory) {
-    console.info(
-      `fuzz corpus: ${externalCorpus.length} files from ${corpusDirectory} + ${builtinCorpus.length} built-in regression seeds`,
-    );
-  }
+  let isolatedFixtureDirectory: string | undefined;
+  let corpus: FuzzCorpusEntry[] = [];
+
+  beforeAll(() => {
+    // The built-in corpus combines regression seeds and liveness targets.
+    isolatedFixtureDirectory = createIsolatedFuzzFixtureDirectory();
+    const builtinCorpus = loadFuzzCorpus(path.join(packageRoot, "corpus"), {
+      maximumFiles: Number.POSITIVE_INFINITY,
+      isolatedFixtureDirectory,
+    });
+    const corpusDirectory = process.env.FUZZ_CORPUS_DIR;
+    const externalCorpus = corpusDirectory ? loadFuzzCorpus(corpusDirectory) : [];
+    corpus = [...builtinCorpus, ...externalCorpus];
+    if (corpusDirectory) {
+      console.info(
+        `fuzz corpus: ${externalCorpus.length} files from ${corpusDirectory} + ${builtinCorpus.length} built-in regression seeds`,
+      );
+    }
+  }, fuzzTestTimeoutMs);
 
   // Fire-coverage summary — the health metric of the generator itself. A
   // rule that never fires only has its early bails fuzzed, so growing this
   // number (not the iteration count) is what strengthens the harness.
   afterAll(() => {
+    if (isolatedFixtureDirectory !== undefined) {
+      fs.rmSync(isolatedFixtureDirectory, { recursive: true, force: true });
+    }
     const totalRuleCount = firedRuleIds.size + silentRuleIds.size;
     if (totalRuleCount === 0) return;
     console.info(

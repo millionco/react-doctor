@@ -6,6 +6,7 @@ import { findTransparentExpressionRoot } from "./find-transparent-expression-roo
 import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getJsxAttributeName } from "./get-jsx-attribute-name.js";
 import { getNodeStartIndex } from "./get-node-start-index.js";
+import { getRuntimeGuardedStringBinding } from "./get-runtime-guarded-string-binding.js";
 import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
@@ -42,29 +43,6 @@ const isPrimitiveLiteral = (node: EsTreeNode): boolean =>
       ["string", "boolean", "number", "bigint"].includes(typeof node.value))) ||
   (isNodeOfType(node, "TemplateLiteral") && getStaticTemplateLiteralValue(node) !== null);
 
-const isRuntimeGuardedString = (
-  node: EsTreeNodeOfType<"ConditionalExpression">,
-  scopes: ScopeAnalysis,
-): boolean => {
-  const test = stripParenExpression(node.test);
-  if (!isNodeOfType(test, "BinaryExpression") || test.operator !== "===") return false;
-  const checked = stripParenExpression(test.left);
-  if (
-    !isNodeOfType(checked, "UnaryExpression") ||
-    checked.operator !== "typeof" ||
-    getStaticString(test.right) !== "string"
-  ) {
-    return false;
-  }
-  const identifier = stripParenExpression(checked.argument);
-  const returned = stripParenExpression(node.consequent);
-  if (!isNodeOfType(identifier, "Identifier") || !isNodeOfType(returned, "Identifier")) {
-    return false;
-  }
-  const binding = scopes.symbolFor(identifier);
-  return binding !== null && scopes.symbolFor(returned) === binding;
-};
-
 const isPrimitiveValue = (
   initialValue: EsTreeNode,
   scopes: ScopeAnalysis,
@@ -83,7 +61,10 @@ const isPrimitiveValue = (
       pending.push(value.left, value.right);
       continue;
     }
-    if (isNodeOfType(value, "ConditionalExpression") && isRuntimeGuardedString(value, scopes)) {
+    if (
+      isNodeOfType(value, "ConditionalExpression") &&
+      getRuntimeGuardedStringBinding(value, scopes)
+    ) {
       pending.push(value.alternate);
       continue;
     }

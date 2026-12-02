@@ -1,0 +1,26 @@
+// rule: no-prop-callback-in-effect
+// verdict: pass
+// fixture-context: isolated
+import { createElement, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+function Report({ committed, onReport, localReplacement }) {
+  const [draft, setDraft] = useState("");
+  const received = typeof committed === "string" ? committed : "";
+  const [snapshot, setSnapshot] = useState(() => received);
+  if (!Object.is(snapshot, received)) {
+    setSnapshot(() => received);
+  }
+  const listener = useRef(onReport);
+  listener.current = onReport;
+  useEffect(() => {
+    listener.current?.(snapshot);
+  }, [snapshot]);
+  return <button onClick={() => setDraft(localReplacement)}>{draft}</button>;
+}
+
+const root = createRoot(document.createElement("div"));
+export const install = (value, onValue) =>
+  root.render(
+    createElement(Report, { committed: value, onReport: onValue, localReplacement: "draft" }),
+  );

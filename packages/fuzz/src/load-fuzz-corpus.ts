@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { MAX_CORPUS_FILES, MAX_CORPUS_FILE_BYTES } from "./constants.js";
 
@@ -13,12 +14,14 @@ export interface FuzzCorpusEntry {
 
 export interface FuzzCorpusLoadOptions {
   maximumFiles?: number;
+  // Only opt in for authored, self-contained fixtures.
+  isolatedFixtureDirectory?: string;
 }
 
 const CORPUS_FILE_PATTERN = /\.(tsx|ts|jsx|js)(?:\.txt)?$/;
 const RULE_DIRECTIVE_PATTERN = /^\/\/ rule: (.+)$/m;
 const SOURCE_PATH_DIRECTIVE_PATTERN = /^\/\/ file-path: (.+)$/m;
-const FIXTURE_CONTEXT_DIRECTIVE_PATTERN = /^\/\/ fixture-context: physical\r?$/m;
+const FIXTURE_CONTEXT_DIRECTIVE_PATTERN = /^\/\/ fixture-context: (physical|isolated)\r?$/m;
 const VERDICT_DIRECTIVE_PATTERN = /^\/\/ verdict: (pass|fail)$/m;
 const SKIPPED_DIRECTORY_NAMES = new Set(["node_modules", ".git", "dist", "build", "coverage"]);
 
@@ -75,6 +78,14 @@ const collectCorpusFilePaths = (rootDirectory: string, budget: number): string[]
   return filePaths;
 };
 
+export const createIsolatedFuzzFixtureDirectory = (): string => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-fuzz-fixtures-"));
+  // Stop configuration lookup at the fixture root.
+  fs.mkdirSync(path.join(directory, ".git"));
+  fs.writeFileSync(path.join(directory, "package.json"), '{"private":true}\n');
+  return directory;
+};
+
 // Loads real-world React files (e.g. a checkout of react-bench corpus
 // repos) to fuzz FROM instead of generating from scratch — the AFL-style
 // seed-corpus strategy. The cap is spread round-robin across top-level
@@ -128,19 +139,28 @@ export const loadFuzzCorpus = (
 
   const entries: FuzzCorpusEntry[] = [];
   for (const fullPath of selectedPaths) {
+    let code: string;
     try {
-      const code = fs.readFileSync(fullPath, "utf8");
-      entries.push({
-        relativePath: path.relative(corpusDirectory, fullPath).split(path.sep).join("/"),
-        code,
-        ...(FIXTURE_CONTEXT_DIRECTIVE_PATTERN.test(code)
-          ? { fixtureFilename: path.resolve(fullPath) }
-          : {}),
-        ...readCorpusDirectives(code),
-      });
+      code = fs.readFileSync(fullPath, "utf8");
     } catch {
       continue;
     }
+    const relativePath = path.relative(corpusDirectory, fullPath).split(path.sep).join("/");
+    const fixtureContext = FIXTURE_CONTEXT_DIRECTIVE_PATTERN.exec(code)?.[1];
+    let fixtureFilename: string | undefined;
+    if (fixtureContext === "physical") {
+      fixtureFilename = path.resolve(fullPath);
+    } else if (fixtureContext === "isolated" && options.isolatedFixtureDirectory !== undefined) {
+      fixtureFilename = path.join(options.isolatedFixtureDirectory, relativePath);
+      fs.mkdirSync(path.dirname(fixtureFilename), { recursive: true });
+      fs.writeFileSync(fixtureFilename, code, { flag: "wx" });
+    }
+    entries.push({
+      relativePath,
+      code,
+      ...(fixtureFilename === undefined ? {} : { fixtureFilename }),
+      ...readCorpusDirectives(code),
+    });
   }
   return entries;
 };

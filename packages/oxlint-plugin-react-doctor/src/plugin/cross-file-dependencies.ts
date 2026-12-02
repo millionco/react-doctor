@@ -8,6 +8,7 @@ import {
   hasConfiguredReactImportOverride,
   mayUseClosedLocalWatchCleanup,
   mayUseClosedSetCleanup,
+  mayUseReturnedMemoListenerCleanup,
 } from "./utils/has-configured-react-import-override.js";
 import { getSelectedReactJsxConfiguration } from "./utils/resolve-tsconfig-alias.js";
 import {
@@ -340,7 +341,8 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     hasConfiguredReactJsxOverride(input.absoluteFilePath);
   }
   if (
-    mayUseClosedSetCleanup(input.sourceText) &&
+    (mayUseClosedSetCleanup(input.sourceText) ||
+      mayUseReturnedMemoListenerCleanup(input.sourceText)) &&
     flattenImportEntries(input.staticImports).some(({ source }) => source === "react")
   ) {
     hasAlternateReactHookProvider(input.absoluteFilePath);

@@ -102,7 +102,11 @@ import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-cu
 import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
 import { hasConfiguredReactHookOverride } from "../../utils/has-configured-react-import-override.js";
 import { isGuardedRefCallbackRead } from "./exhaustive-deps-guarded-ref-callback.js";
-import { endsWithDisabledTerminalStateGuard } from "./exhaustive-deps-disabled-terminal-state.js";
+import {
+  endsWithDisabledTerminalStateGuard,
+  hasNeverArmedTerminalStateReset,
+  hasUnreachableRefGuardedStateWrite,
+} from "./exhaustive-deps-disabled-terminal-state.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
 import { getCoveredWindowListenerCaptures } from "./exhaustive-deps-window-listener-captures.js";
 import { resolveDeclaredEffectAliasSource } from "./exhaustive-deps-declared-effect-alias.js";
@@ -2437,7 +2441,9 @@ const findRenderChangingStateSetterName = (
       if (
         descriptor &&
         isProvablyRenderChangingSetterCall(current, scopes) &&
-        !endsWithDisabledTerminalStateGuard(node, current, scopes, filename)
+        !endsWithDisabledTerminalStateGuard(node, current, scopes, filename) &&
+        !hasUnreachableRefGuardedStateWrite(node, current, scopes, filename) &&
+        !hasNeverArmedTerminalStateReset(node, current, scopes, filename)
       ) {
         setterName = descriptor.setterSymbol.name;
         return;

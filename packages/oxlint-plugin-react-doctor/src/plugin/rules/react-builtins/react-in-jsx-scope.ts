@@ -10,6 +10,7 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import { getValueImportDeclaration } from "../../utils/get-value-import-declaration.js";
+import { hasAutomaticElectronRendererJsx } from "../../utils/has-automatic-electron-renderer-jsx.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { usesConfiguredAutomaticJsxRuntime } from "../../utils/uses-configured-automatic-jsx-runtime.js";
 import { isJsxFactoryBound } from "../../utils/is-jsx-factory-bound.js";
@@ -95,7 +96,9 @@ export const reactInJsxScope = defineRule({
     let automaticJsx: boolean | undefined;
     const usesAutomaticJsx = () =>
       (automaticJsx ??=
-        usesConfiguredAutomaticJsxRuntime(context) || fileEmitsWithAutomaticTypeScriptJsx(context));
+        usesConfiguredAutomaticJsxRuntime(context) ||
+        fileEmitsWithAutomaticTypeScriptJsx(context) ||
+        hasAutomaticElectronRendererJsx(context));
     let factoryPragmas: JsxFactoryPragmas | null = null;
     return {
       Program(node) {

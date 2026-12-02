@@ -117,6 +117,8 @@ import { getFunctionBindingIdentifier } from "../../utils/get-function-binding-n
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
+import { hasPrivateReactDomRenderProps } from "../../utils/has-private-react-dom-render-props.js";
+import { hasQualifiedSharedWindowTimeoutReactHost } from "../../utils/has-qualified-shared-window-timeout-react-host.js";
 import { isDirectNamedReactApiCall } from "../../utils/is-direct-named-react-api-call.js";
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
@@ -6613,9 +6615,69 @@ const readWindowListenerStatement = (
   return { call, name: name.value, handler, window: member.object };
 };
 
+const isTerminalBooleanReactStateNotification = (
+  statement: EsTreeNode,
+  effect: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const terminal = readDirectCallStatement(statement);
+  if (!terminal || !isNodeOfType(terminal.callee, "Identifier")) return false;
+  const [value] = terminal.arguments;
+  if (
+    terminal.arguments.length !== 1 ||
+    !isNodeOfType(value, "Literal") ||
+    typeof value.value !== "boolean"
+  ) {
+    return false;
+  }
+  const pair = resolveReactUseStatePair(terminal.callee, context.scopes);
+  const init = pair?.declarator.init;
+  const component = findEnclosingFunction(effect);
+  if (
+    !pair ||
+    !component ||
+    !isFunctionLike(component) ||
+    findEnclosingFunction(pair.declarator) !== component ||
+    !isNodeOfType(pair.declarator.parent, "VariableDeclaration") ||
+    pair.declarator.parent.kind !== "const" ||
+    pair.declarator.parent.parent !== component.body ||
+    pair.declarator.range[1] >= effect.range[0] ||
+    context.scopes.symbolFor(terminal.callee) !== pair.setterSymbol ||
+    !isSymbolReadOnly(pair.setterSymbol) ||
+    pair.setterSymbol.references.length !== 1 ||
+    !hasCompleteSymbolReferences(
+      pair.setterSymbol,
+      context.scopes.rootScope.node,
+      context.scopes,
+    ) ||
+    !isNodeOfType(init, "CallExpression") ||
+    init.optional ||
+    !isNodeOfType(init.callee, "Identifier") ||
+    !isNodeOfType(context.scopes.symbolFor(init.callee)?.declarationNode, "ImportSpecifier")
+  ) {
+    return false;
+  }
+  const imported = resolveImportedApiReference(init.callee, context.scopes);
+  return imported?.source === "react" && imported.importedName === "useState";
+};
+
+const hasQualifiedTerminalReactNotificationHost = (
+  effect: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const component = findEnclosingFunction(effect);
+  return Boolean(
+    component &&
+    hasPrivateReactDomRenderProps(component, context.scopes) &&
+    hasClosedReactValueImports(context.scopes, true) &&
+    hasQualifiedSharedWindowTimeoutReactHost(context.filename),
+  );
+};
+
 const readClosedTimeoutReplacement = (
   declaration: EsTreeNode,
   storage: SymbolDescriptor,
+  effect: EsTreeNode,
   context: RuleContext,
 ) => {
   if (!isNodeOfType(declaration, "VariableDeclaration") || declaration.kind !== "const")
@@ -6635,10 +6697,16 @@ const readClosedTimeoutReplacement = (
   ) {
     return null;
   }
-  const [clear, replace, ...otherStatements] = handler.body.body;
+  const [clear, replace, terminal, ...otherStatements] = handler.body.body;
   const released = readPrivateTimeoutClear(clear, storage, context);
-  if (!released || otherStatements.length || !isNodeOfType(replace, "ExpressionStatement"))
+  if (
+    !released ||
+    otherStatements.length ||
+    !isNodeOfType(replace, "ExpressionStatement") ||
+    (terminal && !isTerminalBooleanReactStateNotification(terminal, effect, context))
+  ) {
     return null;
+  }
   const assignment = stripParenExpression(replace.expression);
   if (
     !isNodeOfType(assignment, "AssignmentExpression") ||
@@ -6659,7 +6727,7 @@ const readClosedTimeoutReplacement = (
   ) {
     return null;
   }
-  return { symbol, scheduled: assignment.right, assigned: assignment.left, released };
+  return { symbol, scheduled: assignment.right, assigned: assignment.left, released, terminal };
 };
 
 const hasClosedSharedWindowTimeoutCleanup = (
@@ -6693,8 +6761,7 @@ const hasClosedSharedWindowTimeoutCleanup = (
     imported.importedName !== "useEffect" ||
     !context.filename ||
     !isAbsolute(context.filename) ||
-    hasConfiguredReactHookOverride(context.filename) ||
-    !hasClosedReactValueImports(context.scopes)
+    hasConfiguredReactHookOverride(context.filename)
   ) {
     return false;
   }
@@ -6723,11 +6790,12 @@ const hasClosedSharedWindowTimeoutCleanup = (
   const expectedRefs = new Set<EsTreeNode>([released.handle]);
   const expectedGlobals = new Set<EsTreeNode>([released.call.callee]);
   let containsUsage = false;
+  let containsTerminalStateNotification = false;
   for (const [declaration, registration, removal] of [
     [first, listenFirst, removeFirst],
     [second, listenSecond, removeSecond],
   ] as const) {
-    const handler = readClosedTimeoutReplacement(declaration, storage, context);
+    const handler = readClosedTimeoutReplacement(declaration, storage, effect, context);
     const register = readWindowListenerStatement(registration, "addEventListener", context);
     const unregister = readWindowListenerStatement(removal, "removeEventListener", context);
     if (
@@ -6768,9 +6836,13 @@ const hasClosedSharedWindowTimeoutCleanup = (
       return false;
     }
     containsUsage ||= handler.scheduled === usage.node;
+    containsTerminalStateNotification ||= Boolean(handler.terminal);
   }
   if (
     !containsUsage ||
+    (containsTerminalStateNotification
+      ? !hasQualifiedTerminalReactNotificationHost(effect, context)
+      : !hasClosedReactValueImports(context.scopes)) ||
     storage.references.length !== expectedRefs.size ||
     !storage.references.every(({ identifier }) => expectedRefs.has(identifier))
   ) {

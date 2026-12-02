@@ -8,6 +8,7 @@ import {
   mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
   mayUseMemoRefGetterProvider,
   resetManifestCaches,
@@ -108,6 +109,7 @@ export const createCrossFileClosureSnapshot = (
       if (
         mayUseReactStateProvider(sourceText) ||
         mayUseDeferredDocumentListener(sourceText) ||
+        mayUseQualifiedSharedWindowTimeoutCleanup(sourceText) ||
         (sourceText.includes("for") && sourceText.includes("of")) ||
         sourceText.includes("node:timers") ||
         (sourceText.includes("class") && sourceText.includes("watch")) ||

@@ -3,13 +3,17 @@ import { getImportedName } from "./get-imported-name.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { walkAst } from "./walk-ast.js";
 
-export const hasClosedReactValueImports = (scopes: ScopeAnalysis): boolean => {
+export const hasClosedReactValueImports = (
+  scopes: ScopeAnalysis,
+  allowReactDomClient = false,
+): boolean => {
   let closed = true;
   walkAst(scopes.rootScope.node, (node) => {
     if (!closed) return false;
     if (isNodeOfType(node, "ImportDeclaration") && node.importKind !== "type") {
       closed =
-        node.source.value === "react" &&
+        (node.source.value === "react" ||
+          (allowReactDomClient && node.source.value === "react-dom/client")) &&
         node.specifiers.length > 0 &&
         node.specifiers.every(
           (specifier) =>

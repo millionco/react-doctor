@@ -43,6 +43,7 @@ import { REACT_ROUTER_RULE_IDS } from "./react-router.js";
 
 export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-direct-state-mutation",
+  "no-pass-data-to-parent",
   "no-pass-live-state-to-parent",
   ...INK_RULE_IDS,
   "advanced-event-handler-refs",

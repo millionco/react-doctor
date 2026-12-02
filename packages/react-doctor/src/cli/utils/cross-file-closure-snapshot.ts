@@ -5,6 +5,7 @@ import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
   hasPotentialCallerEventListSource,
+  mayUseOwnedStockEditorHandoff,
   mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
@@ -143,6 +144,7 @@ export const createCrossFileClosureSnapshot = (
         (sourceText.includes("useState") && sourceText.includes("useRef"))
       )
         ruleIds.push("no-adjust-state-on-prop-change");
+      if (mayUseOwnedStockEditorHandoff(sourceText)) ruleIds.push("no-pass-data-to-parent");
       if (ruleIds.length === 0) continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,

@@ -56,6 +56,10 @@ import { isStableProjectedEffectDependency } from "./utils/is-stable-projected-e
 import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 import { isStateSnapshotWithDeferredReset } from "./utils/is-state-snapshot-with-deferred-reset.js";
 import { isReturnedSubscriptionStateReset } from "./utils/is-returned-subscription-state-reset.js";
+import {
+  isNativeOffsetMeasurementReset,
+  mayUseNativeOffsetMeasurementReset,
+} from "./utils/is-native-offset-measurement-reset.js";
 
 const isDirectNamedReactCall = (
   node: EsTreeNode,
@@ -386,6 +390,9 @@ export const noAdjustStateOnPropChange = defineRule({
     "Refactor the state adjustment by deriving values during render, resetting the component with a key, or updating related state in the event that changes the prop. Preserve any necessary effect work, such as canceling pending requests or ignoring stale responses. Avoid tracking the previous prop in more state, which preserves the duplication. See https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes",
   create: (context: RuleContext) => {
     const measurementAdjustment = createNativeMeasurementAdjustmentCheck(context);
+    const checkNativeOffsetReset = mayUseNativeOffsetMeasurementReset(
+      context.sourceCode?.getText?.() ?? "",
+    );
     const mediaReceiverCache = new WeakMap<SymbolDescriptor, boolean>();
     const importedProviderScopes = new WeakMap<EsTreeNode, ScopeAnalysis>();
     const reportedWrites = new WeakSet<EsTreeNode>();
@@ -483,6 +490,11 @@ export const noAdjustStateOnPropChange = defineRule({
             continue;
           }
           if (isLiveComputedStyleStateChoice(analysis, context, fact)) continue;
+          if (
+            checkNativeOffsetReset &&
+            isNativeOffsetMeasurementReset(node, fact.writeSite.node, context)
+          )
+            continue;
           if (isReturnedSubscriptionStateReset(analysis, context, node, fact)) continue;
           if (isUnreachableMountPropReset(fact.writeSite.node, node)) continue;
           reportedWrites.add(fact.writeSite.node);

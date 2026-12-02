@@ -148,11 +148,13 @@ jobs:
     env:
       MATRIX_NODE_VERSION: "22.18.0"
       MATRIX_OS: windows-latest
-      TURBO_CACHE: local:rw
     strategy:
       fail-fast: false
       matrix:
-        suite: [CLI, core and rules, serial baseline]
+        suite: [CLI, core and rules]
+    outputs:
+      cli-passed: ${{ matrix.suite == 'CLI' && steps.suite-passed.outputs.success || '' }}
+      core-passed: ${{ matrix.suite == 'core and rules' && steps.suite-passed.outputs.success || '' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -175,15 +177,15 @@ jobs:
         if: ${{ matrix.suite == 'core and rules' }}
         run: pnpm test --concurrency=1 '--filter=!react-doctor' '--filter=!@react-doctor/api'
 
-      - name: Run baseline Windows tests serially
-        if: ${{ matrix.suite == 'serial baseline' }}
-        run: pnpm test --concurrency=1
-
       - name: Smoke test packed CLI install
-        if: ${{ matrix.suite != 'core and rules' }}
+        if: ${{ matrix.suite == 'CLI' }}
         run: |
           pnpm build
           pnpm smoke:packed-cli-install
+
+      - name: Record completed suite
+        id: suite-passed
+        run: Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'success=true' -Encoding utf8
 
   windows-test-result:
     name: test (windows-latest, 22.18.0)
@@ -193,4 +195,11 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Check Windows test suites
-        run: test '${{ needs.test-windows.result }}' = success
+        env:
+          WINDOWS_RESULT: ${{ needs.test-windows.result }}
+          CLI_PASSED: ${{ needs.test-windows.outputs.cli-passed }}
+          CORE_PASSED: ${{ needs.test-windows.outputs.core-passed }}
+        run: |
+          test "$WINDOWS_RESULT" = success
+          test "$CLI_PASSED" = true
+          test "$CORE_PASSED" = true

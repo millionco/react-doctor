@@ -7,7 +7,10 @@ import { someAst } from "./some-ast.js";
 
 const UNSAFE_MEMBER_NAMES = new Set(["constructor", "__proto__", "prototype"]);
 
-export const hasClosedReactSetRuntime = (context: RuleContext): boolean => {
+export const hasClosedReactCollectionRuntime = (
+  context: RuleContext,
+  collection: "Set" | "Map",
+): boolean => {
   const { scopes } = context;
   if (!hasClosedReactValueImports(scopes)) return false;
   return !someAst(scopes.rootScope.node, (node) => {
@@ -23,7 +26,7 @@ export const hasClosedReactSetRuntime = (context: RuleContext): boolean => {
       return true;
     }
     if (isNodeOfType(node, "Identifier") && scopes.isGlobalReference(node)) {
-      if (node.name === "Set" || node.name === "undefined") return false;
+      if (node.name === collection || node.name === "undefined") return false;
       const parent = node.parent;
       return !(
         node.name === "window" &&
@@ -45,3 +48,6 @@ export const hasClosedReactSetRuntime = (context: RuleContext): boolean => {
     );
   });
 };
+
+export const hasClosedReactSetRuntime = (context: RuleContext): boolean =>
+  hasClosedReactCollectionRuntime(context, "Set");

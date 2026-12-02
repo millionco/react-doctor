@@ -54,7 +54,7 @@ const isReadOnly = (symbol: SymbolDescriptor, module: SourceProjectModule): bool
     ({ identifier, flag }) => flag === "read" && !isWithinAssignmentTarget(identifier),
   );
 
-const readMemberCall = (
+export const readMemberCall = (
   expression: EsTreeNode | null | undefined,
   method: string,
   count: number,

@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { readClosedFluentClassRegistrations } from "../../utils/read-closed-fluent-class-registrations.js";
 import { collectPrivateFluentEventRegistrations } from "../../utils/collect-private-fluent-event-registrations.js";
 import { isPrivateImportedPrimitiveIterable } from "../../utils/is-private-imported-primitive-iterable.js";
 import { getSingleInlineArrowExpression } from "../../utils/get-single-inline-arrow-expression.js";
@@ -18684,8 +18685,11 @@ export const effectNeedsCleanup = defineRule({
         );
         if (usages.length === 0) return;
 
+        const localRegistrations = readClosedFluentClassRegistrations(node, callback, context);
         const coveredRegistrations = new Set(
-          collectPrivateFluentEventRegistrations(callback, context),
+          localRegistrations.length > 0
+            ? localRegistrations
+            : collectPrivateFluentEventRegistrations(callback, context),
         );
         const unprovenUsages =
           coveredRegistrations.size === 0

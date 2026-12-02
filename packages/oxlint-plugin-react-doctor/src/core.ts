@@ -50,6 +50,8 @@ export {
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
   captureReactStateProviderSnapshot,
+  hasNamedMemoRefGetterImports,
+  mayUseMemoRefGetterProvider,
   isCurrentReactStateProviderSnapshot,
   mayUseIdentityUpdaterReactProvider,
   mayUseReactStateProvider,

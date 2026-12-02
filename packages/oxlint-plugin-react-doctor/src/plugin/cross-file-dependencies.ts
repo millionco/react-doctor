@@ -17,6 +17,8 @@ import {
   hasStockInstalledReactJsxRuntime,
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
+  hasNamedMemoRefGetterImports,
+  mayUseMemoRefGetterProvider,
   hasNamedReactCallbackRefImports,
   hasNamedReactStateImport,
   mayUseReactStateProvider,
@@ -894,6 +896,13 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
     reactImports.some((entry) => entry.exportedName === "useCallback")
   ) {
     hasOrdinaryReactResolution(input.absoluteFilePath);
+  }
+  if (
+    mayUseMemoRefGetterProvider(input.sourceText) &&
+    hasNamedMemoRefGetterImports(input.staticImports)
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    hasAlternateInstalledReactProvider(input.absoluteFilePath);
   }
   if (mayUseGuardedRefCallback(input.sourceText) && reactImports.length > 0) {
     hasConfiguredReactHookOverride(input.absoluteFilePath);

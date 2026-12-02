@@ -14,6 +14,7 @@ import {
   hasStockInstalledReactJsxRuntime,
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
+  mayUseMemoRefGetterProvider,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
@@ -35,7 +36,12 @@ import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
 import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
 
 const readReactProviderMaterializationKind = (filename: string, source: string) => {
-  if (!mayUseReactStateProvider(source) && !mayUseIdentityUpdaterReactProvider(source)) return null;
+  if (
+    !mayUseReactStateProvider(source) &&
+    !mayUseIdentityUpdaterReactProvider(source) &&
+    !mayUseMemoRefGetterProvider(source)
+  )
+    return null;
   try {
     const parsed = parseSync(filename, source);
     return getReactProviderMaterializationKind(

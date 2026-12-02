@@ -1323,13 +1323,17 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
       collectClassWindowListenerDependencies,
     ],
     ["effect-needs-cleanup", collectEffectCleanupDependencies],
-    ["no-effect-chain", collectIdentityUpdaterProviderDependencies],
+    [
+      "no-effect-chain",
+      (input) => {
+        collectIdentityUpdaterProviderDependencies(input);
+        collectPairedEmptyResetProviderDependencies(input);
+      },
+    ],
     ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
-    ["no-effect-chain", collectPairedEmptyResetProviderDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
-    ["no-effect-chain", () => undefined],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["hook-use-state", collectPropTypesObjectValidatorDependencies],
     ["no-ref-current-in-render", collectRefCurrentDependencies],
@@ -1372,7 +1376,6 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-event-handler", collectEffectInputProviderDependencies],
     ["no-initialize-state", collectEffectInputProviderDependencies],
     ["no-reset-all-state-on-prop-change", collectNativeIframeReadinessDependencies],
-    ["no-effect-chain", () => undefined],
     ["no-mutating-reducer-state", collectMutatingReducerDependencies],
     ["no-spread-accumulator-in-reduce", collectFrozenLiteralDependencies],
     ["no-side-effect-in-state-updater-function", collectStateUpdaterDependencies],

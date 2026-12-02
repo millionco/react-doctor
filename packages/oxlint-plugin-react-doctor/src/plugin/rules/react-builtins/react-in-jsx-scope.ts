@@ -13,6 +13,7 @@ import { getValueImportDeclaration } from "../../utils/get-value-import-declarat
 import { hasAutomaticClassicRemixJsx } from "../../utils/has-automatic-classic-remix-jsx.js";
 import { hasAutomaticElectronRendererJsx } from "../../utils/has-automatic-electron-renderer-jsx.js";
 import { hasAutomaticStockCraJsx } from "../../utils/has-automatic-stock-cra-jsx.js";
+import { hasAutomaticStockKktJsx } from "../../utils/has-automatic-stock-kkt-jsx.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { usesConfiguredAutomaticJsxRuntime } from "../../utils/uses-configured-automatic-jsx-runtime.js";
 import { isJsxFactoryBound } from "../../utils/is-jsx-factory-bound.js";
@@ -102,7 +103,8 @@ export const reactInJsxScope = defineRule({
         fileEmitsWithAutomaticTypeScriptJsx(context) ||
         hasAutomaticElectronRendererJsx(context) ||
         hasAutomaticClassicRemixJsx(context) ||
-        hasAutomaticStockCraJsx(context));
+        hasAutomaticStockCraJsx(context) ||
+        hasAutomaticStockKktJsx(context));
     let factoryPragmas: JsxFactoryPragmas | null = null;
     return {
       Program(node) {

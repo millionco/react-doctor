@@ -1,4 +1,5 @@
 import { collectPrivateFluentEventRegistrations } from "./utils/collect-private-fluent-event-registrations.js";
+import { mayUsePushedNativeListenerCleanup } from "./utils/react-state-provider-snapshot.js";
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
 import { mayUseDeferredDocumentListener } from "./utils/may-use-deferred-document-listener.js";
 import { lstatSync } from "node:fs";
@@ -360,7 +361,8 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     (usesReactEffect && mayUseSharedWindowTimeoutCleanup(input.sourceText)) ||
     ((mayUseClosedSetCleanup(input.sourceText) ||
       mayUseReturnedMemoListenerCleanup(input.sourceText) ||
-      mayUsePrivateMappedTimeoutCleanup(input.sourceText)) &&
+      mayUsePrivateMappedTimeoutCleanup(input.sourceText) ||
+      mayUsePushedNativeListenerCleanup(input.sourceText)) &&
       reactImports.length > 0)
   ) {
     hasAlternateReactHookProvider(input.absoluteFilePath);

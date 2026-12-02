@@ -11748,6 +11748,36 @@ const getPrivateArrayOfEventNames = (
     : null;
 };
 
+const getNativeListenerDisposerReplayRead = (
+  cleanup: EsTreeNode,
+  context: RuleContext,
+): EsTreeNodeOfType<"Identifier"> | null => {
+  const replay = getOnlyCleanupCall(stripParenExpression(cleanup));
+  if (
+    !isNodeOfType(replay, "CallExpression") ||
+    replay.optional ||
+    replay.arguments.length !== 1 ||
+    !isNodeOfType(replay.callee, "MemberExpression") ||
+    replay.callee.optional ||
+    getStaticPropertyKeyName(replay.callee) !== "forEach" ||
+    !isNodeOfType(replay.callee.object, "Identifier")
+  ) {
+    return null;
+  }
+  const [visit] = replay.arguments;
+  if (!isFunctionLike(visit)) return null;
+  const [dispose] = visit.params;
+  const call = getOnlyCleanupCall(visit, 1);
+  return isNodeOfType(dispose, "Identifier") &&
+    isNodeOfType(call, "CallExpression") &&
+    !call.optional &&
+    call.arguments.length === 0 &&
+    isNodeOfType(call.callee, "Identifier") &&
+    context.scopes.symbolFor(call.callee)?.bindingIdentifier === dispose
+    ? replay.callee.object
+    : null;
+};
+
 const hasMappedNativeListenerCleanup = (
   callback: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -11780,7 +11810,6 @@ const hasMappedNativeListenerCleanup = (
   }
   const [declaration] = declarations.declarations;
   const mappingCall = declaration.init && stripParenExpression(declaration.init);
-  const replayCall = getOnlyCleanupCall(stripParenExpression(returnedCleanup.argument));
   if (
     !isNodeOfType(declaration.id, "Identifier") ||
     !isNodeOfType(mappingCall, "CallExpression") ||
@@ -11788,34 +11817,19 @@ const hasMappedNativeListenerCleanup = (
     mappingCall.arguments.length !== 1 ||
     !isNodeOfType(mappingCall.callee, "MemberExpression") ||
     mappingCall.callee.optional ||
-    getStaticPropertyKeyName(mappingCall.callee) !== "map" ||
-    !isNodeOfType(replayCall, "CallExpression") ||
-    replayCall.optional ||
-    replayCall.arguments.length !== 1 ||
-    !isNodeOfType(replayCall.callee, "MemberExpression") ||
-    replayCall.callee.optional ||
-    getStaticPropertyKeyName(replayCall.callee) !== "forEach"
+    getStaticPropertyKeyName(mappingCall.callee) !== "map"
   ) {
     return false;
   }
 
   const map = mappingCall.arguments[0];
-  const visit = replayCall.arguments[0];
-  if (!isNodeOfType(map, "ArrowFunctionExpression") || !isFunctionLike(visit)) return false;
+  if (!isNodeOfType(map, "ArrowFunctionExpression")) return false;
   const event = map.params[0];
-  const dispose = visit.params[0];
-  const disposeCall = getOnlyCleanupCall(visit, 1);
-  const resultRead = replayCall.callee.object;
+  const resultRead = getNativeListenerDisposerReplayRead(returnedCleanup.argument, context);
   const result = context.scopes.symbolFor(declaration.id);
   if (
     !isNodeOfType(event, "Identifier") ||
-    !isNodeOfType(dispose, "Identifier") ||
-    !isNodeOfType(disposeCall, "CallExpression") ||
-    disposeCall.optional ||
-    disposeCall.arguments.length !== 0 ||
-    !isNodeOfType(disposeCall.callee, "Identifier") ||
-    context.scopes.symbolFor(disposeCall.callee)?.bindingIdentifier !== dispose ||
-    !isNodeOfType(resultRead, "Identifier") ||
+    !resultRead ||
     !result ||
     context.scopes.symbolFor(resultRead) !== result ||
     result.references.length !== 1 ||
@@ -11835,6 +11849,124 @@ const hasMappedNativeListenerCleanup = (
     effectCallback: callback,
     eventParameter: event,
   });
+};
+
+const hasPushedNativeListenerCleanup = (
+  callback: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean => {
+  if (
+    usage.kind !== "subscribe" ||
+    usage.registrationVerbName !== "addEventListener" ||
+    !isFunctionLike(callback) ||
+    callback.async ||
+    callback.generator ||
+    callback.params.length !== 0 ||
+    !isNodeOfType(callback.body, "BlockStatement")
+  ) {
+    return false;
+  }
+  const effect = getInlineNamedReactEffect(callback, context);
+  const loop = callback.body.body.at(-2);
+  const returned = callback.body.body.at(-1);
+  if (
+    !effect ||
+    !isCleanupEffectHookCall(effect, context) ||
+    !isNodeOfType(loop, "ForOfStatement") ||
+    loop.await ||
+    !isNodeOfType(loop.left, "VariableDeclaration") ||
+    loop.left.kind !== "const" ||
+    loop.left.declarations.length !== 1 ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    !returned.argument
+  ) {
+    return false;
+  }
+  const [iteration] = loop.left.declarations;
+  const loopBody = isNodeOfType(loop.body, "BlockStatement") ? loop.body.body : [loop.body];
+  const [statement] = loopBody;
+  const push = isNodeOfType(statement, "ExpressionStatement")
+    ? stripParenExpression(statement.expression)
+    : null;
+  if (
+    !isNodeOfType(iteration.id, "Identifier") ||
+    loopBody.length !== 1 ||
+    !isNodeOfType(push, "CallExpression") ||
+    push.optional ||
+    !isNodeOfType(push.callee, "MemberExpression") ||
+    push.callee.optional ||
+    push.callee.computed ||
+    getStaticPropertyKeyName(push.callee) !== "push" ||
+    !isNodeOfType(push.callee.object, "Identifier") ||
+    push.arguments.length !== 1
+  ) {
+    return false;
+  }
+
+  const invocation = stripParenExpression(push.arguments[0]);
+  if (
+    !isNodeOfType(invocation, "CallExpression") ||
+    invocation.optional ||
+    !isNodeOfType(invocation.callee, "Identifier") ||
+    invocation.arguments.length !== 1 ||
+    !isNodeOfType(invocation.arguments[0], "Identifier") ||
+    context.scopes.symbolFor(invocation.arguments[0])?.bindingIdentifier !== iteration.id
+  ) {
+    return false;
+  }
+  const registration = findEnclosingFunction(usage.node);
+  const helper = context.scopes.symbolFor(invocation.callee);
+  const pushRead = push.callee.object;
+  const result = context.scopes.symbolFor(pushRead);
+  const initial = result ? getDirectConstInitializer(result) : null;
+  const replayRead = getNativeListenerDisposerReplayRead(returned.argument, context);
+  if (
+    !isNodeOfType(registration, "ArrowFunctionExpression") ||
+    !isNodeOfType(registration.params[0], "Identifier") ||
+    !helper ||
+    getDirectConstInitializer(helper) !== registration ||
+    helper.declarationNode.parent?.parent !== callback.body ||
+    helper.references.length !== 1 ||
+    helper.references[0].identifier !== invocation.callee ||
+    !hasCompleteSymbolReferences(helper, context.scopes.rootScope.node, context.scopes) ||
+    !result ||
+    !replayRead ||
+    context.scopes.symbolFor(replayRead) !== result ||
+    result.declarationNode.parent?.parent !== callback.body ||
+    !isNodeOfType(initial, "ArrayExpression") ||
+    initial.elements.length !== 0 ||
+    result.references.length !== 2 ||
+    !result.references.some(({ identifier }) => identifier === pushRead) ||
+    !result.references.some(({ identifier }) => identifier === replayRead) ||
+    !hasCompleteSymbolReferences(result, context.scopes.rootScope.node, context.scopes) ||
+    !getPrivateArrayOfEventNames(loop.right, callback.body, context)
+  ) {
+    return false;
+  }
+
+  return (
+    callback.body.body.slice(0, -2).every(
+      (setup) =>
+        isNodeOfType(setup, "VariableDeclaration") &&
+        setup.kind === "const" &&
+        setup.declarations.every(({ id, init }) => {
+          if (!isNodeOfType(id, "Identifier") || !init) return false;
+          const value = stripParenExpression(init);
+          return (
+            isNodeOfType(value, "Literal") ||
+            isNodeOfType(value, "ArrowFunctionExpression") ||
+            (isNodeOfType(value, "ArrayExpression") &&
+              value.elements.every((element) => isNodeOfType(element, "Literal")))
+          );
+        }),
+    ) &&
+    hasMatchingNativeListenerDisposer(registration, usage, context, {
+      effectCallback: callback,
+      eventParameter: registration.params[0],
+    }) &&
+    hasStockReactStateProvider(context)
+  );
 };
 
 const hasClosedLocalWatchCleanup = (
@@ -12280,6 +12412,7 @@ const findFirstUsageWithoutCleanup = (
       !hasReturnedMotionScrollDisposer(callback, usage.node, context) &&
       !hasReturnedLocalListenerCleanup(callback, usage, context) &&
       !hasMappedNativeListenerCleanup(callback, usage, context) &&
+      !hasPushedNativeListenerCleanup(callback, usage, context) &&
       !hasClosedLocalWatchCleanup(callback, usage, context) &&
       !hasReturnedClassListenerCleanup(callback, usage, context)
     ) {

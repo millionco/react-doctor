@@ -17,6 +17,7 @@ import { canNodeReachNode } from "../../utils/can-node-reach-node.js";
 import { collectFunctionReturnStatements } from "../../utils/collect-function-return-statements.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { getCalleeName } from "../../utils/get-callee-name.js";
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
 import { getDirectUnreassignedInitializer } from "../../utils/get-direct-unreassigned-initializer.js";
@@ -37,11 +38,13 @@ import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { nodesCanCoExecute } from "../../utils/nodes-can-co-execute.js";
 import { isProvenBrowserApiReceiver } from "../../utils/is-proven-browser-api-receiver.js";
 import { isProvenIntrinsicJsxElement } from "../../utils/is-proven-intrinsic-jsx-element.js";
+import { hasStockJsxRuntime } from "../../utils/has-configured-jsx-runtime.js";
 import { hasStockReactStateProvider } from "../../utils/react-state-provider-snapshot.js";
 import { isPureIdentityReactStateUpdate } from "../../utils/is-pure-identity-react-state-update.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
 import { isSetterIdentifier } from "../../utils/is-setter-identifier.js";
+import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { isUppercaseName } from "../../utils/is-uppercase-name.js";
 import { resolveReactRefSymbol } from "../../utils/react-ref-origin.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
@@ -56,6 +59,11 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { createUnreachableMountEffectProof } from "./is-unreachable-mount-prop-reset.js";
 import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
+import {
+  getDenseLiteralRowUpdate,
+  hasClosedRowWriterModule,
+  readClosedRecordFactory,
+} from "./utils/get-dense-literal-row-update.js";
 import { isCleanupReturn } from "./utils/is-cleanup-return.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isNoOpCleanupFunction } from "./utils/effect/is-no-op-cleanup-function.js";
@@ -1033,6 +1041,7 @@ const getOwnDataPropertyNames = (properties: readonly EsTreeNode[]): Set<string>
 const getCopiedRecordOverrides = (
   updater: EsTreeNode,
   scopes: ScopeAnalysis,
+  allowsEmptyObjectOverrides: boolean,
 ): Set<string> | null => {
   if (
     !isNodeOfType(updater, "ArrowFunctionExpression") ||
@@ -1059,6 +1068,13 @@ const getCopiedRecordOverrides = (
     if (!isNodeOfType(override, "Property")) return null;
     const value = stripParenExpression(override.value);
     if (isNodeOfType(value, "Literal")) continue;
+    if (
+      allowsEmptyObjectOverrides &&
+      isNodeOfType(value, "ObjectExpression") &&
+      value.properties.length === 0
+    ) {
+      continue;
+    }
     if (isNodeOfType(value, "Identifier") && scopes.symbolFor(value)?.kind === "parameter")
       continue;
     return null;
@@ -1074,13 +1090,20 @@ const isNamedReactCall = (
   isNodeOfType(stripParenExpression(node.callee), "Identifier") &&
   isReactApiCall(node, apiNames, scopes);
 
+const hasDefaultJsxPragmas = (context: RuleContext): boolean => {
+  const text = context.getSourceText?.() ?? context.sourceCode?.getText?.();
+  return text !== undefined && !/@jsx(?:ImportSource|Runtime|Frag)?\b/i.test(text);
+};
+
 const doesWriterPreserveReaderDependency = (
   reader: EsTreeNode,
   writer: EffectInfo,
   writerCalls: readonly EsTreeNodeOfType<"CallExpression">[],
   stateSymbolId: number,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
+  hasDefaultReactProvider: () => boolean,
 ): boolean => {
+  const { scopes } = context;
   if (
     !isNodeOfType(reader, "CallExpression") ||
     !isNamedReactCall(reader, EFFECT_HOOK_NAMES, scopes)
@@ -1089,9 +1112,21 @@ const doesWriterPreserveReaderDependency = (
   }
   const dependencies = reader.arguments[1];
   if (!isNodeOfType(dependencies, "ArrayExpression")) return false;
+  const [writerCall] = writerCalls;
+  const denseUpdate =
+    writerCalls.length === 1 && writerCall.arguments.length === 1
+      ? getDenseLiteralRowUpdate(writerCall.arguments[0], scopes)
+      : null;
   const watchedFields: string[] = [];
   let state: SymbolDescriptor | null = null;
   for (const dependency of dependencies.elements) {
+    if (
+      denseUpdate &&
+      isNodeOfType(dependency, "Identifier") &&
+      scopes.symbolFor(dependency) === denseUpdate.control
+    ) {
+      continue;
+    }
     if (!isNodeOfType(dependency, "MemberExpression") || dependency.optional) return false;
     const field = getStaticPropertyName(dependency);
     const dependencyState = scopes.symbolFor(dependency.object);
@@ -1107,7 +1142,6 @@ const doesWriterPreserveReaderDependency = (
   }
   if (!state) return false;
 
-  const [writerCall] = writerCalls;
   const writerHook = writer.node;
   const callback = writer.callback;
   if (
@@ -1152,13 +1186,43 @@ const doesWriterPreserveReaderDependency = (
   }
   const seed = stateCall.arguments[0];
   const setter = declaration.id.elements[1];
-  if (!isNodeOfType(seed, "ObjectExpression") || !isNodeOfType(setter, "Identifier")) return false;
+  if (!seed || !isNodeOfType(setter, "Identifier")) return false;
+  const setterSymbol = scopes.symbolFor(setter);
+  if (!setterSymbol) return false;
+  const factory = denseUpdate ? readClosedRecordFactory(seed, denseUpdate.control, scopes) : null;
+  if (
+    denseUpdate &&
+    (!factory ||
+      !watchedFields.includes(denseUpdate.guardedField) ||
+      declaration.id.elements.length !== 2 ||
+      !isSymbolReadOnly(setterSymbol) ||
+      !hasCompleteSymbolReferences(setterSymbol, scopes.rootScope.node, scopes) ||
+      !hasCompleteSymbolReferences(state, scopes.rootScope.node, scopes) ||
+      findEnclosingFunction(state.bindingIdentifier) !==
+        findEnclosingFunction(denseUpdate.control.bindingIdentifier))
+  ) {
+    return false;
+  }
+
   const hasWatchedFields = (propertyNames: Set<string> | null): propertyNames is Set<string> =>
     propertyNames !== null && watchedFields.every((field) => propertyNames.has(field));
-  const knownPropertyNames = getOwnDataPropertyNames(seed.properties);
-  const setterSymbol = scopes.symbolFor(setter);
-  if (!hasWatchedFields(knownPropertyNames) || !setterSymbol) return false;
+  const knownPropertyNames =
+    factory?.keys ??
+    (isNodeOfType(seed, "ObjectExpression") ? getOwnDataPropertyNames(seed.properties) : null);
+  if (!hasWatchedFields(knownPropertyNames)) return false;
 
+  const approvedNodes =
+    denseUpdate && factory
+      ? new Set([
+          ...denseUpdate.approvedNodes,
+          ...factory.approvedNodes,
+          writerHook,
+          reader,
+          stateCall,
+        ])
+      : null;
+  const denseUpdatePreservesWatchedFields =
+    denseUpdate !== null && !watchedFields.includes(denseUpdate.overriddenField);
   const preservingCalls = new Set<EsTreeNode>();
   for (const { identifier } of setterSymbol.references) {
     const callee = findTransparentExpressionRoot(identifier);
@@ -1172,9 +1236,25 @@ const doesWriterPreserveReaderDependency = (
     }
     const argument = call.arguments[0];
     if (!argument) return false;
+    approvedNodes?.add(call);
+    if (denseUpdate && call === writerCall) {
+      if (denseUpdatePreservesWatchedFields) preservingCalls.add(call);
+      continue;
+    }
+    const sameFactory =
+      denseUpdate && factory
+        ? readClosedRecordFactory(argument, denseUpdate.control, scopes, factory.factory)
+        : null;
+    const propertyNames =
+      sameFactory?.keys ??
+      (isNodeOfType(argument, "ObjectExpression")
+        ? getOwnDataPropertyNames(argument.properties)
+        : null);
 
-    if (isNodeOfType(argument, "ObjectExpression")) {
-      const propertyNames = getOwnDataPropertyNames(argument.properties);
+    if (sameFactory || isNodeOfType(argument, "ObjectExpression")) {
+      if (approvedNodes && sameFactory) {
+        for (const node of sameFactory.approvedNodes) approvedNodes.add(node);
+      }
       if (!hasWatchedFields(propertyNames)) return false;
       for (const knownName of knownPropertyNames) {
         if (!propertyNames.has(knownName)) knownPropertyNames.delete(knownName);
@@ -1182,34 +1262,41 @@ const doesWriterPreserveReaderDependency = (
       continue;
     }
 
-    const overrides = getCopiedRecordOverrides(argument, scopes);
+    const overrides = getCopiedRecordOverrides(argument, scopes, denseUpdate !== null);
     if (!overrides) return false;
+    if (approvedNodes && isNodeOfType(argument, "ArrowFunctionExpression")) {
+      const body = stripParenExpression(argument.body);
+      if (isNodeOfType(body, "ObjectExpression")) approvedNodes.add(body.properties[0]);
+    }
     if (watchedFields.every((field) => !overrides.has(field))) preservingCalls.add(call);
   }
 
+  if (!writerCalls.every((call) => preservingCalls.has(call))) return false;
+  const closedState = state.references.every(({ identifier, flag }) => {
+    const object = findTransparentExpressionRoot(identifier);
+    const access = object.parent;
+    if (flag !== "read" || !isNodeOfType(access, "MemberExpression") || access.object !== object) {
+      return false;
+    }
+    const name = getStaticPropertyName(access);
+    if (name === null || !knownPropertyNames.has(name) || isMutatedMemberExpression(access)) {
+      return false;
+    }
+    approvedNodes?.add(access);
+    const member = findTransparentExpressionRoot(access);
+    const parent = member.parent;
+    return (
+      !(isNodeOfType(parent, "CallExpression") && parent.callee === member) &&
+      !(isNodeOfType(parent, "TaggedTemplateExpression") && parent.tag === member)
+    );
+  });
   return (
-    writerCalls.every((call) => preservingCalls.has(call)) &&
-    state.references.every(({ identifier, flag }) => {
-      const object = findTransparentExpressionRoot(identifier);
-      const access = object.parent;
-      if (
-        flag !== "read" ||
-        !isNodeOfType(access, "MemberExpression") ||
-        access.object !== object
-      ) {
-        return false;
-      }
-      const name = getStaticPropertyName(access);
-      if (name === null || !knownPropertyNames.has(name) || isMutatedMemberExpression(access)) {
-        return false;
-      }
-      const member = findTransparentExpressionRoot(access);
-      const parent = member.parent;
-      return (
-        !(isNodeOfType(parent, "CallExpression") && parent.callee === member) &&
-        !(isNodeOfType(parent, "TaggedTemplateExpression") && parent.tag === member)
-      );
-    })
+    closedState &&
+    (approvedNodes === null ||
+      (hasClosedRowWriterModule(approvedNodes, state, scopes) &&
+        hasDefaultReactProvider() &&
+        hasDefaultJsxPragmas(context) &&
+        hasStockJsxRuntime(context)))
   );
 };
 
@@ -2795,7 +2882,8 @@ export const noEffectChain = defineRule({
                 writerEffect,
                 writeInfo.nodes,
                 writtenStateSymbolId,
-                context.scopes,
+                context,
+                hasDefaultReactProvider,
               ) &&
               !hasDirectEval()
             ) {

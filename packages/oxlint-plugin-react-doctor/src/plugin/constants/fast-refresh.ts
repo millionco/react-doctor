@@ -26,6 +26,21 @@ export const RUNTIME_BUILD_CONFIG_FILENAMES = [
   "rollup.config.ts",
 ] as const;
 
+export const MOTION_PROVIDER_CONFIG_FILENAMES = [
+  "gatsby-node.js",
+  "gatsby-node.ts",
+  "gatsby-node.mjs",
+  "gatsby-config.js",
+  "gatsby-config.ts",
+  "gatsby-config.mjs",
+  "metro.config.js",
+  "metro.config.cjs",
+  "metro.config.mjs",
+  "metro.config.ts",
+  ".pnpmfile.cjs",
+  "pnpmfile.cjs",
+] as const;
+
 export const REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES = [
   "babel.config.json",
   "babel.config.js",

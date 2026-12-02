@@ -103,7 +103,6 @@ import { doNodesCoverEveryPathFromFunctionEntry } from "../../utils/do-nodes-cov
 import { getFunctionBindingSymbols } from "../../utils/get-function-binding-symbols.js";
 import { getFunctionBindingIdentifier } from "../../utils/get-function-binding-name.js";
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
-import { getImportedName } from "../../utils/get-imported-name.js";
 import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
 import { isDirectNamedReactApiCall } from "../../utils/is-direct-named-react-api-call.js";
@@ -135,6 +134,9 @@ import {
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkInsideStatementBlocks } from "../../utils/walk-inside-statement-blocks.js";
+import { hasConfiguredReactImportOverride } from "../../utils/has-configured-react-import-override.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
+import { hasReturnedNativeDomListenerCleanup } from "./utils/has-returned-native-dom-listener-cleanup.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import {
@@ -11137,6 +11139,132 @@ const hasClosedLocalWatchCleanup = (
   usage.resourceName === "watch" &&
   resolveClosedLocalWatchMethod(callback, usage.node, context) !== null;
 
+const hasReturnedClassListenerCleanup = (
+  callback: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean => {
+  if (
+    usage.kind !== "subscribe" ||
+    usage.registrationVerbName !== "watch" ||
+    !isFunctionLike(callback) ||
+    callback.async ||
+    callback.generator ||
+    !isNodeOfType(usage.node, "CallExpression") ||
+    usage.node.optional ||
+    usage.node.arguments.length !== 0
+  )
+    return false;
+  const call = usage.node;
+  const member = stripParenExpression(call.callee);
+  if (
+    !isNodeOfType(member, "MemberExpression") ||
+    member.computed ||
+    member.optional ||
+    !isNodeOfType(member.property, "Identifier")
+  )
+    return false;
+
+  const effect = findTransparentExpressionRoot(callback).parent;
+  if (
+    !isNodeOfType(effect, "CallExpression") ||
+    effect.optional ||
+    !effect.arguments[0] ||
+    stripParenExpression(effect.arguments[0]) !== callback ||
+    !isNodeOfType(effect.callee, "Identifier")
+  )
+    return false;
+  const effectBinding = context.scopes.symbolFor(effect.callee);
+  if (!effectBinding) return false;
+  const effectImport = getImportDeclarationForSymbol(effectBinding);
+  const effectSpecifier = effectBinding.declarationNode;
+  if (
+    effectImport?.source.value !== "react" ||
+    effectImport.importKind === "type" ||
+    !isNodeOfType(effectSpecifier, "ImportSpecifier") ||
+    effectSpecifier.importKind === "type" ||
+    !CLEANUP_EFFECT_HOOK_NAMES.has(getImportedName(effectSpecifier) ?? "")
+  )
+    return false;
+
+  const receiver = stripParenExpression(member.object);
+  const statements = isNodeOfType(callback.body, "BlockStatement") ? callback.body.body : [];
+  const returned = statements.at(-1);
+  if (
+    isNodeOfType(callback.body, "BlockStatement")
+      ? !isNodeOfType(returned, "ReturnStatement") ||
+        !returned.argument ||
+        stripParenExpression(returned.argument) !== call
+      : stripParenExpression(callback.body) !== call
+  )
+    return false;
+
+  const program = context.scopes.rootScope.node;
+  const ownerBinding = isNodeOfType(receiver, "Identifier")
+    ? context.scopes.symbolFor(receiver)
+    : null;
+  let construction = receiver;
+  if (ownerBinding) {
+    const declaration = ownerBinding.declarationNode;
+    if (
+      statements.length !== 2 ||
+      ownerBinding.kind !== "const" ||
+      !isNodeOfType(declaration, "VariableDeclarator") ||
+      declaration.id !== ownerBinding.bindingIdentifier ||
+      declaration.parent !== statements[0] ||
+      !isNodeOfType(declaration.parent, "VariableDeclaration") ||
+      declaration.parent.declarations.length !== 1 ||
+      !declaration.init ||
+      !hasCompleteSymbolReferences(ownerBinding, program, context.scopes) ||
+      ownerBinding.references.length !== 1 ||
+      ownerBinding.references[0].identifier !== receiver ||
+      ownerBinding.references[0].flag !== "read"
+    )
+      return false;
+    construction = stripParenExpression(declaration.init);
+  } else if (statements.length > 1) {
+    return false;
+  }
+  if (
+    !isNodeOfType(construction, "NewExpression") ||
+    construction.arguments.length !== 0 ||
+    !isNodeOfType(construction.callee, "Identifier")
+  )
+    return false;
+  const classBinding = context.scopes.symbolFor(construction.callee);
+  const owner = classBinding?.declarationNode;
+  if (
+    !classBinding ||
+    classBinding.kind !== "class" ||
+    !isNodeOfType(owner, "ClassDeclaration") ||
+    owner.declare ||
+    owner.superClass ||
+    owner.decorators?.length ||
+    (!isNodeOfType(owner.parent, "Program") && !isNodeOfType(owner.parent, "BlockStatement")) ||
+    owner.body.body.length !== 1 ||
+    !hasCompleteSymbolReferences(classBinding, program, context.scopes) ||
+    classBinding.references.length !== 1 ||
+    classBinding.references[0].identifier !== construction.callee ||
+    classBinding.references[0].flag !== "read"
+  )
+    return false;
+  const [method] = owner.body.body;
+  if (
+    !isNodeOfType(method, "MethodDefinition") ||
+    method.kind !== "method" ||
+    method.computed ||
+    method.static ||
+    method.decorators?.length ||
+    !isNodeOfType(method.key, "Identifier") ||
+    method.key.name !== member.property.name
+  )
+    return false;
+  return (
+    hasReturnedNativeDomListenerCleanup(method.value, context) &&
+    !hasConfiguredReactImportOverride(context.filename, "react")
+  );
+};
+
 const findFirstUsageWithoutCleanup = (
   callback: EsTreeNode,
   usages: ReadonlyArray<SubscribeLikeUsage>,
@@ -11149,7 +11277,8 @@ const findFirstUsageWithoutCleanup = (
       !hasReturnedMotionScrollDisposer(callback, usage.node, context) &&
       !hasReturnedLocalListenerCleanup(callback, usage, context) &&
       !hasMappedNativeListenerCleanup(callback, usage, context) &&
-      !hasClosedLocalWatchCleanup(callback, usage, context)
+      !hasClosedLocalWatchCleanup(callback, usage, context) &&
+      !hasReturnedClassListenerCleanup(callback, usage, context)
     ) {
       return usage;
     }

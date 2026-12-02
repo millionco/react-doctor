@@ -57,6 +57,7 @@ import { isClosedInvariantBooleanReset } from "./utils/is-closed-invariant-boole
 
 import { hasKeyedImmutableRecordReset } from "./utils/has-keyed-immutable-record-reset.js";
 import { isMatchedSlateCurrentFocusRead } from "./utils/is-matched-slate-current-focus-read.js";
+import { hasIndependentVisibleReducer } from "./utils/has-independent-visible-reducer.js";
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
 import { hasPostcommitFocusRequestConsumption } from "./utils/has-postcommit-focus-request-consumption.js";
 import { getDirectPrimitiveSetterArgument } from "./utils/get-direct-primitive-setter-argument.js";
@@ -1535,13 +1536,14 @@ const findPropChangeResetSites = (
   }
   if (
     componentFunctionNode &&
-    areAllResetStateReadsHiddenUntilReset(
-      analysis,
-      context,
-      componentFunctionNode,
-      stateSetterRefs,
-      depsRefs,
-    )
+    (hasIndependentVisibleReducer(componentFunctionNode, useEffectNode, effectFn, context.scopes) ||
+      areAllResetStateReadsHiddenUntilReset(
+        analysis,
+        context,
+        componentFunctionNode,
+        stateSetterRefs,
+        depsRefs,
+      ))
   ) {
     return null;
   }

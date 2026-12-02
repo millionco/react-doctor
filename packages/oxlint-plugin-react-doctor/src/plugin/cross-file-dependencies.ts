@@ -1,3 +1,5 @@
+import { getStableImportedHookMemberKeys } from "./utils/get-stable-imported-hook-member-keys.js";
+import { HOOK_NAME_PATTERN } from "./constants/react.js";
 import { isSupportedExternalStoreProvider } from "./rules/correctness/utils/is-supported-external-store-provider.js";
 import {
   hasPotentialOwnedStockEditorHandoff,
@@ -933,19 +935,29 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   ) {
     hasCanonicalLodashDebounceProvider(input.absoluteFilePath);
   }
-  if (
-    !flattenImportEntries(input.staticImports).some(
-      ({ source, exportedName }) => source === "react" && exportedName === "useMemo",
-    )
-  ) {
-    return;
-  }
+  const imports = flattenImportEntries(input.staticImports);
+  const mayUseImportedHookMembers = imports.some(
+    ({ source, exportedName }) => source.startsWith(".") && HOOK_NAME_PATTERN.test(exportedName),
+  );
+  const mayUseDeferredMemo = imports.some(
+    ({ source, exportedName }) => source === "react" && exportedName === "useMemo",
+  );
+  if (!mayUseImportedHookMembers && !mayUseDeferredMemo) return;
   const program = input.getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);
   walkAst(program, (node) => {
-    if (!isNodeOfType(node, "CallExpression")) return;
-    findDeferredBooleanMemoGuard(node, input.absoluteFilePath, scopes);
+    if (mayUseDeferredMemo && isNodeOfType(node, "CallExpression"))
+      findDeferredBooleanMemoGuard(node, input.absoluteFilePath, scopes);
+    if (
+      mayUseImportedHookMembers &&
+      isNodeOfType(node, "VariableDeclarator") &&
+      isNodeOfType(node.id, "Identifier")
+    ) {
+      const symbol = scopes.symbolFor(node.id);
+      if (symbol)
+        getStableImportedHookMemberKeys({ symbol, scopes, filename: input.absoluteFilePath });
+    }
   });
 };
 

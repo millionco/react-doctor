@@ -115,12 +115,23 @@ export const mayUseNativeSearchParamsMemo = (source: string): boolean =>
   source.includes("new") &&
   ((source.includes("URLSearchParams") && source.includes("toString")) || source.includes("\\u"));
 
+export const mayUsePushedNativeListenerCleanup = (source: string): boolean =>
+  source.includes("import") &&
+  source.includes("for") &&
+  source.includes("of") &&
+  ((source.includes("push") &&
+    source.includes("forEach") &&
+    source.includes("addEventListener") &&
+    source.includes("removeEventListener")) ||
+    source.includes("\\u"));
+
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseFixedLiteralJsxReduction(source) ||
   mayUseCallbackRefReactStateProvider(source) ||
   mayUseNativeMeasurementHelper(source) ||
   mayUseClosedContextualCollectionCleanup(source) ||
-  mayUseNativeSearchParamsMemo(source);
+  mayUseNativeSearchParamsMemo(source) ||
+  mayUsePushedNativeListenerCleanup(source);
 
 export const mayUseAppendOnlyExternalStoreProvider = (source: string): boolean =>
   source.includes("import") &&
@@ -236,7 +247,11 @@ export const getReactProviderMaterializationKind = (
   ) {
     return "react";
   }
-  if (!mayUseClosedContextualCollectionCleanup(source)) return null;
+  if (
+    !mayUseClosedContextualCollectionCleanup(source) &&
+    !mayUsePushedNativeListenerCleanup(source)
+  )
+    return null;
   return imports === undefined ||
     imports.some(
       ({ moduleRequest, entries }) =>

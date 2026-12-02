@@ -15,7 +15,7 @@ import { getJsxAttributeName } from "../../utils/get-jsx-attribute-name.js";
 import { isReactThreeFiberCanvasOwnedLine } from "../../utils/is-react-three-fiber-canvas-owned-line.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isStencilComponentJsx } from "../../utils/is-stencil-component-jsx.js";
-import { hasConfiguredClassicJsxFactory } from "../../utils/resolve-tsconfig-alias.js";
+import { hasSelectedStencilClassicJsxFactory } from "../../utils/react-state-provider-snapshot.js";
 import { shouldUseCuratedPortBehavior } from "../../utils/should-use-curated-port-behavior.js";
 import { resolveJsxElementType } from "../../utils/resolve-jsx-element-type.js";
 
@@ -159,7 +159,7 @@ export const noUnknownProperty = defineRule({
             context.filename &&
             isStencilComponentJsx(node, context)
           ) {
-            hasStencilFactory ??= hasConfiguredClassicJsxFactory(context.filename, "h");
+            hasStencilFactory ??= hasSelectedStencilClassicJsxFactory(context);
             if (hasStencilFactory) continue;
           }
 

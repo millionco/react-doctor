@@ -588,6 +588,9 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
     const stockReactStateJsxRuntimeClassicFiles = stockProviderLintFiles(
       stockJsxRuntimeFiles("classic"),
     );
+    const stencilSnapshotFiles = options.reactStateProviderScope?.stencilClassicJsxFiles;
+    const stencilClassicJsxFiles =
+      stencilSnapshotFiles && stockProviderLintFiles(stencilSnapshotFiles);
     options.onReactStateProviderSnapshot?.(reactStateProviderSnapshot);
     const hasPreparedFiles = preparedLintSources.sourcePathByLintPath.size > 0;
     const lintProject =
@@ -631,6 +634,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         stockReactStateProviderFiles,
         stockReactStateJsxRuntimeFiles,
         stockReactStateJsxRuntimeClassicFiles,
+        stencilClassicJsxFiles,
         severityControls,
         adoptedSettings,
         userPlugins,

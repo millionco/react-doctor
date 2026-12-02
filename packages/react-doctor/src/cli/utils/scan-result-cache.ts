@@ -498,6 +498,16 @@ export const buildScanResultCacheKey = async (
   if (input.options.lint && fs.existsSync(path.join(input.projectDirectory, "tsup.config.ts")))
     return null;
   if (shouldBypassNamedViteScanResultCache(input.projectDirectory, input.options.lint)) return null;
+  if (
+    input.options.lint &&
+    fs.existsSync(path.join(input.projectDirectory, "node_modules", "vite")) &&
+    fs.existsSync(path.join(input.projectDirectory, "jest.config.cjs")) &&
+    ["vite.config.js", "vite.config.ts", "vite.config.mjs", "vite.config.mts"].some((filename) =>
+      fs.existsSync(path.join(input.projectDirectory, filename)),
+    )
+  ) {
+    return null;
+  }
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(
     input.projectDirectory,

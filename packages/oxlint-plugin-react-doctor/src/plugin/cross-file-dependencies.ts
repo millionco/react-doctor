@@ -1,4 +1,5 @@
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
+import { mayUseDeferredDocumentListener } from "./utils/may-use-deferred-document-listener.js";
 import { lstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
@@ -302,19 +303,29 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
 const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
   const imports = flattenImportEntries(input.staticImports);
+  const reactImports = imports.filter(({ source }) => source === "react");
   if (imports.some((entry) => entry.source === "node:timers")) {
     hasConfiguredReactImportOverride(input.absoluteFilePath, "node:timers");
   }
   if (
     input.sourceText.includes("class") &&
     (input.sourceText.includes("watch") || input.sourceText.includes("\\")) &&
-    imports.some((entry) => entry.source === "react")
+    reactImports.length > 0
   ) {
     hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
   }
-  const usesReactEffect = flattenImportEntries(input.staticImports).some(
-    ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
-  );
+  const usesReactEffect = reactImports.some(({ exportedName }) => exportedName === "useEffect");
+  if (
+    mayUseDeferredDocumentListener(input.sourceText) &&
+    reactImports.some(
+      ({ exportedName }) =>
+        exportedName === "useEffect" ||
+        exportedName === "useLayoutEffect" ||
+        exportedName === "useInsertionEffect",
+    )
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+  }
   if (usesReactEffect) hasOrdinaryViteReactProvider(input.absoluteFilePath);
   if (
     mayUseConciseObserverCleanup(input.sourceText) &&

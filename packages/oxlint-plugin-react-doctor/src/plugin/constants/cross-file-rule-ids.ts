@@ -50,6 +50,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "client-passive-event-listeners",
   "class-component-missing-component-will-unmount-teardown",
   "effect-needs-cleanup",
+  "no-effect-chain",
   "effect-observer-needs-disconnect",
   "effect-listener-cleanup-reference-mismatch",
   "anchor-target-exists",

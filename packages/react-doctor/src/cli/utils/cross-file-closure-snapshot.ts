@@ -118,6 +118,13 @@ export const createCrossFileClosureSnapshot = (
       }
       if (mayUseGuardedNestedCopyReactHost(sourceText))
         ruleIds.push("no-side-effect-in-state-updater-function");
+      if (
+        sourceText.includes("typeof") &&
+        ((sourceText.includes("useEffect") && sourceText.includes("useState")) ||
+          sourceText.includes("\\"))
+      ) {
+        ruleIds.push("no-derived-state");
+      }
       if (ruleIds.length === 0) continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,

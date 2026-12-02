@@ -21,6 +21,7 @@ import { isCachedAsyncResultIdentityStamp } from "./utils/is-cached-async-result
 import { isMatchedSdkStateSnapshot } from "./utils/is-matched-sdk-state-snapshot.js";
 
 import { isCommittedModeValueHold } from "./utils/is-committed-mode-value-hold.js";
+import { isStateHistoryAccumulation } from "./utils/is-state-history-accumulation.js";
 
 const getStateName = (stateDeclarator: EsTreeNode): string => {
   if (!isNodeOfType(stateDeclarator, "VariableDeclarator")) return "<state>";
@@ -97,7 +98,8 @@ export const noDerivedState = defineRule({
             (!fact.isRenderKnownCopy ||
               fact.resetsSourceState ||
               fact.hasConsumedStateAccumulator ||
-              isDirectNumericStateAccumulation(context, node, fact)) &&
+              isDirectNumericStateAccumulation(context, node, fact) ||
+              isStateHistoryAccumulation(context, node, fact)) &&
             !isRenderKnownSelectionRepair(analysis, node, fact)
           ) {
             continue;

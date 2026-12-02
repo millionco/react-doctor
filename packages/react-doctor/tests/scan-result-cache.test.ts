@@ -1218,6 +1218,59 @@ export function Panel({ enabled }: { enabled: boolean }) {
     expect(lookup()).not.toBeNull();
   });
 
+  it("invalidates cached numeric state history results when the React provider changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "numeric-history-closure", {
+      files: {
+        ".gitignore": "node_modules/\n/src/tsconfig.json\n",
+        "src/use-total.ts": String.raw`import { useSt\u0061te as readState, useEffect as register } from "react";
+export const useTotal = (input) => {
+  const step = typeof input === "number" ? 2 : 1;
+  const [total, setTotal] = readState(0);
+  const add = (increment) => {
+    const next = total + increment;
+    setTotal(next);
+  };
+  register(() => { add(step); }, [input]);
+  return total;
+};`,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const analyzedFiles = ["src/use-total.ts"];
+    const payload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    const store = () => createScanResultCache(projectDirectory).store(key, payload);
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+
+    const config = path.join(projectDirectory, "src", "tsconfig.json");
+    const renderer = path.join(projectDirectory, "src", "node_modules", "react-dom");
+    const manifest = path.join(renderer, "package.json");
+    store();
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(renderer);
+    expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(config);
+
+    fs.mkdirSync(renderer, { recursive: true });
+    fs.writeFileSync(manifest, '{"name":"react-dom","version":"0.0.0"}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    store();
+    expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(manifest);
+
+    fs.writeFileSync(config, '{"compilerOptions":{"paths":{"react":["./renderer"]}}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(config);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(manifest, '{"name":"react-dom","version":"0.0.1"}');
+    expect(lookup()).toBeNull();
+  });
+
   it("invalidates class listener results when an ignored React override changes", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "class-listener-provider-closure", {
       files: {

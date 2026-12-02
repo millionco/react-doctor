@@ -3,12 +3,16 @@ import {
   TIMER_CLEANUP_CALLEE_NAMES,
 } from "../constants/dom.js";
 import type { ScopeAnalysis } from "../semantic/scope-analysis.js";
+import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
+import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getResolvedStaticPropertyName } from "./get-resolved-static-property-name.js";
+import { getStaticObjectProperty } from "./get-static-object-property.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
 import { getSymbolMutationInspector } from "./get-symbol-mutation-inspector.js";
 import { isNodeOfType } from "./is-node-of-type.js";
+import { isPrimitiveLiteral } from "./is-primitive-literal.js";
 import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 import { walkAst } from "./walk-ast.js";
@@ -38,7 +42,24 @@ interface DirectGlobalTimerCall {
   readonly realm: string;
 }
 
+const DEFINE_PROPERTY_METHODS = new Set(["defineProperty"]);
 const closedGlobalTimerUsesByScope = new WeakMap<ScopeAnalysis, boolean>();
+
+const getUnaliasedLocalObject = (node: EsTreeNode, scopes: ScopeAnalysis) => {
+  const expression = stripParenExpression(node);
+  if (!isNodeOfType(expression, "Identifier")) return null;
+  const symbol = scopes.symbolFor(expression);
+  if (
+    !symbol ||
+    symbol.references.length !== 1 ||
+    symbol.references[0]?.identifier !== expression ||
+    symbol.references[0]?.flag !== "read"
+  ) {
+    return null;
+  }
+  const initializer = getDirectConstInitializer(symbol);
+  return isNodeOfType(initializer, "ObjectExpression") ? initializer : null;
+};
 
 const hasOpaqueTimerRealmAccess = (scopes: ScopeAnalysis): boolean => {
   const mutations = getSymbolMutationInspector(scopes);
@@ -49,6 +70,19 @@ const hasOpaqueTimerRealmAccess = (scopes: ScopeAnalysis): boolean => {
       const target = node.arguments[0];
       if (!target) return;
       const propertyNames = mutations.getMutationPropertyNames(target);
+      const descriptor = node.arguments[2];
+      if (
+        propertyNames &&
+        isNodeOfType(descriptor, "ObjectExpression") &&
+        descriptor.properties.every(
+          (property) =>
+            isNodeOfType(property, "Property") && property.kind === "init" && !property.computed,
+        ) &&
+        mutations.isGlobalNamespaceMethod(node.callee, "Object", DEFINE_PROPERTY_METHODS) &&
+        getUnaliasedLocalObject(target, scopes)
+      ) {
+        return;
+      }
       hasOpaqueAccess =
         propertyNames === null ||
         (propertyNames !== undefined &&
@@ -65,11 +99,18 @@ const hasOpaqueTimerRealmAccess = (scopes: ScopeAnalysis): boolean => {
     }
     if (!isNodeOfType(node, "MemberExpression")) return;
     const propertyName = getResolvedStaticPropertyName(node, scopes);
-    if (
-      propertyName !== null &&
-      (OPAQUE_TIMER_REALM_PROPERTY_NAMES.has(propertyName) ||
-        (NATIVE_TIMER_API_NAMES.has(propertyName) && isWithinAssignmentTarget(node)))
-    ) {
+    if (propertyName === null) return;
+    if (OPAQUE_TIMER_REALM_PROPERTY_NAMES.has(propertyName)) {
+      const initializer = getUnaliasedLocalObject(node.object, scopes);
+      const property = initializer && getStaticObjectProperty(initializer, propertyName);
+      hasOpaqueAccess = !(
+        property?.kind === "init" &&
+        isPrimitiveLiteral(property.value) &&
+        !isWithinAssignmentTarget(node)
+      );
+      return;
+    }
+    if (NATIVE_TIMER_API_NAMES.has(propertyName) && isWithinAssignmentTarget(node)) {
       hasOpaqueAccess = true;
     }
   });

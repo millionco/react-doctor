@@ -626,6 +626,26 @@ export const useFuzzSdkSnapshot = (remote: FuzzSdkParticipant) => {
   `import { motion as FuzzResourceMotion } from "framer-motion"; import { useState as useFuzzResourceState, useEffect as useFuzzResourceEffect } from "react"; export const FuzzMotionResource = ({ resourceUrl }) => { const [didFail, setDidFail] = useFuzzResourceState(false); useFuzzResourceEffect(() => setDidFail(false), [resourceUrl]); return <FuzzResourceMotion.video src={resourceUrl} onError={() => setDidFail(true)} hidden={didFail} />; };`,
   `import { motion as FuzzUnrelatedMotion } from "motion/react"; import { useState as useFuzzUnrelatedState, useEffect as useFuzzUnrelatedEffect } from "react"; export const FuzzUnrelatedMotionResource = ({ resourceUrl, otherUrl }) => { const [didFail, setDidFail] = useFuzzUnrelatedState(false); useFuzzUnrelatedEffect(() => setDidFail(false), [resourceUrl]); return <FuzzUnrelatedMotion.video src={otherUrl} onError={() => setDidFail(true)} hidden={didFail} />; };`,
   `import { styled as createFuzzMuiTextLeaf } from "@mui/material"; const FuzzMuiTextLeaf = createFuzzMuiTextLeaf("span")\`color: navy;\`; export const FuzzMuiTextRuns = ({ items }) => <span>{items.map((item, index) => <FuzzMuiTextLeaf key={index}>{item.value}</FuzzMuiTextLeaf>)}</span>; export const FuzzMuiInputRuns = ({ items }) => <span>{items.map((item, index) => <input key={index} defaultValue={item.value} />)}</span>;`,
+  `import { Component } from "react";
+
+Object.defineProperty(frames, "clearTimeout", { value: () => {} });
+
+class Clock extends Component {
+  timer: ReturnType<typeof setInterval> | undefined;
+
+  componentDidMount() {
+    this.timer = setInterval(() => this.forceUpdate(), 100);
+  }
+
+  componentWillUnmount() {
+    clearTimeout(this.timer);
+  }
+
+  render() {
+    return null;
+  }
+}
+`,
   `import { create as createFuzzZustandStore } from "zustand"; export const useFuzzZustandStore = createFuzzZustandStore(() => ({ items: [] })); export const fuzzZustandSelection = useFuzzZustandStore((state) => ({ items: state.items }));`,
   `import { create as createFuzzZustandTarget } from "zustand"; const useFuzzZustandTarget = createFuzzZustandTarget(() => ({ value: 0, other: 0 })); export const FuzzZustandWholeStoreTarget = () => { const { value: fuzzZustandValue } = useFuzzZustandTarget(); return <output>{fuzzZustandValue}</output>; };`,
   `import { create as createFuzzZustandGetStore } from "zustand"; const useFuzzZustandGetStore = createFuzzZustandGetStore((_set, get) => ({ count: get().count }));`,

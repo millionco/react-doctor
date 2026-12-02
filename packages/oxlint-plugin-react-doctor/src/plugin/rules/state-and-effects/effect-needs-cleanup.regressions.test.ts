@@ -1606,6 +1606,62 @@ function ClickTracker({ helpOpen, otherListeners }) {
     },
   );
 
+  it.each([
+    { name: "a private data record", expectedDiagnostics: 0 },
+    {
+      name: "a record exposed before registration",
+      beforeRegistration: "retain(listeners);",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a record modified from a handler",
+      definition: "const onClick = () => { listeners.click = onKeyDown; };",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a record with an accessor",
+      record: "{ get click() { return findListener(); }, keydown: onKeyDown }",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a replacement entries method",
+      beforeRegistration: "Object.entries = getPairs;",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a different cleanup receiver",
+      receiver: "window",
+      expectedDiagnostics: 1,
+    },
+  ])(
+    "checks paired enumerations of $name",
+    ({
+      beforeRegistration = "",
+      definition = "const onClick = () => {};",
+      record = "{ click: onClick, keydown: onKeyDown }",
+      receiver = "document",
+      expectedDiagnostics,
+    }) => {
+      const result = runRule(
+        effectNeedsCleanup,
+        `import { useEffect } from "react";
+function ClickTracker() {
+  useEffect(() => {
+    ${definition}
+    const onKeyDown = () => {};
+    const listeners = ${record};
+    ${beforeRegistration}
+    Object.entries(listeners).forEach(([event, handler]) => document.addEventListener(event, handler));
+    return () => Object.entries(listeners).forEach(([event, handler]) => ${receiver}.removeEventListener(event, handler));
+  }, []);
+  return null;
+}`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(expectedDiagnostics);
+    },
+  );
+
   it("rejects a destructured cleanup loop until element identity can be proven", () => {
     const result = runRule(
       effectNeedsCleanup,

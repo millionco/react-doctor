@@ -70,7 +70,7 @@ const readNativeListenerEntryIteration = (
     return null;
   }
   const receiver = stripParenExpression(listenerCallee.object);
-  const snapshot = stripParenExpression(iterationCallee.object);
+  const collection = stripParenExpression(iterationCallee.object);
   if (
     !isNodeOfType(receiver, "Identifier") ||
     (receiver.name !== "document" && receiver.name !== "window") ||
@@ -80,12 +80,35 @@ const readNativeListenerEntryIteration = (
       context.scopes,
       methodName,
       true,
-    ) ||
-    !isNodeOfType(snapshot, "Identifier")
+    )
   ) {
     return null;
   }
-  return { listenerCall, receiver: receiver.name, snapshot };
+  return { listenerCall, receiver: receiver.name, collection };
+};
+
+const readObjectEntriesRecord = (expression: EsTreeNode, context: RuleContext) => {
+  const entries = stripParenExpression(expression);
+  if (!isNodeOfType(entries, "CallExpression") || entries.optional) return null;
+  const callee = stripParenExpression(entries.callee);
+  const [record] = entries.arguments;
+  if (
+    !record ||
+    !isMemberProperty(callee, "entries") ||
+    callee.optional ||
+    callee.computed ||
+    entries.arguments.length !== 1 ||
+    !isProvenUnmodifiedGlobalNamespaceReference(
+      callee.object,
+      "Object",
+      context.scopes,
+      "entries",
+      true,
+    )
+  ) {
+    return null;
+  }
+  return stripParenExpression(record);
 };
 
 const isDirectLocalListenerFunction = (expression: EsTreeNode, context: RuleContext): boolean => {
@@ -172,40 +195,38 @@ export const doesPrivateEntriesSnapshotReleaseListener = (
     context,
   );
   if (!cleanup || cleanup.receiver !== registration.receiver) return false;
-  const snapshot = context.scopes.symbolFor(registration.snapshot);
+  const setupRecord = readObjectEntriesRecord(registration.collection, context);
+  const cleanupRecord = readObjectEntriesRecord(cleanup.collection, context);
+  const sharedSnapshot = setupRecord === null && cleanupRecord === null;
+  const setupBinding = sharedSnapshot ? registration.collection : setupRecord;
+  const cleanupBinding = sharedSnapshot ? cleanup.collection : cleanupRecord;
+  if (!isNodeOfType(setupBinding, "Identifier") || !isNodeOfType(cleanupBinding, "Identifier")) {
+    return false;
+  }
+  const collection = context.scopes.symbolFor(setupBinding);
   const program = context.scopes.rootScope.node;
   if (
-    !snapshot ||
-    context.scopes.symbolFor(cleanup.snapshot) !== snapshot ||
-    findEnclosingFunction(snapshot.declarationNode) !== callback ||
-    snapshot.references.length !== 2 ||
-    !snapshot.references.every(
+    !collection ||
+    context.scopes.symbolFor(cleanupBinding) !== collection ||
+    findEnclosingFunction(collection.declarationNode) !== callback ||
+    collection.references.length !== 2 ||
+    !collection.references.every(
       (reference) =>
         reference.flag === "read" &&
-        (reference.identifier === registration.snapshot ||
-          reference.identifier === cleanup.snapshot),
+        (reference.identifier === setupBinding || reference.identifier === cleanupBinding),
     )
   ) {
     return false;
   }
-  const initializer = getDirectConstInitializer(snapshot);
-  const entriesCall = initializer && stripParenExpression(initializer);
-  if (!isNodeOfType(entriesCall, "CallExpression") || entriesCall.optional) return false;
-  const callee = stripParenExpression(entriesCall.callee);
-  const [record] = entriesCall.arguments;
+  const initializer = getDirectConstInitializer(collection);
+  if (!initializer) return false;
+  // Re-enumeration must see the same own listeners. The two entry reads above
+  // are the only uses of the private literal, so nothing can change its entries.
+  const record = sharedSnapshot
+    ? readObjectEntriesRecord(initializer, context)
+    : stripParenExpression(initializer);
   // An invalid listener in a later entry can interrupt setup before it returns cleanup.
   return (
-    isMemberProperty(callee, "entries") &&
-    !callee.optional &&
-    !callee.computed &&
-    isProvenUnmodifiedGlobalNamespaceReference(
-      callee.object,
-      "Object",
-      context.scopes,
-      "entries",
-      true,
-    ) &&
-    entriesCall.arguments.length === 1 &&
     isNodeOfType(record, "ObjectExpression") &&
     record.properties.every(
       (property) =>
@@ -215,7 +236,7 @@ export const doesPrivateEntriesSnapshotReleaseListener = (
         getStaticPropertyKeyName(property) !== "__proto__" &&
         isDirectLocalListenerFunction(property.value, context),
     ) &&
-    hasCompleteSymbolReferences(snapshot, program, context.scopes) &&
+    hasCompleteSymbolReferences(collection, program, context.scopes) &&
     !hasUnresolvedPrototypeAccess(context)
   );
 };

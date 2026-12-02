@@ -101,6 +101,8 @@ import { resolveDebouncedDependencyCallback } from "./exhaustive-deps-debounced-
 import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
 import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
 import { resolveImportedForwarderSourceKeys } from "./exhaustive-deps-imported-forwarder.js";
+import { isClosedMemoRefGetterCapture } from "./exhaustive-deps-closed-memo-ref-getter.js";
+import { hasStockReactStateProvider } from "../../utils/react-state-provider-snapshot.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
 import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
@@ -450,6 +452,12 @@ const stringifyStaticMemberChain = (node: EsTreeNode): string | null => {
   const propertyName = getStaticPropertyName(stripped);
   return objectName && propertyName !== null ? `${objectName}.${propertyName}` : null;
 };
+
+interface MemoRefGetterCaptureOptions {
+  readonly hook: EsTreeNodeOfType<"CallExpression">;
+  readonly allowsSource: () => boolean;
+  readonly hasStockProvider: () => boolean;
+}
 
 interface CaptureCollection {
   keys: Set<string>;
@@ -918,6 +926,7 @@ const collectCaptureDepKeys = (
   allowFunctionalUpdaterForwarders = false,
   allowStaticComputedMembers = false,
   ignoreCaptureReference?: (identifier: EsTreeNode) => boolean,
+  memoRefGetter?: MemoRefGetterCaptureOptions,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const projectedLiterals = privateLiteralReads
@@ -1008,6 +1017,16 @@ const collectCaptureDepKeys = (
         hasClosedReactValueImports(scopes) &&
         !hasConfiguredReactHookOverride(filename))
     ) {
+      continue;
+    }
+    if (
+      memoRefGetter &&
+      ![...(declaredKeys ?? [])].some((key) => isMatchingDepOrPrefix(key, depKey)) &&
+      isClosedMemoRefGetterCapture(reference, symbol, callback, memoRefGetter.hook, scopes) &&
+      memoRefGetter.allowsSource() &&
+      memoRefGetter.hasStockProvider()
+    ) {
+      stableCapturedNames.add(depKey);
       continue;
     }
     if (
@@ -3378,6 +3397,16 @@ If the missing value is recreated every render, move it inside the hook or stabi
     };
     const settings = resolveExhaustiveDepsSettings(context.settings);
     const additionalHooksRegex = buildAdditionalHooksRegex(settings.additionalHooks);
+    let stockMemoRefGetterProvider: boolean | undefined;
+    const hasStockMemoRefGetterProvider = (): boolean =>
+      (stockMemoRefGetterProvider ??= hasStockReactStateProvider(context));
+    let hasOrdinaryGetterSource: boolean | undefined;
+    const allowsMemoRefGetterSource = (): boolean => {
+      if (hasOrdinaryGetterSource !== undefined) return hasOrdinaryGetterSource;
+      const source = hostContext.sourceCode?.getText?.();
+      // An explicit JSX pragma may give the host callback a different invocation contract.
+      return (hasOrdinaryGetterSource = source !== undefined && !source.includes("@jsx"));
+    };
     const isHookOfInterest = (hookName: string, callee: EsTreeNode): boolean => {
       if (HOOKS_REQUIRING_DEPS_MATCH.has(hookName)) return true;
       if (
@@ -3821,6 +3850,13 @@ If the missing value is recreated every render, move it inside the hook or stabi
             shouldUseCuratedBehavior && isReactApiCall(node, "useEffect", context.scopes),
             allowStaticComputedMembers,
             ignoreCaptureReference,
+            shouldUseCuratedBehavior && hookName === "useCallback"
+              ? {
+                  hook: node,
+                  allowsSource: allowsMemoRefGetterSource,
+                  hasStockProvider: hasStockMemoRefGetterProvider,
+                }
+              : undefined,
           );
         const {
           keys: captureKeys,

@@ -9,6 +9,7 @@ import {
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
   mayUseReactStateProvider,
+  mayUseMemoRefGetterProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import { SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES } from "./constants.js";
@@ -117,7 +118,11 @@ export const createCrossFileClosureSnapshot = (
       if (mayUseIdentityUpdaterReactProvider(sourceText)) ruleIds.push("no-effect-chain");
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
         ruleIds.push("no-prop-callback-in-effect", "no-effect-chain");
-      if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {
+      if (
+        sourceText.includes("useEffect") ||
+        sourceText.includes("\\u") ||
+        mayUseMemoRefGetterProvider(sourceText)
+      ) {
         ruleIds.push("exhaustive-deps");
       }
       if (mayUseGuardedNestedCopyReactHost(sourceText))

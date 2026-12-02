@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME } from "oxlint-plugin-react-doctor/core";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -127,6 +128,65 @@ describe("materializeSourceTree", () => {
       fs.rmSync(snapshotParent, { recursive: true, force: true });
     }
   });
+
+  it.each(
+    [
+      {
+        selected: true,
+        outerConfiguration: false,
+        repositoryRoot: false,
+        expectsUnverified: false,
+      },
+      { selected: true, outerConfiguration: true, repositoryRoot: false, expectsUnverified: true },
+      { selected: true, outerConfiguration: true, repositoryRoot: true, expectsUnverified: false },
+      {
+        selected: false,
+        outerConfiguration: false,
+        repositoryRoot: false,
+        expectsUnverified: true,
+      },
+    ].flatMap((fixture) =>
+      [
+        'import { useState } from "react";',
+        'import { useMemo, useRef, useCallback } from "react";',
+      ].map((source) => ({ ...fixture, source })),
+    ),
+  )(
+    "keeps selected React provider certainty for $source (selected: $selected, inherited: $outerConfiguration, boundary: $repositoryRoot)",
+    async ({ selected, outerConfiguration, repositoryRoot, expectsUnverified, source }) => {
+      const project = path.join(directory, "packages", "app");
+      fs.mkdirSync(path.join(project, "src"), { recursive: true });
+      fs.mkdirSync(path.join(directory, ".git"));
+      if (repositoryRoot) fs.mkdirSync(path.join(project, ".git"));
+      const manifest = '{"name":"app","dependencies":{"react":"19"}}\n';
+      fs.writeFileSync(path.join(project, "package.json"), manifest);
+      if (outerConfiguration) {
+        fs.writeFileSync(
+          path.join(directory, "vite.config.mjs"),
+          'export default { resolve: { alias: { react: "./other.cjs" } } };\n',
+        );
+      }
+      await Effect.runPromise(
+        materializeSourceTree({
+          directory: project,
+          files: ["src/app.tsx"],
+          tempDirectory,
+          readContent: () => Effect.succeed(source + "\n"),
+          readSnapshotConfig: (paths) => {
+            expect(paths.has("package.json")).toBe(true);
+            expect(paths.has("src/tsconfig.json")).toBe(true);
+            return Effect.succeed(
+              selected ? { configs: new Map([["package.json", manifest]]) } : null,
+            );
+          },
+        }),
+      );
+      expect(
+        fs.existsSync(path.join(tempDirectory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME)),
+      ).toBe(expectsUnverified);
+      expect(fs.existsSync(path.join(tempDirectory, "vite.config.mjs"))).toBe(false);
+    },
+  );
 
   it("preserves the nearest installed React providers for materialized source", async () => {
     const project = path.join(directory, "packages", "app");

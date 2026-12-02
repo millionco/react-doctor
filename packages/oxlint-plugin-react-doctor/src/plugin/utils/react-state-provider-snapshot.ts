@@ -63,6 +63,16 @@ const mayUseCallbackRefReactStateProvider = (source: string): boolean =>
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseCallbackRefReactStateProvider(source) || mayUseClosedContextualCollectionCleanup(source);
 
+export const mayUseIdentityUpdaterReactProvider = (source: string): boolean =>
+  source.includes("import") && (source.includes("useState") || source.includes("\\u"));
+
+export const hasNamedReactStateImport = (imports: ReadonlyArray<StaticImport>): boolean =>
+  imports.some(
+    ({ moduleRequest, entries }) =>
+      moduleRequest.value === "react" &&
+      entries.some(({ isType, importName }) => !isType && importName.name === "useState"),
+  );
+
 export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImport>): boolean => {
   const hookNames = new Set<string>();
   for (const entry of imports) {
@@ -83,6 +93,12 @@ export const getReactProviderMaterializationKind = (
     (imports === undefined || hasNamedReactCallbackRefImports(imports))
   ) {
     return "jsx";
+  }
+  if (
+    mayUseIdentityUpdaterReactProvider(source) &&
+    (imports === undefined || hasNamedReactStateImport(imports))
+  ) {
+    return "react";
   }
   if (!mayUseClosedContextualCollectionCleanup(source)) return null;
   return imports === undefined ||
@@ -134,14 +150,15 @@ export const captureReactStateProviderSnapshot = (
     try {
       const source = fs.readFileSync(filename, "utf8");
       if (mayUseReactStateProvider(source)) {
-        const stock = hasStockReactProvider(filename, scope);
         decisions.push({
           filename,
-          stock,
+          stock: hasStockReactProvider(filename, scope),
           jsxDialect: mayUseCallbackRefReactStateProvider(source)
             ? getStockJsxDialect(filename, scope)
             : undefined,
         });
+      } else if (mayUseIdentityUpdaterReactProvider(source)) {
+        decisions.push({ filename, stock: hasStockReactProvider(filename, scope) });
       }
     } catch {
       // Keep the existing warning if an importer cannot be read.

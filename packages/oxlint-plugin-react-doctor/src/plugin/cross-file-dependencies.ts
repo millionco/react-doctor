@@ -18,8 +18,10 @@ import {
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
   hasNamedReactCallbackRefImports,
+  hasNamedReactStateImport,
   mayUseReactStateProvider,
 } from "./utils/react-state-provider-snapshot.js";
+import { isPureIdentityReactStateUpdate } from "./utils/is-pure-identity-react-state-update.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
 import { isImportedHttpMiddlewareAdapter } from "./rules/react-builtins/utils/is-imported-http-middleware-adapter.js";
 import { hasNativeIframeReadinessConsumption } from "./rules/state-and-effects/utils/has-native-iframe-readiness-consumption.js";
@@ -1232,6 +1234,27 @@ const collectLiveStateDependencies: CrossFileDependencyCollector = (input) => {
   }
 };
 
+const collectIdentityUpdaterProviderDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  staticImports,
+  getProgram,
+}) => {
+  if (!hasNamedReactStateImport(staticImports)) return;
+  const program = getProgram();
+  attachParentReferences(program);
+  let scopes: ScopeAnalysis | undefined;
+  let hasIdentityUpdater = false;
+  walkAst(program, (node) => {
+    if (hasIdentityUpdater) return false;
+    if (!isNodeOfType(node, "CallExpression") || node.arguments.length !== 1) return;
+    scopes ??= analyzeScopes(program);
+    hasIdentityUpdater = isPureIdentityReactStateUpdate(node, scopes);
+  });
+  if (!hasIdentityUpdater) return;
+  hasConfiguredReactImportOverride(absoluteFilePath, "react");
+  hasAlternateInstalledReactProvider(absoluteFilePath);
+};
+
 export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDependencyCollector> =
   new Map([
     ...INK_RULE_IDS.map((ruleId): [string, CrossFileDependencyCollector] => [
@@ -1247,6 +1270,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
       collectClassWindowListenerDependencies,
     ],
     ["effect-needs-cleanup", collectEffectCleanupDependencies],
+    ["no-effect-chain", collectIdentityUpdaterProviderDependencies],
     ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],

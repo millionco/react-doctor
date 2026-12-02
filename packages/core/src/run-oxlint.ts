@@ -22,6 +22,8 @@ import { buildRuleSeverityControls } from "./build-rule-severity-controls.js";
 import { canOxlintExtendConfig } from "./can-oxlint-extend-config.js";
 import { collectLintIgnorePolicy } from "./collect-lint-ignore-policy.js";
 import { collectGitLinguistIgnoredPathsCooperative } from "./utils/collect-git-linguist-ignored-paths.js";
+import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
+import { toCanonicalPath } from "./utils/to-canonical-path.js";
 import { toRelativePath } from "./utils/to-relative-path.js";
 import { detectUserLintConfigPaths } from "./detect-user-lint-config.js";
 import { snapshotAdoptedLintConfigs } from "./utils/snapshot-adopted-lint-configs.js";
@@ -573,14 +575,25 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
           .filter(({ jsxDialect }) => jsxDialect === dialect)
           .map(({ filename }) => filename),
       );
-    const stockProviderLintFiles = (originalFiles: ReadonlySet<string>) =>
-      lintFiles
+    const canonicalRootDirectory = toCanonicalPath(rootDirectory);
+    const stockProviderLintFiles = (originalFiles: ReadonlySet<string>) => {
+      const selected = lintFiles
         .map((filename) => path.resolve(rootDirectory, filename))
         .filter((filename) => {
           const original = preparedLintSources.sourcePathByLintPath.get(filename) ?? filename;
           return originalFiles.has(path.resolve(rootDirectory, original));
-        })
-        .sort();
+        });
+      if (canonicalRootDirectory === rootDirectory) return selected.sort();
+      const filenames = new Set(selected);
+      for (const filename of selected) {
+        if (isPathInsideDirectory(filename, rootDirectory)) {
+          filenames.add(
+            path.resolve(canonicalRootDirectory, path.relative(rootDirectory, filename)),
+          );
+        }
+      }
+      return [...filenames].sort();
+    };
     const stockReactStateProviderFiles = stockProviderLintFiles(stockReactStateProviders);
     const stockReactStateJsxRuntimeFiles = stockProviderLintFiles(
       stockJsxRuntimeFiles("automatic"),

@@ -17,7 +17,6 @@ import { areNodesInMutuallyExclusiveBranches } from "../../utils/are-nodes-in-mu
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isProvenGlobalObjectReference } from "../../utils/is-proven-global-namespace-reference.js";
-import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
 import { hasClosedLocalCallableListenerRegistration } from "../../utils/has-closed-local-callable-listener-registration.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
@@ -33,7 +32,6 @@ import { isStableLogicalReceiver } from "../../utils/is-stable-logical-receiver.
 import { hasStableLogicalDataProperty } from "../../utils/has-stable-logical-data-property.js";
 import { hasLogicalReceiverOrigin } from "../../utils/has-logical-receiver-origin.js";
 import { hasDeclaredCallableListenerResult } from "../../utils/has-declared-callable-listener-result.js";
-import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { hasGlobalIdentifierWriteBefore } from "../../utils/has-global-identifier-write-before.js";
 import { hasRuntimeValueBinding } from "../../utils/has-runtime-value-binding.js";
 import { NATIVE_INTERVAL_OBSERVER_CONSTRUCTION_COUNT } from "./utils/native-interval-observer/constants.js";
@@ -52,7 +50,6 @@ import { getClosedGlobalTimerCall } from "../../utils/get-closed-global-timer-ca
 import { getNativeTimerCallee } from "../../utils/get-native-timer-callee.js";
 import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
-import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
 import { isTypeScriptTypePosition } from "../../utils/is-typescript-type-position.js";
 import {
   EXTERNAL_SYNC_OBSERVER_CONSTRUCTORS,
@@ -111,6 +108,8 @@ import { isDirectNamedReactApiCall } from "../../utils/is-direct-named-react-api
 import { getRangeStart } from "../../utils/get-range-start.js";
 import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
 import { getNodeEndIndex } from "../../utils/get-node-end-index.js";
+import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
+import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { getSymbolTypeAnnotation } from "../../utils/get-symbol-type-annotation.js";
 import { isEventHandlerAttribute } from "../../utils/is-event-handler-attribute.js";
@@ -120,6 +119,7 @@ import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { getProvenDomEventTargetPrototypeOwnerNames } from "../../utils/is-proven-browser-api-receiver.js";
 import { isPrimitiveLiteral } from "../../utils/is-primitive-literal.js";
 import { isReactComponentName } from "../../utils/is-react-component-name.js";
+import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { isFocusEffectHookCall } from "./utils/is-focus-effect-hook-call.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
@@ -211,6 +211,20 @@ const NON_CALLABLE_ADD_LISTENER_CONSTRUCTOR_MODULE_NAMES: ReadonlySet<string> = 
   "react-native",
 ]);
 const REPLAYABLE_ITERATOR_COLLECTION_CACHE = new WeakMap<RuleContext, Map<number, string | null>>();
+const CLEANUP_REGISTRY_PROTOTYPE_ACCESS_BY_PROGRAM = new WeakMap<EsTreeNode, boolean>();
+const PROTOTYPE_ACCESS_NAMES = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "__defineGetter__",
+  "__defineSetter__",
+]);
 const REPLAY_ENTRY_DROPPING_ARRAY_METHOD_NAMES: ReadonlySet<string> = new Set([
   "pop",
   "shift",
@@ -7205,6 +7219,115 @@ const hasGuardedDeferredCleanup = (
   );
 };
 
+const readSynchronousSingleCleanupCall = (
+  functionNode: EsTreeNode,
+): EsTreeNodeOfType<"CallExpression"> | null => {
+  if (!isFunctionLike(functionNode) || functionNode.async || functionNode.generator) return null;
+  const [statement] = isNodeOfType(functionNode.body, "BlockStatement")
+    ? functionNode.body.body
+    : [];
+  const expression =
+    isNodeOfType(functionNode.body, "BlockStatement") &&
+    functionNode.body.body.length === 1 &&
+    isNodeOfType(statement, "ExpressionStatement")
+      ? statement.expression
+      : getSingleReturnExpression(functionNode);
+  const call = expression ? stripParenExpression(expression) : null;
+  return isNodeOfType(call, "CallExpression") && !call.optional ? call : null;
+};
+
+const hasUncertainCleanupRegistryMethods = (context: RuleContext): boolean => {
+  const program = context.scopes.rootScope.node;
+  const cached = CLEANUP_REGISTRY_PROTOTYPE_ACCESS_BY_PROGRAM.get(program);
+  if (cached !== undefined) return cached;
+  let hasUncertainMethods = false;
+  walkAst(program, (node) => {
+    if (hasUncertainMethods) return false;
+    if (
+      isNodeOfType(node, "MemberExpression") ||
+      (isNodeOfType(node, "Property") && isNodeOfType(node.parent, "ObjectPattern"))
+    ) {
+      const name = getResolvedStaticPropertyName(node, context.scopes, {
+        allowConstNumericLiteral: true,
+        stringifyNonStringLiterals: true,
+      });
+      hasUncertainMethods = name === null || PROTOTYPE_ACCESS_NAMES.has(name);
+    }
+    hasUncertainMethods ||= isProvenGlobalNamespaceReference(node, "Reflect", context.scopes);
+    if (isNodeOfType(node, "Identifier") && (node.name === "eval" || node.name === "Function")) {
+      hasUncertainMethods ||= context.scopes.isGlobalReference(node);
+    }
+  });
+  CLEANUP_REGISTRY_PROTOTYPE_ACCESS_BY_PROGRAM.set(program, hasUncertainMethods);
+  return hasUncertainMethods;
+};
+
+const resolveForwardedCleanupRegistry = (
+  cleanupFunction: EsTreeNode,
+  effectBody: EsTreeNode,
+  cleanupReturn: EsTreeNode,
+  context: RuleContext,
+): SymbolDescriptor | null => {
+  let replayFunction = cleanupFunction;
+  const visited = new Set<EsTreeNode>();
+  for (;;) {
+    if (
+      !isFunctionLike(replayFunction) ||
+      replayFunction.params.length !== 0 ||
+      visited.has(replayFunction)
+    ) {
+      return null;
+    }
+    visited.add(replayFunction);
+    const replayCall = readSynchronousSingleCleanupCall(replayFunction);
+    if (!replayCall) return null;
+    const replayCallee = stripParenExpression(replayCall.callee);
+    if (!isNodeOfType(replayCallee, "Identifier")) {
+      if (
+        replayFunction === cleanupFunction ||
+        !isNodeOfType(replayCallee, "MemberExpression") ||
+        replayCallee.optional ||
+        getStaticPropertyKeyName(replayCallee) !== "forEach" ||
+        replayCall.arguments.length !== 1
+      ) {
+        return null;
+      }
+      const [callback] = replayCall.arguments;
+      if (!isFunctionLike(callback) || callback.params.length !== 1) return null;
+      const [disposer] = callback.params;
+      const invoke = readSynchronousSingleCleanupCall(callback);
+      const invokedValue = invoke ? stripParenExpression(invoke.callee) : null;
+      const parameterSymbol = isNodeOfType(disposer, "Identifier")
+        ? context.scopes.symbolFor(disposer)
+        : null;
+      return invoke &&
+        invoke.arguments.length === 0 &&
+        isNodeOfType(invokedValue, "Identifier") &&
+        parameterSymbol &&
+        context.scopes.symbolFor(invokedValue) === parameterSymbol
+        ? context.scopes.symbolFor(stripParenExpression(replayCallee.object))
+        : null;
+    }
+    const helper = context.scopes.symbolFor(replayCallee);
+    const declaration = helper?.declarationNode;
+    if (
+      replayCall.arguments.length !== 0 ||
+      helper?.kind !== "const" ||
+      !helper.initializer ||
+      !isNodeOfType(declaration, "VariableDeclarator") ||
+      declaration.id !== helper.bindingIdentifier ||
+      declaration.parent?.parent !== effectBody ||
+      declaration.range[0] >= cleanupReturn.range[0] ||
+      helper.references.length !== 1 ||
+      helper.references[0].flag !== "read" ||
+      !hasCompleteSymbolReferences(helper, context.scopes.rootScope.node, context.scopes)
+    ) {
+      return null;
+    }
+    replayFunction = stripParenExpression(helper.initializer);
+  }
+};
+
 const cleanupRegistryReleasesUsage = (
   callback: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -7212,6 +7335,8 @@ const cleanupRegistryReleasesUsage = (
 ): boolean => {
   if (!isFunctionLike(callback) || !isNodeOfType(callback.body, "BlockStatement")) return false;
   const cleanupRegistrySymbols = new Set<SymbolDescriptor>();
+  const directRegistrySymbols = new Set<SymbolDescriptor>();
+  const replayedCleanupReturns: EsTreeNode[] = [];
   walkAst(callback.body, (child: EsTreeNode) => {
     if (!isNodeOfType(child, "CallExpression")) return;
     const callee = stripParenExpression(child.callee);
@@ -7232,6 +7357,11 @@ const cleanupRegistryReleasesUsage = (
       return;
     }
     let doesReleaseUsage = false;
+    let isDirectRelease = false;
+    const directReleaseCall =
+      cleanupFunction.params.length === 0
+        ? readSynchronousSingleCleanupCall(cleanupFunction)
+        : null;
     walkAst(cleanupFunction.body, (cleanupChild: EsTreeNode) => {
       if (
         doesReleaseUsage ||
@@ -7257,6 +7387,12 @@ const cleanupRegistryReleasesUsage = (
         )
       ) {
         doesReleaseUsage = true;
+        isDirectRelease =
+          cleanupChild === directReleaseCall &&
+          !releaseCallee.optional &&
+          cleanupChild.arguments.length >= 2 &&
+          cleanupChild.arguments.length <= 3 &&
+          cleanupChild.arguments.every((argument) => !isNodeOfType(argument, "SpreadElement"));
         return false;
       }
     });
@@ -7297,6 +7433,7 @@ const cleanupRegistryReleasesUsage = (
     ) {
       return;
     }
+    let appendSiteCount = 0;
     const hasOnlyAppendAndReplayReferences = registrySymbol.references.every((reference) => {
       const referenceRoot = findTransparentExpressionRoot(reference.identifier);
       if (
@@ -7311,6 +7448,7 @@ const cleanupRegistryReleasesUsage = (
         return false;
       }
       const call = findTransparentExpressionRoot(member).parent;
+      if (getStaticPropertyKeyName(member) === "push") appendSiteCount += 1;
       return Boolean(
         call &&
         isNodeOfType(call, "CallExpression") &&
@@ -7318,7 +7456,20 @@ const cleanupRegistryReleasesUsage = (
         ["forEach", "push"].includes(getStaticPropertyKeyName(member) ?? ""),
       );
     });
-    if (hasOnlyAppendAndReplayReferences) cleanupRegistrySymbols.add(registrySymbol);
+    if (!hasOnlyAppendAndReplayReferences) return;
+    cleanupRegistrySymbols.add(registrySymbol);
+    if (
+      isDirectRelease &&
+      !child.optional &&
+      !callee.optional &&
+      child.arguments.length === 1 &&
+      appendSiteCount === 1 &&
+      getDirectUnreassignedInitializer(registrySymbol) === registrySymbol.initializer &&
+      registrySymbol.declarationNode.parent?.parent === callback.body &&
+      hasCompleteSymbolReferences(registrySymbol, context.scopes.rootScope.node, context.scopes)
+    ) {
+      directRegistrySymbols.add(registrySymbol);
+    }
   });
   if (cleanupRegistrySymbols.size === 0) return false;
   let hasExhaustiveReplay = false;
@@ -7329,50 +7480,18 @@ const cleanupRegistryReleasesUsage = (
       ? returnedCleanupValue
       : resolveStableValue(child.argument, context);
     if (!cleanupFunction || !isFunctionLike(cleanupFunction)) return;
-    let replayFunction = cleanupFunction;
-    const visitedReplayFunctions = new Set<EsTreeNode>();
-    while (
-      !replayFunction.async &&
-      !replayFunction.generator &&
-      replayFunction.params.length === 0 &&
-      !visitedReplayFunctions.has(replayFunction)
-    ) {
-      visitedReplayFunctions.add(replayFunction);
-      const forwardedExpression = getSingleReturnExpression(replayFunction);
-      const forwardedCall = forwardedExpression ? stripParenExpression(forwardedExpression) : null;
-      if (
-        !isNodeOfType(forwardedCall, "CallExpression") ||
-        forwardedCall.optional ||
-        forwardedCall.arguments.length !== 0
-      )
-        break;
-      const forwardedCallee = stripParenExpression(forwardedCall.callee);
-      if (!isNodeOfType(forwardedCallee, "Identifier")) break;
-      const helperSymbol = context.scopes.symbolFor(forwardedCallee);
-      const helperInitializer = helperSymbol?.initializer
-        ? stripParenExpression(helperSymbol.initializer)
-        : null;
-      const helperDeclaration = helperSymbol?.declarationNode;
-      const helperResult = helperInitializer ? getSingleReturnExpression(helperInitializer) : null;
-      if (
-        helperSymbol?.kind !== "const" ||
-        !isNodeOfType(helperDeclaration, "VariableDeclarator") ||
-        helperDeclaration.id !== helperSymbol.bindingIdentifier ||
-        helperDeclaration.parent?.parent !== callback.body ||
-        helperDeclaration.range[0] >= child.range[0] ||
-        helperSymbol.references.some((reference) => reference.flag !== "read") ||
-        !isFunctionLike(helperInitializer) ||
-        helperInitializer.async ||
-        helperInitializer.generator ||
-        helperInitializer.params.length !== 0 ||
-        !helperResult ||
-        !isNodeOfType(stripParenExpression(helperResult), "CallExpression") ||
-        visitedReplayFunctions.has(helperInitializer)
-      )
-        break;
-      replayFunction = helperInitializer;
+    if (directRegistrySymbols.size > 0) {
+      const registry = resolveForwardedCleanupRegistry(
+        cleanupFunction,
+        callback.body,
+        child,
+        context,
+      );
+      if (registry && directRegistrySymbols.has(registry)) {
+        replayedCleanupReturns.push(child);
+      }
     }
-    walkAst(replayFunction.body, (cleanupChild: EsTreeNode) => {
+    walkAst(cleanupFunction.body, (cleanupChild: EsTreeNode) => {
       if (hasExhaustiveReplay) return false;
       if (!isNodeOfType(cleanupChild, "CallExpression")) return;
       const callee = stripParenExpression(cleanupChild.callee);
@@ -7424,7 +7543,16 @@ const cleanupRegistryReleasesUsage = (
       return hasExhaustiveReplay ? false : undefined;
     });
   });
-  return hasExhaustiveReplay;
+  return (
+    hasExhaustiveReplay ||
+    (replayedCleanupReturns.length > 0 &&
+      !hasUncertainCleanupRegistryMethods(context) &&
+      doMatchingNodesCoverEveryPathAfterUsage(
+        resolveCleanupPathAnchor(usage.node, callback, context, usage),
+        replayedCleanupReturns,
+        context,
+      ))
+  );
 };
 
 const symmetricForEachListenerCleanupReleasesUsage = (

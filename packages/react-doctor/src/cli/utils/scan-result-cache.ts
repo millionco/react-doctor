@@ -512,10 +512,12 @@ const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean
   }
 };
 
-const mayUseElectronRendererJsxProof = (input: ScanResultCacheKeyInput): boolean => {
+const mayUseProjectJsxRuntimeProof = (input: ScanResultCacheKeyInput): boolean => {
   if (
     !input.options.lint ||
-    !fs.existsSync(path.join(input.projectDirectory, "electron.vite.config.mjs"))
+    !["electron.vite.config.mjs", "remix.config.js"].some((filename) =>
+      fs.existsSync(path.join(input.projectDirectory, filename)),
+    )
   ) {
     return false;
   }
@@ -545,7 +547,7 @@ export const buildScanResultCacheKey = async (
     input.options.jsxRuntimeConfigRoot ||
     mayUseStandaloneViteIndexProof(input) ||
     input.options.reactStateProviderScope ||
-    mayUseElectronRendererJsxProof(input)
+    mayUseProjectJsxRuntimeProof(input)
   )
     return null;
   if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;

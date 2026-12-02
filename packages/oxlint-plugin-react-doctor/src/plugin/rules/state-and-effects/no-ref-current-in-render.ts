@@ -1,6 +1,7 @@
 import { isTypedReduxStoreFactoryInitialization } from "./utils/is-typed-redux-store-factory-initialization.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
+import { isProvenImportedQueryClientRef } from "../../utils/is-proven-imported-query-client-ref.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { collectSynchronouslyEffectInvokedFunctions } from "../../utils/collect-effect-invoked-functions.js";
 import { containsNonDeterministicSource } from "../../utils/contains-non-deterministic-source.js";
@@ -977,7 +978,7 @@ const isPredictableGuardedInitialization = (
   refSymbol: SymbolDescriptor,
   scopes: ScopeAnalysis,
   requiresClosedTruthyDomain: boolean,
-  context: RuleContext,
+  context: Pick<RuleContext, "scopes" | "filename" | "sourceCode" | "getSourceText">,
   isProvenDetachedElementConstruction = false,
 ): boolean =>
   write.value !== null &&
@@ -991,7 +992,11 @@ const isPredictableGuardedInitialization = (
       scopes,
       requiresClosedTruthyDomain,
     ) ||
-    isTypedReduxStoreFactoryInitialization(write.value, refSymbol, context)) &&
+    isTypedReduxStoreFactoryInitialization(write.value, refSymbol, context) ||
+    (isNodeOfType(write.node, "AssignmentExpression") &&
+      findDeferredExecutionBoundary(refSymbol.bindingIdentifier) === renderOwner &&
+      hasNoCoExecutableCompetingWrite(write, renderOwner, refSymbol, scopes, true) &&
+      isProvenImportedQueryClientRef(write.value, refSymbol, scopes, context.filename))) &&
   !hasRepeatedExecutionAncestor(write.node, guardedBranch) &&
   (guardedBranch === renderOwner || !hasRepeatedExecutionAncestor(guardedBranch, renderOwner)) &&
   hasNoPriorCoExecutableWrite(write, renderOwner, refSymbol, scopes) &&
@@ -1321,7 +1326,7 @@ const isGuardedNativeImageIife = (
 const isDocumentedLazyInitialization = (
   write: RefCurrentWrite,
   refSymbol: SymbolDescriptor,
-  context: RuleContext,
+  context: Pick<RuleContext, "scopes" | "filename" | "sourceCode" | "getSourceText">,
 ): boolean => {
   const scopes = context.scopes;
   const renderOwner = findRenderPhaseComponentOrHook(write.node, scopes);
@@ -1412,6 +1417,17 @@ const isDocumentedLazyInitialization = (
     ancestor = descendant.parent;
   }
   return false;
+};
+
+// Replay the same import and project probes under the sidecar recorder.
+export const collectRefCurrentInRenderDependencies = (
+  program: EsTreeNode,
+  context: Pick<RuleContext, "scopes" | "filename" | "sourceCode" | "getSourceText">,
+): void => {
+  walkAst(program, (node) => {
+    const write = getRefCurrentWrite(node, context.scopes);
+    if (write) isDocumentedLazyInitialization(write, write.refSymbol, context);
+  });
 };
 
 export const noRefCurrentInRender = defineRule({

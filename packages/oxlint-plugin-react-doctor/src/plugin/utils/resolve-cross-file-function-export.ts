@@ -5,6 +5,7 @@ import type { EsTreeNode } from "./es-tree-node.js";
 import { findReExportTargetsForName } from "./find-exported-function-body.js";
 import { findExportedValue } from "./find-exported-value.js";
 import { isFunctionLike } from "./is-function-like.js";
+import { normalizeFilename } from "./normalize-filename.js";
 import { parseSourceFile } from "./parse-source-file.js";
 import { resolveModulePath } from "./resolve-module-path.js";
 import {
@@ -54,7 +55,9 @@ const resolveValueExportInFile = (
   if (visitedFilePaths.has(filePath)) return null;
   visitedFilePaths.add(filePath);
 
-  const programRoot = parseSourceFile(filePath);
+  const programRoot = parseSourceFile(
+    process.platform === "win32" ? normalizeFilename(filePath) : filePath,
+  );
   if (!programRoot) return null;
 
   const exported = findExportedValue(programRoot, exportedName);

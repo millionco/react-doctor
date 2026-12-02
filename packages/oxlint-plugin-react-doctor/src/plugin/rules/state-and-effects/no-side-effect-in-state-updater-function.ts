@@ -1,4 +1,5 @@
 import type { FunctionCfg } from "../../semantic/control-flow-graph.js";
+import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { analyzeScopes } from "../../semantic/scope-analysis.js";
 import {
   MUTATING_ARRAY_METHODS,
@@ -17,7 +18,9 @@ import {
 } from "../../constants/react.js";
 import { CROSS_FILE_BARREL_FOLLOW_DEPTH } from "../../constants/thresholds.js";
 import { collectConstAliasSymbols } from "../../utils/collect-const-alias-symbols.js";
+import { collectFunctionReturnValues } from "../../utils/collect-function-return-values.js";
 import { collectSynchronouslyInvokedLocalFunctions } from "../../utils/collect-effect-invoked-functions.js";
+import { createStateUpdaterEntryExclusionResolver } from "../../utils/create-state-updater-entry-exclusion-resolver.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
@@ -29,6 +32,7 @@ import { findTransparentExpressionRoot } from "../../utils/find-transparent-expr
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
 import { getDirectUnreassignedInitializer } from "../../utils/get-direct-unreassigned-initializer.js";
 import { getFiniteStaticStringValues } from "../../utils/get-finite-static-string-values.js";
+import { getOwnedReduceAccumulatorWrites } from "../../utils/get-owned-reduce-accumulator-writes.js";
 import { getPropertyDescriptorValue } from "../../utils/get-property-descriptor-value.js";
 import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { getStaticObjectPropertyValue } from "../../utils/get-static-object-property-value.js";
@@ -36,15 +40,21 @@ import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-na
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { getSymbolMutationInspector } from "../../utils/get-symbol-mutation-inspector.js";
 import { getTransparentReactCallbackWrapperArgument } from "../../utils/get-transparent-react-callback-wrapper-argument.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { hasPossibleStaticPropertyMutationOrEscape } from "../../utils/has-static-property-write-before.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isCopyOnWriteContainer } from "../../utils/is-copy-on-write-container.js";
+import { isGuardedCopyOnWriteDeletion } from "../../utils/is-guarded-copy-on-write-deletion.js";
+import { isOwnedStateMapCopyWrite } from "./is-owned-state-map-copy-write.js";
 import { isCpuTypedArray } from "../../utils/is-cpu-typed-array.js";
+import { isPrimitiveArraySliceCopyWrite } from "./utils/is-primitive-array-slice-copy-write.js";
 import { isDefinitelyFalsyExpression } from "../../utils/is-definitely-falsy-expression.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-path.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isNullishExpression } from "../../utils/is-nullish-expression.js";
+import { isProvenGlobalNamespaceReference } from "../../utils/is-proven-global-namespace-reference.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isResultDiscardedCall } from "../../utils/is-result-discarded-call.js";
 import { parseSourceFile } from "../../utils/parse-source-file.js";
 import { resolveConstIdentifierAlias } from "../../utils/resolve-const-identifier-alias.js";
@@ -57,6 +67,11 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
+import { getOwnedGuardedNestedCopyWrite } from "./utils/get-owned-guarded-nested-copy-write.js";
+import { getOwnedStructuredCloneWrites } from "./utils/get-owned-structured-clone-writes.js";
+import { getUnreachableUpdaterHelperBranch } from "./utils/get-unreachable-updater-helper-branch.js";
+
+import { isOwnedLocalFactoryPropertyWrite } from "./utils/is-owned-local-factory-property-write.js";
 
 const MESSAGE =
   "This side-effecting call runs inside a state updater, which React may invoke more than once. Move it outside the setter after computing the next state.";
@@ -128,6 +143,7 @@ const programsActivatingDayjsBadMutable = new WeakSet<EsTreeNode>();
 interface ExecutedFunctionAnalysis {
   arrayParameterSymbolIds: Set<number>;
   functions: Set<EsTreeNode>;
+  entryExclusions: Map<EsTreeNode, ReadonlySet<EsTreeNode>>;
 }
 
 const isReactStateSetterCall = (
@@ -401,24 +417,6 @@ const functionParameterIsArray = (
       (annotation.typeName.name === "Array" || annotation.typeName.name === "ReadonlyArray"),
     );
   });
-};
-
-const collectFunctionReturnValues = (functionNode: EsTreeNode): EsTreeNode[] | null => {
-  if (!isFunctionLike(functionNode)) return null;
-  if (!isNodeOfType(functionNode.body, "BlockStatement")) {
-    return [functionNode.body];
-  }
-  const returnValues: EsTreeNode[] = [];
-  let hasUnprovenReturn = false;
-  walkOwnFunctionScope(functionNode, (child: EsTreeNode) => {
-    if (!isNodeOfType(child, "ReturnStatement")) return;
-    if (!child.argument) {
-      hasUnprovenReturn = true;
-      return;
-    }
-    returnValues.push(child.argument);
-  });
-  return !hasUnprovenReturn && returnValues.length > 0 ? returnValues : null;
 };
 
 const functionReturnsOnlyFreshContainerLiterals = (functionNode: EsTreeNode): boolean => {
@@ -1197,6 +1195,467 @@ const identifierIsAssignedOnlyFreshContainers = (
   return hasPriorFreshAssignment;
 };
 
+const unsupportedRuntimeNames = new Set([
+  "eval",
+  "Function",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+const hasUnqualifiedComputedMapAccess = (node: EsTreeNode, context: RuleContext): boolean => {
+  let receiver: EsTreeNode | null | undefined;
+  let key: EsTreeNode;
+  if (isNodeOfType(node, "MemberExpression") && node.computed) {
+    receiver = node.object;
+    key = node.property;
+  } else if (
+    isNodeOfType(node, "Property") &&
+    node.computed &&
+    isNodeOfType(node.parent, "ObjectPattern")
+  ) {
+    key = node.key;
+    const binding = node.parent.parent;
+    if (isNodeOfType(binding, "VariableDeclarator")) receiver = binding.init;
+    if (isNodeOfType(binding, "AssignmentExpression") && binding.left === node.parent)
+      receiver = binding.right;
+  } else {
+    return false;
+  }
+
+  const keys = getFiniteStaticStringValues(key, context);
+  if ([...keys].some((name) => unsupportedRuntimeNames.has(name))) return true;
+  if (!receiver) return false;
+  const { scopes } = context;
+  const value = stripParenExpression(receiver);
+  const initializer = resolveConstIdentifierAlias(value, scopes)?.initializer;
+  const allocation = initializer ? stripParenExpression(initializer) : value;
+  return (
+    isNodeOfType(allocation, "NewExpression") &&
+    isProvenGlobalNamespaceReference(allocation.callee, "Map", scopes)
+  );
+};
+
+const readDirectMapMethodCall = (
+  identifier: EsTreeNode,
+  method: "get" | "set",
+): EsTreeNodeOfType<"CallExpression"> | null => {
+  const receiver = findTransparentExpressionRoot(identifier);
+  const member = receiver.parent;
+  const call = member?.parent;
+  return isNodeOfType(member, "MemberExpression") &&
+    member.object === receiver &&
+    !member.computed &&
+    !member.optional &&
+    getStaticPropertyName(member) === method &&
+    isNodeOfType(call, "CallExpression") &&
+    call.callee === member &&
+    !call.optional &&
+    call.arguments.length === (method === "get" ? 1 : 2) &&
+    call.arguments.every((argument) => !isNodeOfType(argument, "SpreadElement"))
+    ? call
+    : null;
+};
+
+const isStockMapAllocation = (
+  allocation: EsTreeNode | null | undefined,
+  context: RuleContext,
+  argument?: EsTreeNode,
+): boolean =>
+  isNodeOfType(allocation, "NewExpression") &&
+  allocation.arguments.length === (argument ? 1 : 0) &&
+  (!argument || allocation.arguments[0] === argument) &&
+  isProvenGlobalNamespaceReference(allocation.callee, "Map", context.scopes);
+
+const isPrivateMapCopyWriter = (writer: EsTreeNode, context: RuleContext): boolean => {
+  if (
+    !isNodeOfType(writer, "ArrowFunctionExpression") ||
+    writer.async ||
+    writer.params.length !== 1 ||
+    !isNodeOfType(writer.params[0], "Identifier") ||
+    !isNodeOfType(writer.body, "BlockStatement") ||
+    writer.body.body.length !== 3
+  )
+    return false;
+
+  const { scopes } = context;
+  const [declaration, mutation, result] = writer.body.body;
+  if (
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.kind !== "const" ||
+    declaration.declarations.length !== 1 ||
+    !isNodeOfType(mutation, "ExpressionStatement") ||
+    !isNodeOfType(result, "ReturnStatement") ||
+    !isNodeOfType(result.argument, "Identifier")
+  )
+    return false;
+
+  const copy = declaration.declarations[0];
+  if (!isNodeOfType(copy.id, "Identifier") || !isNodeOfType(copy.init, "NewExpression"))
+    return false;
+  const input = copy.init.arguments[0];
+  const previous = scopes.symbolFor(writer.params[0]);
+  const owned = scopes.symbolFor(copy.id);
+  if (
+    !isNodeOfType(input, "Identifier") ||
+    !isStockMapAllocation(copy.init, context, input) ||
+    !previous ||
+    !owned ||
+    scopes.symbolFor(input) !== previous ||
+    scopes.symbolFor(result.argument) !== owned ||
+    !hasCompleteSymbolReferences(previous, scopes.rootScope.node, scopes) ||
+    !hasCompleteSymbolReferences(owned, scopes.rootScope.node, scopes)
+  )
+    return false;
+
+  return (
+    previous.references.every(
+      ({ flag, identifier }) =>
+        flag === "read" && (identifier === input || readDirectMapMethodCall(identifier, "get")),
+    ) &&
+    owned.references.length === 2 &&
+    owned.references.every(
+      ({ flag, identifier }) =>
+        flag === "read" &&
+        (identifier === result.argument ||
+          readDirectMapMethodCall(identifier, "set") === mutation.expression),
+    )
+  );
+};
+
+const updaterReceivesPrivateMapState = (
+  previous: SymbolDescriptor,
+  next: SymbolDescriptor,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  const callback = findEnclosingFunction(previous.bindingIdentifier);
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length !== 1 ||
+    callback.params[0] !== previous.bindingIdentifier ||
+    !isNodeOfType(callback.body, "BlockStatement")
+  )
+    return false;
+  const call = callback.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments.length !== 1 ||
+    call.arguments[0] !== callback ||
+    !isNodeOfType(call.callee, "Identifier")
+  )
+    return false;
+  const pair = resolveReactUseStatePair(call.callee, scopes);
+  if (!pair?.stateSymbol || scopes.symbolFor(call.callee) !== pair.setterSymbol) return false;
+  const { declarator, setterSymbol, stateSymbol } = pair;
+  const hook = declarator.init;
+  if (
+    !isNodeOfType(hook, "CallExpression") ||
+    hook.optional ||
+    !isNodeOfType(hook.callee, "Identifier") ||
+    !isNodeOfType(scopes.symbolFor(hook.callee)?.declarationNode, "ImportSpecifier") ||
+    hook.arguments.length !== 1 ||
+    !isNodeOfType(declarator.parent, "VariableDeclaration") ||
+    declarator.parent.kind !== "const"
+  )
+    return false;
+  const imported = resolveImportedApiReference(hook.callee, scopes);
+  const initial = hook.arguments[0];
+  if (
+    imported?.source !== "react" ||
+    imported.importedName !== "useState" ||
+    !isNodeOfType(initial, "ArrowFunctionExpression") ||
+    initial.async ||
+    initial.params.length !== 0 ||
+    !isStockMapAllocation(initial.body, context)
+  )
+    return false;
+
+  const tail = callback.body.body.at(-1);
+  if (!isNodeOfType(tail, "ReturnStatement")) return false;
+  const result = tail.argument;
+  if (
+    !isNodeOfType(result, "LogicalExpression") ||
+    result.operator !== "||" ||
+    scopes.symbolFor(result.left) !== next ||
+    scopes.symbolFor(result.right) !== previous
+  )
+    return false;
+  let hasOtherReturn = false;
+  walkOwnFunctionScope(callback, (node) => {
+    if (isNodeOfType(node, "ReturnStatement") && node !== tail) hasOtherReturn = true;
+  });
+  if (
+    hasOtherReturn ||
+    ![previous, stateSymbol, setterSymbol].every((symbol) =>
+      hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes),
+    ) ||
+    !stateSymbol.references.every(
+      ({ flag, identifier }) => flag === "read" && readDirectMapMethodCall(identifier, "get"),
+    )
+  )
+    return false;
+
+  return setterSymbol.references.every(({ flag, identifier }) => {
+    const writer = identifier.parent;
+    if (
+      flag !== "read" ||
+      !isNodeOfType(writer, "CallExpression") ||
+      writer.callee !== identifier ||
+      writer.optional ||
+      writer.arguments.length !== 1
+    )
+      return false;
+    const value = writer.arguments[0];
+    return (
+      writer === call ||
+      isStockMapAllocation(value, context) ||
+      isPrivateMapCopyWriter(value, context)
+    );
+  });
+};
+
+const identifierIsPrivateLazyMap = (
+  identifier: EsTreeNodeOfType<"Identifier">,
+  context: RuleContext,
+): boolean => {
+  const scopes = context.scopes;
+  const symbol = scopes.symbolFor(identifier);
+  const initializer = symbol?.initializer && stripParenExpression(symbol.initializer);
+  if (
+    symbol?.kind !== "let" ||
+    !isNodeOfType(initializer, "Literal") ||
+    initializer.value !== null ||
+    !identifierIsDeclaredInCurrentExecution(identifier, context)
+  )
+    return false;
+
+  const writes = symbol.references.filter(({ flag }) => flag !== "read");
+  if (writes.length !== 1) return false;
+  const target = findTransparentExpressionRoot(writes[0].identifier);
+  const assignment = target.parent;
+  if (
+    !isNodeOfType(assignment, "AssignmentExpression") ||
+    assignment.left !== target ||
+    assignment.operator !== "="
+  )
+    return false;
+  const fallback = stripParenExpression(assignment.right);
+  if (
+    !isNodeOfType(fallback, "LogicalExpression") ||
+    fallback.operator !== "||" ||
+    scopes.symbolFor(stripParenExpression(fallback.left)) !== symbol
+  )
+    return false;
+  const allocation = stripParenExpression(fallback.right);
+  if (!isNodeOfType(allocation, "NewExpression") || allocation.arguments.length !== 1) return false;
+  const argument = allocation.arguments[0];
+  if (!argument) return false;
+  const previous = stripParenExpression(argument);
+  if (!isNodeOfType(previous, "Identifier")) return false;
+  const previousState = scopes.symbolFor(previous);
+  if (
+    previousState?.kind !== "parameter" ||
+    previousState.references.some(({ flag }) => flag !== "read") ||
+    findDeferredExecutionBoundary(previousState.bindingIdentifier) !==
+      findDeferredExecutionBoundary(identifier)
+  )
+    return false;
+  const constructor = stripParenExpression(allocation.callee);
+  if (
+    !isNodeOfType(constructor, "Identifier") ||
+    constructor.name !== "Map" ||
+    !isProvenUnmodifiedGlobalNamespaceReference(constructor, "Map", scopes, undefined, true)
+  )
+    return false;
+
+  const receiver = findTransparentExpressionRoot(identifier);
+  const member = receiver.parent;
+  const call = member?.parent;
+  const mutation = call?.parent;
+  const write = assignment.parent;
+  const block = write?.parent;
+  if (
+    !isNodeOfType(member, "MemberExpression") ||
+    member.object !== receiver ||
+    member.computed ||
+    member.optional ||
+    getStaticPropertyName(member) !== "set" ||
+    !isNodeOfType(call, "CallExpression") ||
+    call.callee !== member ||
+    call.optional ||
+    !isNodeOfType(mutation, "ExpressionStatement") ||
+    !isNodeOfType(write, "ExpressionStatement") ||
+    write.expression !== assignment ||
+    !isNodeOfType(block, "BlockStatement") ||
+    mutation.parent !== block ||
+    block.body[block.body.findIndex((statement) => statement === write) + 1] !== mutation
+  )
+    return false;
+
+  // The binding may only be reused, mutated by the paired set, or returned
+  // as the new state. Opaque aliases could change Map's methods or share it
+  // with a different updater execution.
+  if (
+    !symbol.references.every((reference) => {
+      const node = findTransparentExpressionRoot(reference.identifier);
+      if (node === target || node === receiver || node === stripParenExpression(fallback.left))
+        return true;
+      if (reference.flag !== "read") return false;
+      const consumer = node.parent;
+      return (
+        ((isNodeOfType(consumer, "ReturnStatement") && consumer.argument === node) ||
+          (isNodeOfType(consumer, "LogicalExpression") &&
+            consumer.operator === "||" &&
+            consumer.left === node &&
+            scopes.symbolFor(stripParenExpression(consumer.right)) === previousState &&
+            isNodeOfType(consumer.parent, "ReturnStatement") &&
+            consumer.parent.argument === consumer)) &&
+        findDeferredExecutionBoundary(node) === findDeferredExecutionBoundary(identifier)
+      );
+    }) ||
+    !hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes)
+  )
+    return false;
+
+  let readsPreviousMapValue = false;
+  // A read from the original map is fine; another mutation, escape, or
+  // result derived from a new owner must keep the updater's warning.
+  if (
+    !previousState.references.every((reference) => {
+      const node = findTransparentExpressionRoot(reference.identifier);
+      if (node === argument) return true;
+      if (readDirectMapMethodCall(reference.identifier, "get")) {
+        readsPreviousMapValue = true;
+        return true;
+      }
+      const parent = node.parent;
+      if (
+        isNodeOfType(parent, "LogicalExpression") &&
+        parent.operator === "||" &&
+        parent.right === node &&
+        scopes.symbolFor(stripParenExpression(parent.left)) === symbol &&
+        isNodeOfType(parent.parent, "ReturnStatement") &&
+        parent.parent.argument === parent
+      )
+        return true;
+      return (
+        isNodeOfType(parent, "MemberExpression") &&
+        parent.object === node &&
+        getStaticPropertyName(parent) === "has" &&
+        isNodeOfType(parent.parent, "CallExpression") &&
+        parent.parent.callee === parent
+      );
+    })
+  )
+    return false;
+
+  if (readsPreviousMapValue && !updaterReceivesPrivateMapState(previousState, symbol, context))
+    return false;
+
+  let unsupportedAccess = false;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (unsupportedAccess) return false;
+    if (readsPreviousMapValue && hasUnqualifiedComputedMapAccess(node, context)) {
+      unsupportedAccess = true;
+      return false;
+    }
+    if (
+      readsPreviousMapValue &&
+      isNodeOfType(node, "Identifier") &&
+      ["Object", "Reflect"].includes(node.name) &&
+      isProvenGlobalNamespaceReference(node, node.name, scopes)
+    ) {
+      const member = node.parent;
+      const consumer = member?.parent;
+      const name = isNodeOfType(member, "MemberExpression") ? getStaticPropertyName(member) : null;
+      if (
+        node.name !== "Object" ||
+        !isNodeOfType(member, "MemberExpression") ||
+        member.object !== node ||
+        member.computed ||
+        member.optional ||
+        !name ||
+        !["entries", "keys", "values"].includes(name) ||
+        !isNodeOfType(consumer, "CallExpression") ||
+        consumer.callee !== member ||
+        consumer.optional ||
+        !isProvenUnmodifiedGlobalNamespaceReference(node, "Object", scopes, name, true)
+      ) {
+        unsupportedAccess = true;
+        return false;
+      }
+    }
+    const name = isNodeOfType(node, "Identifier")
+      ? node.name
+      : isNodeOfType(node, "Literal") && typeof node.value === "string"
+        ? node.value
+        : null;
+    if (
+      isNodeOfType(node, "WithStatement") ||
+      isNodeOfType(node, "ThisExpression") ||
+      (name !== null &&
+        unsupportedRuntimeNames.has(name) &&
+        (name !== "prototype" || readsPreviousMapValue))
+    ) {
+      unsupportedAccess = true;
+      return false;
+    }
+    if (
+      isNodeOfType(node, "Identifier") &&
+      [
+        "globalThis",
+        "global",
+        "self",
+        "window",
+        "document",
+        "frames",
+        "opener",
+        "top",
+        "parent",
+      ].includes(node.name)
+    ) {
+      const host = findTransparentExpressionRoot(node);
+      const access = host.parent;
+      if (
+        !isNodeOfType(access, "MemberExpression") ||
+        stripParenExpression(access.object) !== node ||
+        getStaticPropertyName(access) !== "Map" ||
+        !isProvenGlobalNamespaceReference(access, "Map", scopes)
+      ) {
+        unsupportedAccess = true;
+        return false;
+      }
+    }
+    const isMapMember =
+      isNodeOfType(node, "MemberExpression") && getStaticPropertyName(node) === "Map";
+    const isMapIdentifier = isNodeOfType(node, "Identifier") && node.name === "Map";
+    if (!isMapMember && !isMapIdentifier && name !== "Map") return;
+    if (
+      name === "Map" &&
+      isNodeOfType(node.parent, "MemberExpression") &&
+      node.parent.property === node &&
+      getStaticPropertyName(node.parent) === "Map"
+    )
+      return;
+    const expression = findTransparentExpressionRoot(node);
+    const construction = expression.parent;
+    if (
+      !isProvenGlobalNamespaceReference(node, "Map", scopes) ||
+      !isNodeOfType(construction, "NewExpression") ||
+      construction.callee !== expression
+    ) {
+      unsupportedAccess = true;
+      return false;
+    }
+  });
+  return !unsupportedAccess;
+};
+
 const expressionIsFreshContainer = (expression: EsTreeNode, context: RuleContext): boolean => {
   const candidate = stripParenExpression(expression);
   if (expressionIsDirectFreshContainer(candidate, context)) return true;
@@ -1546,6 +2005,7 @@ const receiverIsUpdaterLocal = (
     return true;
   const initializer = symbol.initializer ? stripParenExpression(symbol.initializer) : null;
   if (identifierIsAssignedOnlyFreshContainers(baseIdentifier, context)) return true;
+  if (identifierIsPrivateLazyMap(baseIdentifier, context)) return true;
   if (isCopyOnWriteContainer(baseIdentifier, context.scopes)) return true;
   if (!initializer) return false;
   if (expressionIsFreshContainer(initializer, context)) return true;
@@ -1588,16 +2048,28 @@ const getExternallyVisiblePropertyWrite = (
   } else if (isNodeOfType(node, "UnaryExpression") && node.operator === "delete") {
     writeTarget = stripParenExpression(node.argument);
   }
+  if (
+    writeTarget &&
+    isNodeOfType(node, "UnaryExpression") &&
+    isGuardedCopyOnWriteDeletion(writeTarget, updaterFunction, context.scopes)
+  )
+    return null;
   return writeTarget &&
     isNodeOfType(writeTarget, "MemberExpression") &&
-    memberWriteHasExternalReceiver(writeTarget, updaterFunction, executedFunctions, context)
+    memberWriteHasExternalReceiver(writeTarget, updaterFunction, executedFunctions, context) &&
+    !isOwnedLocalFactoryPropertyWrite(node, writeTarget, updaterFunction, context.scopes)
     ? node
     : null;
 };
 
-const isStaticallyUnreachable = (node: EsTreeNode, boundary: EsTreeNode): boolean => {
+const isStaticallyUnreachable = (
+  node: EsTreeNode,
+  boundary: EsTreeNode,
+  excludedRoots?: ReadonlySet<EsTreeNode>,
+): boolean => {
   let current: EsTreeNode | null | undefined = node;
   while (current && current !== boundary) {
+    if (excludedRoots?.has(current)) return true;
     const parent: EsTreeNode | null | undefined = current.parent;
     if (parent && isNodeOfType(parent, "IfStatement")) {
       const test = stripParenExpression(parent.test);
@@ -2072,7 +2544,10 @@ const callHasSideEffectName = (
   ) {
     return false;
   }
-  return !receiverIsUpdaterLocal(receiver, updaterFunction, executedFunctions, context);
+  return (
+    !isOwnedStateMapCopyWrite(call, updaterFunction, context.scopes) &&
+    !receiverIsUpdaterLocal(receiver, updaterFunction, executedFunctions, context)
+  );
 };
 
 const nodeIsReachable = (
@@ -2104,6 +2579,7 @@ const collectExecutedFunctions = (
   updaterParameterIsArray: boolean,
   invocationReferenceNode: EsTreeNode,
   context: RuleContext,
+  allowEntryExclusions = true,
 ): ExecutedFunctionAnalysis => {
   const executedFunctions = new Set<EsTreeNode>([updaterFunction]);
   const arrayParameterSymbolIds = new Set<number>();
@@ -2116,12 +2592,52 @@ const collectExecutedFunctions = (
     }
   }
   const pendingFunctions = [updaterFunction];
+  const entryExclusions = new Map<EsTreeNode, ReadonlySet<EsTreeNode>>([
+    [updaterFunction, new Set()],
+  ]);
+  const resolveEntryExclusions = createStateUpdaterEntryExclusionResolver(context);
+  const isInlineArrowUpdater =
+    isNodeOfType(invocationReferenceNode, "CallExpression") &&
+    invocationReferenceNode.arguments[0] === updaterFunction &&
+    isNodeOfType(updaterFunction, "ArrowFunctionExpression");
+  let entryAnalysisFailed = false;
+  const enqueueFunction = (functionNode: EsTreeNode, call?: EsTreeNode): void => {
+    let exclusions: ReadonlySet<EsTreeNode> = new Set();
+    if (allowEntryExclusions && call && !entryAnalysisFailed) {
+      try {
+        exclusions = resolveEntryExclusions(call, functionNode);
+        if (isInlineArrowUpdater) {
+          const unreachableBranch = getUnreachableUpdaterHelperBranch(
+            functionNode,
+            updaterFunction,
+            context.scopes,
+          );
+          if (unreachableBranch) exclusions = new Set([...exclusions, unreachableBranch]);
+        }
+      } catch {
+        entryAnalysisFailed = true;
+      }
+    }
+    const previous = entryExclusions.get(functionNode);
+    if (!previous) {
+      entryExclusions.set(functionNode, exclusions);
+      executedFunctions.add(functionNode);
+      pendingFunctions.push(functionNode);
+      return;
+    }
+    const joined = new Set([...previous].filter((root) => exclusions.has(root)));
+    if (joined.size !== previous.size) {
+      entryExclusions.set(functionNode, joined);
+      pendingFunctions.push(functionNode);
+    }
+  };
   while (pendingFunctions.length > 0) {
     const currentFunction = pendingFunctions.pop();
     if (!currentFunction) break;
     const currentFunctionCfg = context.cfg.cfgFor(currentFunction);
     walkOwnFunctionScope(currentFunction, (child: EsTreeNode) => {
-      if (isStaticallyUnreachable(child, currentFunction)) return;
+      if (isStaticallyUnreachable(child, currentFunction, entryExclusions.get(currentFunction)))
+        return;
       if (
         currentFunctionCfg &&
         !nodeIsReachable(child, currentFunctionCfg, reachableBlockIdsByCfg)
@@ -2138,10 +2654,7 @@ const collectExecutedFunctions = (
           const executor = child.arguments?.[0];
           if (executor && !isNodeOfType(executor, "SpreadElement")) {
             const executorFunction = resolveLocalFunction(executor, context);
-            if (executorFunction && !executedFunctions.has(executorFunction)) {
-              executedFunctions.add(executorFunction);
-              pendingFunctions.push(executorFunction);
-            }
+            if (executorFunction) enqueueFunction(executorFunction);
           }
         }
         return;
@@ -2151,10 +2664,7 @@ const collectExecutedFunctions = (
         const updaterArgument = child.arguments?.[0];
         if (!updaterArgument || isNodeOfType(updaterArgument, "SpreadElement")) return;
         const nestedUpdater = resolveLocalFunction(updaterArgument, context);
-        if (nestedUpdater && !executedFunctions.has(nestedUpdater)) {
-          executedFunctions.add(nestedUpdater);
-          pendingFunctions.push(nestedUpdater);
-        }
+        if (nestedUpdater) enqueueFunction(nestedUpdater);
         return;
       }
       const callee = stripParenExpression(child.callee);
@@ -2181,10 +2691,7 @@ const collectExecutedFunctions = (
           if (parameterSymbol) arrayParameterSymbolIds.add(parameterSymbol.id);
         }
       }
-      if (directFunction && !executedFunctions.has(directFunction)) {
-        executedFunctions.add(directFunction);
-        pendingFunctions.push(directFunction);
-      }
+      if (directFunction) enqueueFunction(directFunction, child);
       const arrayReceiver = isNodeOfType(callee, "MemberExpression")
         ? stripParenExpression(callee.object)
         : null;
@@ -2205,10 +2712,7 @@ const collectExecutedFunctions = (
           !isNodeOfType(mapperArgument, "SpreadElement")
         ) {
           const mapperFunction = resolveLocalFunction(mapperArgument, context);
-          if (mapperFunction && !executedFunctions.has(mapperFunction)) {
-            executedFunctions.add(mapperFunction);
-            pendingFunctions.push(mapperFunction);
-          }
+          if (mapperFunction) enqueueFunction(mapperFunction);
         }
       }
       if (
@@ -2229,12 +2733,19 @@ const collectExecutedFunctions = (
       const callbackArgument = child.arguments?.[0];
       if (!callbackArgument || isNodeOfType(callbackArgument, "SpreadElement")) return;
       const callbackFunction = resolveLocalFunction(callbackArgument, context);
-      if (!callbackFunction || executedFunctions.has(callbackFunction)) return;
-      executedFunctions.add(callbackFunction);
-      pendingFunctions.push(callbackFunction);
+      if (callbackFunction) enqueueFunction(callbackFunction);
     });
   }
-  return { arrayParameterSymbolIds, functions: executedFunctions };
+  if (entryAnalysisFailed && allowEntryExclusions) {
+    return collectExecutedFunctions(
+      updaterFunction,
+      updaterParameterIsArray,
+      invocationReferenceNode,
+      context,
+      false,
+    );
+  }
+  return { arrayParameterSymbolIds, functions: executedFunctions, entryExclusions };
 };
 
 export const noSideEffectInStateUpdaterFunction = defineRule({
@@ -2254,6 +2765,12 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
         if (!updaterArgument || isNodeOfType(updaterArgument, "SpreadElement")) return;
         const updaterFunction = resolveLocalFunction(updaterArgument, context);
         if (!updaterFunction) return;
+        const ownedCopyWrite = getOwnedGuardedNestedCopyWrite(updaterFunction, node, context);
+        const ownedCloneWrites = getOwnedStructuredCloneWrites(
+          updaterFunction,
+          node,
+          context.scopes,
+        );
         const updaterParameterIsArray = stateValueIsArray(node, context);
         const executedFunctionAnalysis = collectExecutedFunctions(
           updaterFunction,
@@ -2262,10 +2779,21 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
           context,
         );
         const executedFunctions = executedFunctionAnalysis.functions;
+        const privateReduceWrites = getOwnedReduceAccumulatorWrites(
+          updaterFunction,
+          context.scopes,
+        );
         for (const executedFunction of executedFunctions) {
           const functionCfg = context.cfg.cfgFor(executedFunction);
           walkOwnFunctionScope(executedFunction, (child: EsTreeNode) => {
-            if (isStaticallyUnreachable(child, executedFunction)) return;
+            if (
+              isStaticallyUnreachable(
+                child,
+                executedFunction,
+                executedFunctionAnalysis.entryExclusions.get(executedFunction),
+              )
+            )
+              return;
             if (functionCfg && !nodeIsReachable(child, functionCfg, reachableBlockIdsByCfg)) return;
             const propertyWrite = getExternallyVisiblePropertyWrite(
               child,
@@ -2273,7 +2801,14 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
               executedFunctions,
               context,
             );
-            if (propertyWrite) {
+            if (
+              propertyWrite &&
+              propertyWrite !== ownedCopyWrite &&
+              !privateReduceWrites.has(propertyWrite) &&
+              !ownedCloneWrites?.has(propertyWrite)
+            ) {
+              if (isPrimitiveArraySliceCopyWrite(propertyWrite, updaterFunction, node, context))
+                return;
               if (!reportedSideEffectNodes.has(propertyWrite)) {
                 reportedSideEffectNodes.add(propertyWrite);
                 context.report({ node: propertyWrite, message: MESSAGE });

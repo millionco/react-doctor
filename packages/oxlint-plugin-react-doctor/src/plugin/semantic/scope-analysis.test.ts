@@ -3,6 +3,7 @@ import { analyzeScopes } from "./scope-analysis.js";
 import { attachParentReferences } from "../../test-utils/attach-parent-references.js";
 import { parseFixture } from "../../test-utils/parse-fixture.js";
 import type { EsTreeNode } from "../utils/es-tree-node.js";
+import { forEachChildNode, walkAst } from "../utils/walk-ast.js";
 
 const analyze = (code: string) => {
   const parsed = parseFixture(code);
@@ -68,6 +69,43 @@ const findAllNamedNodes = (root: EsTreeNode, type: string, name?: string): EsTre
 };
 
 describe("scope-analysis", () => {
+  it("preserves reference order and lexical scopes through deeply nested expressions", () => {
+    const referenceNames = Array.from({ length: 4_000 }, (_, referenceIndex) =>
+      referenceIndex % 2 === 0 ? "first" : "second",
+    );
+    const parsed = parseFixture(`
+      const first = 1;
+      function readTotal(first: number, second: number): number {
+        return ${referenceNames.join(" + ")};
+      }
+      const outside = first;
+    `);
+    walkAst(parsed.program, (parentNode) => {
+      forEachChildNode(parentNode, (childNode) => {
+        childNode.parent = parentNode;
+      });
+    });
+    const { rootScope } = analyzeScopes(parsed.program);
+    const functionScope = rootScope.children.find((scope) => scope.kind === "function");
+    expect(
+      functionScope?.references.map((reference) =>
+        reference.identifier.type === "Identifier" ? reference.identifier.name : null,
+      ),
+    ).toEqual(referenceNames);
+    expect(
+      functionScope?.references.every((reference) => {
+        const identifier = reference.identifier;
+        return (
+          identifier.type === "Identifier" &&
+          reference.scope === functionScope &&
+          reference.resolvedSymbol === functionScope.symbolsByName.get(identifier.name)
+        );
+      }),
+    ).toBe(true);
+    expect(rootScope.symbolsByName.get("first")?.references).toHaveLength(1);
+    expect(rootScope.symbolsByName.get("first")?.references[0]?.scope).toBe(rootScope);
+  });
+
   describe("module scope bindings", () => {
     it("binds top-level const", () => {
       const { rootScope } = analyze(`const foo = 1;`);
@@ -226,6 +264,26 @@ describe("scope-analysis", () => {
       expect(catchScope.kind).toBe("catch");
       expect(catchScope.symbolsByName.get("err")?.kind).toBe("catch-clause-parameter");
     });
+
+    it.each([
+      "try {} catch ({value = selected()}) {}",
+      "try {} catch ({[selected()]: value}) {}",
+      "try {} catch ([value = selected()]) {}",
+    ])("resolves catch binding expressions: %s", (statement) => {
+      const analysis = analyze(`const selected = () => {}; ${statement}`);
+      const selected = analysis.rootScope.symbolsByName.get("selected");
+      expect(selected?.references).toHaveLength(1);
+      expect(selected?.references[0]?.scope.kind).toBe("catch");
+    });
+
+    it("resolves catch defaults against catch bindings before outer bindings", () => {
+      const analysis = analyze(`const selected = () => {};
+        try {} catch ({selected = fallback, value = selected()}) {}`);
+      const catchClause = findFirstNamedNode(analysis.program, "CatchClause")!;
+      const catchScope = analysis.scopeFor(catchClause);
+      expect(analysis.rootScope.symbolsByName.get("selected")?.references).toEqual([]);
+      expect(catchScope.symbolsByName.get("selected")?.references).toHaveLength(1);
+    });
   });
 
   describe("reference resolution", () => {
@@ -281,6 +339,210 @@ describe("scope-analysis", () => {
       const insideFn = refs.find((node) => node.parent?.type === "ReturnStatement")!;
       const symbol = analysis.symbolFor(insideFn);
       expect(symbol?.kind).toBe("parameter");
+    });
+  });
+
+  describe("parameter expression environments", () => {
+    it.each([
+      "function named(value = named) { var named; return value; }",
+      "function named(value = named) { return named; }",
+      "function named() { return named; }",
+    ])("resolves declaration self references to the outer mutable binding: %s", (functionCode) => {
+      const analysis = analyze(`${functionCode} named = () => "replacement";`);
+      const declarationSymbol = analysis.rootScope.symbolsByName.get("named")!;
+      const declarationScope = analysis.ownScopeFor(declarationSymbol.declarationNode)!;
+      const reads = declarationSymbol.references.filter((reference) => reference.flag === "read");
+
+      expect(reads.length).toBeGreaterThan(0);
+      expect(declarationSymbol.references.some((reference) => reference.flag === "write")).toBe(
+        true,
+      );
+      expect(declarationScope.symbolsByName.get("named")).toBeUndefined();
+      expect(analysis.symbolFor(declarationSymbol.bindingIdentifier)?.id).toBe(
+        declarationSymbol.id,
+      );
+      for (const reference of reads) {
+        expect(analysis.symbolFor(reference.identifier)?.id).toBe(declarationSymbol.id);
+      }
+    });
+
+    it("preserves parameter shadowing of a declaration name in defaults and the body", () => {
+      const analysis = analyze(`
+        function named(named, capture = () => named) { return named; }
+        named = () => "replacement";
+      `);
+      const declarationSymbol = analysis.rootScope.symbolsByName.get("named")!;
+      const parameterSymbol = analysis
+        .ownScopeFor(declarationSymbol.declarationNode)!
+        .symbolsByName.get("named")!;
+      const shadowedReferences = findAllNamedNodes(analysis.program, "Identifier", "named").filter(
+        (identifier) =>
+          identifier.parent?.type === "ReturnStatement" ||
+          identifier.parent?.type === "ArrowFunctionExpression",
+      );
+
+      expect(parameterSymbol.kind).toBe("parameter");
+      for (const reference of shadowedReferences) {
+        expect(analysis.symbolFor(reference)?.id).toBe(parameterSymbol.id);
+      }
+    });
+
+    it.each([
+      "function change(unused = NativeObject.assign) { var NativeObject; }",
+      "function change(unused = NativeObject.assign) { function NativeObject() {} }",
+      "function change(unused = NativeObject.assign) { let NativeObject; }",
+      "function change(unused = NativeObject.assign) { class NativeObject {} }",
+      "function change(unused = () => NativeObject.assign) { var NativeObject; }",
+      "function change(unused = function (inner = NativeObject.assign) { var NativeObject; }) { var NativeObject; }",
+      "function change({ value = NativeObject.assign }) { var NativeObject; }",
+      "function change([value = NativeObject.assign]) { var NativeObject; }",
+      "function change({ [NativeObject.assign]: value }) { var NativeObject; }",
+      "const change = (unused = NativeObject.assign) => { var NativeObject; };",
+      "const change = function (unused = NativeObject.assign) { var NativeObject; };",
+      "const change = { method(unused = NativeObject.assign) { var NativeObject; } };",
+      "class Change { method(unused = NativeObject.assign) { var NativeObject; } }",
+      "function change(unused = NativeObject.assign) { { var NativeObject; } }",
+      "function change(unused = NativeObject.assign) { try {} catch (error) { var NativeObject; } }",
+    ])("resolves the outer alias before body declarations: %s", (functionCode) => {
+      const analysis = analyze(`const NativeObject = Object; ${functionCode}`);
+      const aliasReference = findAllNamedNodes(analysis.program, "Identifier", "NativeObject").find(
+        (identifier) => identifier.parent?.type === "MemberExpression",
+      )!;
+
+      expect(analysis.symbolFor(aliasReference)?.id).toBe(
+        analysis.rootScope.symbolsByName.get("NativeObject")?.id,
+      );
+    });
+
+    it.each(["Object", "Array", "globalThis"])(
+      "preserves global references in defaults despite body var %s",
+      (globalName) => {
+        const analysis = analyze(
+          `function change(unused = ${globalName}.property) { var ${globalName}; }`,
+        );
+        const globalReference = findAllNamedNodes(analysis.program, "Identifier", globalName).find(
+          (identifier) => identifier.parent?.type === "MemberExpression",
+        )!;
+
+        expect(analysis.isGlobalReference(globalReference)).toBe(true);
+      },
+    );
+
+    it("keeps parameter closures on the parameter binding when a body var copies its name", () => {
+      const analysis = analyze(`
+        function change(value = "parameter", capture = () => value) {
+          var value = "body";
+          return value;
+        }
+      `);
+      const references = findAllNamedNodes(analysis.program, "Identifier", "value");
+      const parameterReference = references.find(
+        (identifier) => identifier.parent?.type === "ArrowFunctionExpression",
+      )!;
+      const bodyReference = references.find(
+        (identifier) => identifier.parent?.type === "ReturnStatement",
+      )!;
+      const parameterSymbol = analysis.symbolFor(parameterReference)!;
+      const bodySymbol = analysis.symbolFor(bodyReference)!;
+
+      expect(parameterSymbol.kind).toBe("parameter");
+      expect(bodySymbol.kind).toBe("var");
+      expect(bodySymbol.id).not.toBe(parameterSymbol.id);
+      expect(bodySymbol.scope.parent?.id).toBe(parameterSymbol.scope.id);
+    });
+
+    it("does not fabricate a parameter initializer for a copied body var", () => {
+      const analysis = analyze(`function change(value = Object) { var value; return value; }`);
+      const bodyReference = findAllNamedNodes(analysis.program, "Identifier", "value").find(
+        (identifier) => identifier.parent?.type === "ReturnStatement",
+      )!;
+
+      expect(analysis.symbolFor(bodyReference)?.initializer).toBeNull();
+      expect(analysis.symbolFor(bodyReference)?.kind).toBe("var");
+    });
+
+    it.each(["value", "...value", "{ value }", "[value]"])(
+      "preserves a shared parameter and body scope without expressions: %s",
+      (parameterPattern) => {
+        const analysis = analyze(
+          `function change(${parameterPattern}) { var value; return value; }`,
+        );
+        const functionNode = findFirstNamedNode(analysis.program, "FunctionDeclaration")!;
+        const bodyReference = findAllNamedNodes(analysis.program, "Identifier", "value").find(
+          (identifier) => identifier.parent?.type === "ReturnStatement",
+        )!;
+        const functionScope = analysis.ownScopeFor(functionNode)!;
+
+        expect(analysis.scopeFor(bodyReference).id).toBe(functionScope.id);
+        expect(functionScope.children).toHaveLength(0);
+      },
+    );
+
+    it("preserves named function-expression self references in defaults", () => {
+      const analysis = analyze(
+        `const change = function self(value = self) { var self; return self; };`,
+      );
+      const functionNode = findFirstNamedNode(analysis.program, "FunctionExpression")!;
+      const selfReferences = findAllNamedNodes(analysis.program, "Identifier", "self");
+      const defaultReference = selfReferences.find(
+        (identifier) => identifier.parent?.type === "AssignmentPattern",
+      )!;
+      const bodyReference = selfReferences.find(
+        (identifier) => identifier.parent?.type === "ReturnStatement",
+      )!;
+
+      expect(analysis.symbolFor(defaultReference)?.kind).toBe("function");
+      expect(analysis.symbolFor(defaultReference)?.scope.id).toBe(
+        analysis.ownScopeFor(functionNode)?.id,
+      );
+      expect(analysis.symbolFor(bodyReference)?.kind).toBe("var");
+    });
+
+    it("keeps all parameter bindings visible to defaults and body references", () => {
+      const analysis = analyze(`function change(value = later, later = value) { return value; }`);
+      const functionNode = findFirstNamedNode(analysis.program, "FunctionDeclaration")!;
+      const parameterScope = analysis.ownScopeFor(functionNode)!;
+      for (const name of ["value", "later"]) {
+        const references = findAllNamedNodes(analysis.program, "Identifier", name).filter(
+          (identifier) => analysis.referenceFor(identifier),
+        );
+        for (const reference of references) {
+          expect(analysis.symbolFor(reference)?.id).toBe(
+            parameterScope.symbolsByName.get(name)?.id,
+          );
+          expect(analysis.symbolFor(reference)?.kind).toBe("parameter");
+        }
+      }
+    });
+
+    it("resolves an enclosing catch binding before body var declarations", () => {
+      const analysis = analyze(`
+        try {} catch (NativeObject) {
+          function change(value = NativeObject.assign) { var NativeObject; }
+        }
+      `);
+      const aliasReference = findAllNamedNodes(analysis.program, "Identifier", "NativeObject").find(
+        (identifier) => identifier.parent?.type === "MemberExpression",
+      )!;
+
+      expect(analysis.symbolFor(aliasReference)?.kind).toBe("catch-clause-parameter");
+    });
+
+    it("preserves shadowing inside a function created by a parameter expression", () => {
+      const analysis = analyze(`
+        const NativeObject = Object;
+        function change(value = () => { var NativeObject; return NativeObject; }) {
+          var NativeObject;
+        }
+      `);
+      const nestedReference = findAllNamedNodes(
+        analysis.program,
+        "Identifier",
+        "NativeObject",
+      ).find((identifier) => identifier.parent?.type === "ReturnStatement")!;
+
+      expect(analysis.symbolFor(nestedReference)?.kind).toBe("var");
+      expect(analysis.symbolFor(nestedReference)?.scope.kind).toBe("arrow-function");
     });
   });
 
@@ -404,5 +666,176 @@ describe("scope-analysis", () => {
       const inJsx = ids[0]!;
       expect(analysis.symbolFor(inJsx)?.kind).toBe("const");
     });
+  });
+});
+
+describe("parameter expression environments", () => {
+  it.each([
+    "const selected = 2;",
+    "let selected = 2;",
+    "var selected = 2;",
+    "function selected() {}",
+    "class selected {}",
+  ])("keeps body declarations out of parameter defaults: %s", (declaration) => {
+    const analysis = analyze(`
+      const selected = 1;
+      function example(value = selected) {
+        ${declaration}
+        return selected;
+      }
+    `);
+    const references = findAllNamedNodes(analysis.program, "Identifier", "selected").filter(
+      (identifier) => analysis.referenceFor(identifier) !== null,
+    );
+    expect(references).toHaveLength(2);
+    expect(analysis.symbolFor(references[0]!)?.scope).toBe(analysis.rootScope);
+    expect(analysis.symbolFor(references[1]!)?.scope.kind).toBe("function-body");
+  });
+
+  it.each([
+    "value = selected",
+    "{ value = selected }",
+    "[value = selected]",
+    "{ nested: [value = selected] }",
+    "{ [selected]: value }",
+    "value = () => selected",
+    "{ [(() => selected)()]: value }",
+  ])("resolves parameter expressions and their closures outside the body: %s", (parameter) => {
+    const analysis = analyze(`
+      const selected = "outside";
+      function example(${parameter}) {
+        const selected = "inside";
+        return selected;
+      }
+    `);
+    const references = findAllNamedNodes(analysis.program, "Identifier", "selected").filter(
+      (identifier) => analysis.referenceFor(identifier) !== null,
+    );
+    expect(references).toHaveLength(2);
+    expect(analysis.symbolFor(references[0]!)?.scope).toBe(analysis.rootScope);
+    expect(analysis.symbolFor(references[1]!)?.scope.kind).toBe("function-body");
+  });
+
+  it("preserves earlier parameter bindings and function scope ownership", () => {
+    const analysis = analyze(`
+      function example(selected, value = selected) {
+        return selected + value;
+      }
+    `);
+    const functionNode = findFirstNamedNode(analysis.program, "FunctionDeclaration")!;
+    const functionScope = analysis.ownScopeFor(functionNode)!;
+    const body = findFirstNamedNode(functionNode, "BlockStatement")!;
+    expect(analysis.scopeFor(functionNode)).toBe(analysis.rootScope);
+    expect(functionScope.kind).toBe("function");
+    expect(functionScope.node).toBe(functionNode);
+    expect(analysis.ownScopeFor(body)?.kind).toBe("function-body");
+    expect(analysis.ownScopeFor(body)?.parent).toBe(functionScope);
+    for (const reference of findAllNamedNodes(functionNode, "Identifier", "selected")) {
+      expect(analysis.symbolFor(reference)).toBe(functionScope.symbolsByName.get("selected"));
+    }
+    expect(functionScope.symbolsByName.get("selected")?.kind).toBe("parameter");
+  });
+
+  it("keeps body var hoisting separate from parameter bindings", () => {
+    const analysis = analyze(`
+      function example(selected, value = selected) {
+        consume(selected);
+        if (value) { var selected = 2; }
+        return selected;
+      }
+    `);
+    const functionNode = findFirstNamedNode(analysis.program, "FunctionDeclaration")!;
+    const functionScope = analysis.ownScopeFor(functionNode)!;
+    const references = findAllNamedNodes(functionNode, "Identifier", "selected").filter(
+      (identifier) => analysis.referenceFor(identifier) !== null,
+    );
+    expect(analysis.symbolFor(references[0]!)).toBe(functionScope.symbolsByName.get("selected"));
+    const bodySymbol = analysis.symbolFor(references[1]!);
+    expect(bodySymbol?.kind).toBe("var");
+    expect(bodySymbol?.scope.kind).toBe("function-body");
+    expect(analysis.symbolFor(references[2]!)).toBe(bodySymbol);
+  });
+
+  it("keeps named function expression self bindings visible in defaults", () => {
+    const analysis = analyze(`
+      const example = function self(value = self) {
+        const self = 1;
+        return self;
+      };
+    `);
+    const functionNode = findFirstNamedNode(analysis.program, "FunctionExpression")!;
+    const references = findAllNamedNodes(functionNode, "Identifier", "self").filter(
+      (identifier) => analysis.referenceFor(identifier) !== null,
+    );
+    expect(analysis.symbolFor(references[0]!)?.declarationNode).toBe(functionNode);
+    expect(analysis.symbolFor(references[0]!)?.scope).toBe(analysis.ownScopeFor(functionNode));
+    expect(analysis.symbolFor(references[1]!)?.kind).toBe("const");
+  });
+
+  it("preserves a single scope for parameters without expressions", () => {
+    const analysis = analyze(
+      `function example(selected, { value }) { var local = value; return selected; }`,
+    );
+    const functionNode = findFirstNamedNode(analysis.program, "FunctionDeclaration")!;
+    const functionScope = analysis.ownScopeFor(functionNode)!;
+    const body = findFirstNamedNode(functionNode, "BlockStatement")!;
+    expect(analysis.ownScopeFor(body)).toBeNull();
+    expect(analysis.scopeFor(body)).toBe(functionScope);
+    expect(functionScope.symbolsByName.get("selected")?.kind).toBe("parameter");
+    expect(functionScope.symbolsByName.get("local")?.kind).toBe("var");
+  });
+});
+
+describe("runtime enum bodies and constructor parameter properties", () => {
+  it("records outer references in enum initializers", () => {
+    const analysis = analyze(`const selected=()=>0; enum Choice { Value=selected() }`);
+    const selected = analysis.rootScope.symbolsByName.get("selected");
+    expect(selected?.references).toHaveLength(1);
+    expect(selected?.references[0]?.scope.kind).toBe("ts-enum");
+  });
+
+  it.each(["Panel", '"Panel"'])("binds the %s enum member before sibling references", (member) => {
+    const analysis = analyze(`const Panel=()=>0; enum Choice { ${member}=1, Next=Panel }`);
+    const declaration = findFirstNamedNode(analysis.program, "TSEnumDeclaration")!;
+    const enumScope = analysis.scopeFor(declaration);
+    expect(analysis.rootScope.symbolsByName.get("Panel")?.references).toEqual([]);
+    expect(enumScope.symbolsByName.get("Panel")?.kind).toBe("ts-enum");
+    expect(enumScope.symbolsByName.get("Panel")?.references).toHaveLength(1);
+  });
+
+  it("binds a parameter property and records its outer default expression", () => {
+    const analysis = analyze(
+      `const selected=()=>0; class Choice {constructor(public value=selected()){}}`,
+    );
+    const constructor = findFirstNamedNode(analysis.program, "FunctionExpression")!;
+    const parameterScope = analysis.ownScopeFor(constructor);
+    expect(parameterScope?.symbolsByName.get("value")?.kind).toBe("parameter");
+    expect(analysis.rootScope.symbolsByName.get("selected")?.references).toHaveLength(1);
+    expect(analysis.rootScope.symbolsByName.get("selected")?.references[0]?.scope).toBe(
+      parameterScope,
+    );
+  });
+
+  it("resolves constructor body references to the parameter property instead of an outer name", () => {
+    const analysis = analyze(
+      `const Panel=()=>0; class Choice {constructor(public Panel=()=>0){Panel()}}`,
+    );
+    const constructor = findFirstNamedNode(analysis.program, "FunctionExpression")!;
+    const parameterScope = analysis.ownScopeFor(constructor);
+    expect(analysis.rootScope.symbolsByName.get("Panel")?.references).toEqual([]);
+    expect(parameterScope?.symbolsByName.get("Panel")?.kind).toBe("parameter");
+    expect(parameterScope?.symbolsByName.get("Panel")?.references).toHaveLength(1);
+  });
+
+  it("keeps parameter-property decorators in the enclosing scope and defaults in the function", () => {
+    const analysis = analyze(
+      `const selected=()=>0; class Choice {constructor(@selected() public value=selected()){}}`,
+    );
+    const selected = analysis.rootScope.symbolsByName.get("selected");
+    expect(selected?.references).toHaveLength(2);
+    expect(selected?.references.map((reference) => reference.scope.kind).sort()).toEqual([
+      "class",
+      "function",
+    ]);
   });
 });

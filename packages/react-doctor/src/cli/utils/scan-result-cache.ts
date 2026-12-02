@@ -1,15 +1,33 @@
+import {
+  createServiceHookClosureSnapshot,
+  isCurrentServiceHookClosureSnapshot,
+} from "./service-hook-closure-snapshot.js";
+import {
+  createCrossFileClosureSnapshot,
+  isCurrentCrossFileClosureSnapshot,
+} from "./cross-file-closure-snapshot.js";
 import crypto from "node:crypto";
+import { isCurrentReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import {
   atomicWriteJson,
+  canonicalizeUserRuleKey,
   computeConfigFingerprint,
+  detectUserLintConfigPaths,
   hashFileContents,
   resolveLintBatchOrdering,
   resolveReactDoctorCacheDir,
 } from "@react-doctor/core";
 import type { ReactDoctorConfig } from "@react-doctor/core";
+import {
+  hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
+  mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
+  resetManifestCaches,
+} from "oxlint-plugin-react-doctor/core";
 import {
   HEAD_SHA_GIT_ARGUMENTS,
   REPOSITORY_ROOT_GIT_ARGUMENTS,
@@ -22,16 +40,26 @@ import {
   WORKTREE_STATUS_GIT_ARGUMENTS,
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
+import { canContainJsx, isCurrentJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
+import { canUseWorkspaceIndependentScanCache } from "./can-use-workspace-independent-scan-cache.js";
+import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
+import { resolveMirroredLoadingProviderStamp } from "./resolve-mirrored-loading-provider-stamp.js";
 import { decodeCachedScanPayload, type CachedScanPayload } from "./scan-result-cache-payload.js";
+import { shouldBypassNamedViteScanResultCache } from "./should-bypass-named-vite-scan-result-cache.js";
 import type { ResolvedInspectOptions } from "../../inspect-options.js";
 
 export { shouldStoreScanPayload } from "./scan-result-cache-payload.js";
 export type { CachedScanPayload } from "./scan-result-cache-payload.js";
 
+const BASELINE_PROVIDER_CLOSURE_VERSION = 2;
+
 interface PersistedScanResultCacheEntry {
   readonly key: string;
   readonly createdAtMs: number;
+  readonly mirroredLoadingProviderStamp?: string;
+  readonly reactProviderFingerprint: string;
+  readonly reactProviderDirectories: ReadonlyArray<string>;
   readonly payload: CachedScanPayload;
 }
 
@@ -47,6 +75,7 @@ interface ScanResultCache {
 
 interface ScanResultCacheKeyInput {
   readonly projectDirectory: string;
+  readonly baselineHasExternalJsxRuntimeConfig?: boolean;
   readonly version: string;
   readonly nodeBinaryPath: string | null;
   readonly options: ResolvedInspectOptions;
@@ -365,13 +394,27 @@ const readPersistedCache = (cacheFilePath: string): PersistedScanResultCache => 
       if (
         !isRecord(entry) ||
         typeof entry.key !== "string" ||
-        typeof entry.createdAtMs !== "number"
+        typeof entry.createdAtMs !== "number" ||
+        typeof entry.reactProviderFingerprint !== "string" ||
+        !Array.isArray(entry.reactProviderDirectories) ||
+        !entry.reactProviderDirectories.every(
+          (directory: unknown) => typeof directory === "string" && path.isAbsolute(directory),
+        ) ||
+        (entry.mirroredLoadingProviderStamp !== undefined &&
+          typeof entry.mirroredLoadingProviderStamp !== "string")
       ) {
         continue;
       }
       const payload = decodeCachedScanPayload(entry.payload);
       if (payload === null) continue;
-      entries.push({ key: entry.key, createdAtMs: entry.createdAtMs, payload });
+      entries.push({
+        key: entry.key,
+        createdAtMs: entry.createdAtMs,
+        mirroredLoadingProviderStamp: entry.mirroredLoadingProviderStamp,
+        reactProviderFingerprint: entry.reactProviderFingerprint,
+        reactProviderDirectories: entry.reactProviderDirectories,
+        payload,
+      });
     }
     return { version: SCAN_RESULT_CACHE_SCHEMA_VERSION, entries };
   } catch {
@@ -433,10 +476,101 @@ export const resolveScanResultToolchainFingerprint = (
   return fingerprints;
 };
 
+const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean => {
+  if (!input.options.lint) return false;
+  const overrides = Object.entries(input.userConfig?.rules ?? {}).filter(
+    ([ruleKey]) => canonicalizeUserRuleKey(ruleKey) === "react-doctor/no-array-index-as-key",
+  );
+  if (overrides.length > 0 && overrides.every(([, override]) => override === "off")) return false;
+  try {
+    const hasConfig = [
+      "vite.config.js",
+      "vite.config.mjs",
+      "vite.config.ts",
+      "vite.config.cjs",
+      "vite.config.mts",
+      "vite.config.cts",
+    ].some((name) =>
+      Boolean(fs.lstatSync(path.join(input.projectDirectory, name), { throwIfNoEntry: false })),
+    );
+    if (!hasConfig) return false;
+    const manifestFile = path.join(input.projectDirectory, "package.json");
+    const manifestInfo = fs.lstatSync(manifestFile, { throwIfNoEntry: false });
+    if (!manifestInfo) return false;
+    if (!manifestInfo.isFile()) return true;
+    const manifest: unknown = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+    if (!isRecord(manifest) || manifest.private !== true || !isRecord(manifest.scripts))
+      return false;
+    const build = manifest.scripts.build;
+    return (
+      typeof build === "string" &&
+      /^[ \t]*(?:tsc[ \t]*&&[ \t]*)?vite[ \t]+build[ \t]*$/u.test(build)
+    );
+  } catch {
+    return true;
+  }
+};
+
+const mayUseElectronRendererJsxProof = (input: ScanResultCacheKeyInput): boolean => {
+  if (
+    !input.options.lint ||
+    !fs.existsSync(path.join(input.projectDirectory, "electron.vite.config.mjs"))
+  ) {
+    return false;
+  }
+  if (
+    Object.entries(input.userConfig?.rules ?? {}).some(
+      ([ruleKey, override]) =>
+        override !== "off" &&
+        canonicalizeUserRuleKey(ruleKey) === "react-doctor/react-in-jsx-scope",
+    ) ||
+    (input.options.includeTagDefaults && input.options.includedTags.size > 0)
+  ) {
+    return true;
+  }
+  return (
+    input.options.adoptExistingLintConfig &&
+    !input.options.customRulesOnly &&
+    detectUserLintConfigPaths(input.projectDirectory).length > 0
+  );
+};
+
 export const buildScanResultCacheKey = async (
   input: ScanResultCacheKeyInput,
 ): Promise<string | null> => {
-  if (isCacheGloballyDisabled() || input.options.baselineReport) return null;
+  if (
+    isCacheGloballyDisabled() ||
+    input.options.baselineReport ||
+    input.options.jsxRuntimeConfigRoot ||
+    mayUseStandaloneViteIndexProof(input) ||
+    input.options.reactStateProviderScope ||
+    mayUseElectronRendererJsxProof(input)
+  )
+    return null;
+  if (!canUseWorkspaceIndependentScanCache(input.projectDirectory)) return null;
+  const workspaceRoot = path.resolve(input.projectDirectory, "../..");
+  if (
+    input.options.lint &&
+    path.basename(path.dirname(input.projectDirectory)) === "packages" &&
+    /^[\w-]+$/u.test(path.basename(input.projectDirectory)) &&
+    fs.existsSync(path.join(input.projectDirectory, "vite.config.mts")) &&
+    fs.existsSync(path.join(workspaceRoot, "node_modules", "hotkeys-js", "package.json"))
+  ) {
+    return null;
+  }
+  if (input.options.lint && fs.existsSync(path.join(input.projectDirectory, "tsup.config.ts")))
+    return null;
+  if (shouldBypassNamedViteScanResultCache(input.projectDirectory, input.options.lint)) return null;
+  if (
+    input.options.lint &&
+    fs.existsSync(path.join(input.projectDirectory, "node_modules", "vite")) &&
+    fs.existsSync(path.join(input.projectDirectory, "jest.config.cjs")) &&
+    ["vite.config.js", "vite.config.ts", "vite.config.mjs", "vite.config.mts"].some((filename) =>
+      fs.existsSync(path.join(input.projectDirectory, filename)),
+    )
+  ) {
+    return null;
+  }
   const isTrustworthyPromise = isGitIdentityTrustworthy(input.projectDirectory);
   const repositoryIdentityPromise = resolveRepositoryCacheIdentity(
     input.projectDirectory,
@@ -489,6 +623,10 @@ export const buildScanResultCacheKey = async (
       // lookup at the same commit.
       lintBatchOrdering: resolveLintBatchOrdering(),
       baselineRef: input.options.baseline?.ref,
+      baselineHasExternalJsxRuntimeConfig: input.baselineHasExternalJsxRuntimeConfig,
+      baselineProviderClosureVersion: input.options.baseline
+        ? BASELINE_PROVIDER_CLOSURE_VERSION
+        : undefined,
       // `null` (not a `lines` scope) and an omitted field hash identically, so a
       // non-lines lookup matches a non-lines store; only real ranges shift the key.
       changedLineRanges: input.options.changedLineRanges ?? undefined,
@@ -510,7 +648,46 @@ export const buildScanResultCacheKey = async (
   return cacheKeyJson === null ? null : hashString(cacheKeyJson);
 };
 
-export const createScanResultCache = (projectDirectory: string): ScanResultCache => {
+const collectReactProviderDirectories = (
+  payload: CachedScanPayload,
+): ReadonlyArray<string> | null => {
+  const directories = new Set<string>();
+  try {
+    for (const source of payload.analyzedFiles ?? payload.scannedFilePaths) {
+      if (!/\.[cm]?[jt]sx?$/iu.test(source)) continue;
+      const filename = path.resolve(payload.directory, source);
+      if (fs.statSync(filename).size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
+      const sourceText = fs.readFileSync(filename, "utf8");
+      if (mayUseConciseObserverCleanup(sourceText) || mayUseGuardedRefCallback(sourceText)) {
+        directories.add(path.dirname(filename));
+      }
+    }
+    return [...directories].sort();
+  } catch {
+    return null;
+  }
+};
+
+const computeReactProviderFingerprint = (directories: ReadonlyArray<string>): string => {
+  if (directories.length) resetManifestCaches();
+  return hashString(
+    JSON.stringify(
+      directories.map((directory) => {
+        const filename = path.join(directory, "probe.tsx");
+        return [
+          directory,
+          hasConfiguredReactJsxOverride(filename),
+          hasConfiguredReactHookOverride(filename),
+        ];
+      }),
+    ),
+  );
+};
+
+export const createScanResultCache = (
+  projectDirectory: string,
+  validateLoadingProviders = false,
+): ScanResultCache => {
   const cacheFilePath = resolveCacheFilePath(projectDirectory);
   const persistedCache = readPersistedCache(cacheFilePath);
   const entries = new Map<string, PersistedScanResultCacheEntry>();
@@ -533,8 +710,9 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
 
   return {
     lookup: (key) => {
-      const payload = entries.get(key)?.payload;
-      if (payload === undefined) return null;
+      const entry = entries.get(key);
+      if (!entry) return null;
+      const { payload, mirroredLoadingProviderStamp } = entry;
       // Replay guard, independent of the key: a served payload must describe
       // THIS project — same directory identity and same manifest content as
       // when it was stored — so a keying bug degrades to a miss, never to
@@ -542,13 +720,84 @@ export const createScanResultCache = (projectDirectory: string): ScanResultCache
       const describesThisProject =
         resolveProjectIdentity(payload.directory) === resolveProjectIdentity(projectDirectory) &&
         (payload.manifestContentHash ?? null) === resolveManifestContentHash(projectDirectory);
-      return describesThisProject ? payload : null;
+      if (!describesThisProject) return null;
+      if (
+        (validateLoadingProviders || mirroredLoadingProviderStamp !== undefined) &&
+        (mirroredLoadingProviderStamp === undefined ||
+          resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles) !==
+            mirroredLoadingProviderStamp)
+      ) {
+        return null;
+      }
+      if (
+        computeReactProviderFingerprint(entry.reactProviderDirectories) !==
+        entry.reactProviderFingerprint
+      ) {
+        return null;
+      }
+      if (
+        !payload.reactStateProviderSnapshot ||
+        !isCurrentReactStateProviderSnapshot(payload.reactStateProviderSnapshot) ||
+        !payload.crossFileClosureSnapshot ||
+        !isCurrentCrossFileClosureSnapshot(payload.crossFileClosureSnapshot) ||
+        !payload.jsxRuntimeConfigSnapshot ||
+        !isCurrentJsxRuntimeConfigSnapshot(payload.jsxRuntimeConfigSnapshot) ||
+        !payload.serviceHookClosureSnapshot ||
+        !isCurrentServiceHookClosureSnapshot(payload.serviceHookClosureSnapshot)
+      ) {
+        return null;
+      }
+      return payload;
     },
     store: (key, payload) => {
+      if (
+        hasUnfingerprintableStencilLintInput(
+          projectDirectory,
+          payload.analyzedFiles ?? payload.scannedFilePaths,
+        )
+      ) {
+        return;
+      }
+      const mirroredLoadingProviderStamp = validateLoadingProviders
+        ? resolveMirroredLoadingProviderStamp(projectDirectory, payload.analyzedFiles, {
+            checkImportedHostYield: true,
+          })
+        : undefined;
+      if (mirroredLoadingProviderStamp === null) return;
+      const reactProviderDirectories = collectReactProviderDirectories(payload);
+      if (reactProviderDirectories === null) return;
+      // Never reconstruct the compiler decision after analysis. An ignored
+      // config may have changed since the lint worker received its settings.
+      const jsxRuntimeConfigSnapshot = payload.jsxRuntimeConfigSnapshot;
+      if (
+        jsxRuntimeConfigSnapshot === undefined &&
+        (payload.analyzedFiles ?? payload.scannedFilePaths).some(canContainJsx)
+      )
+        return;
+      const serviceHookClosureSnapshot = createServiceHookClosureSnapshot(
+        projectDirectory,
+        payload.analyzedFiles ?? payload.scannedFilePaths,
+      );
+      if (serviceHookClosureSnapshot === null) return;
+      const crossFileClosureSnapshot = createCrossFileClosureSnapshot(
+        projectDirectory,
+        payload.analyzedFiles ?? payload.scannedFilePaths,
+      );
+      if (crossFileClosureSnapshot === null) return;
       entries.set(key, {
         key,
         createdAtMs: Date.now(),
-        payload: { ...payload, manifestContentHash: resolveManifestContentHash(projectDirectory) },
+        mirroredLoadingProviderStamp,
+        reactProviderDirectories,
+        reactProviderFingerprint: computeReactProviderFingerprint(reactProviderDirectories),
+        payload: {
+          ...payload,
+          manifestContentHash: resolveManifestContentHash(projectDirectory),
+          jsxRuntimeConfigSnapshot: jsxRuntimeConfigSnapshot ?? [],
+          serviceHookClosureSnapshot,
+          crossFileClosureSnapshot,
+          reactStateProviderSnapshot: payload.reactStateProviderSnapshot ?? [],
+        },
       });
       persist();
     },

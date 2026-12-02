@@ -1,3 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  getSelectedJsxConfigExtendsPaths,
+  JSX_RUNTIME_CONFIG_FILENAMES,
+} from "oxlint-plugin-react-doctor/core";
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
@@ -12,6 +19,8 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 import {
   DEFAULT_BRANCH_CANDIDATES,
   GITHUB_VIEWER_PERMISSION_TIMEOUT_MS,
+  GIT_LS_FILES_MAX_BUFFER_BYTES,
+  GIT_SHOW_MAX_BUFFER_BYTES,
   SPAWN_ARGS_MAX_LENGTH_CHARS,
   SPAWN_ARGS_MAX_LENGTH_CHARS_DARWIN,
   SPAWN_ARGS_MAX_LENGTH_CHARS_POSIX,
@@ -22,8 +31,9 @@ import {
   GitInvocationFailed,
   ReactDoctorError,
 } from "../errors.js";
+import { JSX_ONLY_RUNTIME_CONFIG_FILENAMES } from "../runners/oxlint/constants.js";
 import { parseChangedLineRanges } from "../parse-changed-line-ranges.js";
-import { isDirectory } from "../project-info/fs-utils.js";
+import { isDirectory, isFile } from "../project-info/fs-utils.js";
 import type { ChangedFileLineRanges } from "../types/index.js";
 export type { GitBaselineDiffPlan, GitDiffSelection } from "../types/git.js";
 import type {
@@ -144,6 +154,53 @@ const parseGithubViewerPermission = (stdout: string): string | null => {
 const splitNullSeparated = (value: string): ReadonlyArray<string> =>
   value.split("\0").filter((entry) => entry.length > 0);
 
+export interface SnapshotConfigContents {
+  readonly configs: ReadonlyMap<string, string | null>;
+  readonly headOnlyRuntimeConfigs?: ReadonlyMap<string, string>;
+  readonly jsxCompilerConfigs?: ReadonlyMap<string, string | null | undefined>;
+  readonly hasUnverifiedJsxConfigAncestor?: boolean;
+}
+
+const PROJECT_RUNTIME_CONFIG_FILENAMES = new Set(
+  [...JSX_RUNTIME_CONFIG_FILENAMES].filter((filename) => filename !== "package.json"),
+);
+
+const parseSnapshotConfigBlobs = (
+  stdout: string,
+  requestedPaths: ReadonlySet<string>,
+  isIndex: boolean,
+): ReadonlyMap<string, string | null> | null => {
+  const blobs = new Map<string, string | null>();
+  for (const entry of splitNullSeparated(stdout)) {
+    const separator = entry.indexOf("\t");
+    if (separator < 0) return null;
+    const configPath = entry.slice(separator + 1);
+    if (!requestedPaths.has(configPath)) {
+      let parentPath = path.posix.dirname(configPath);
+      while (parentPath !== ".") {
+        if (requestedPaths.has(parentPath)) blobs.set(parentPath, null);
+        parentPath = path.posix.dirname(parentPath);
+      }
+      continue;
+    }
+    const [mode, second, third] = entry.slice(0, separator).split(" ");
+    const objectId = isIndex ? second : third;
+    const isRegularFile = mode === "100644" || mode === "100755";
+    const isSelectedBlob = isIndex ? third === "0" : second === "blob";
+    blobs.set(
+      configPath,
+      isRegularFile &&
+        isSelectedBlob &&
+        !blobs.has(configPath) &&
+        objectId &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(objectId)
+        ? objectId
+        : null,
+    );
+  }
+  return blobs;
+};
+
 const parseBaselineDiffPlan = (value: string): GitBaselineDiffPlan | null => {
   const entries = splitNullSeparated(value);
   const renamedFiles: Record<string, string> = {};
@@ -240,14 +297,14 @@ export class Git extends Context.Service<
       input: GitDiffSelectionInput,
     ) => Effect.Effect<GitDiffSelection | null, ReactDoctorError>;
     /**
-     * Side-aware paths between `ref` and the worktree. Rename and copy
-     * detection is disabled so path identity never depends on Git heuristics:
-     * a rename is represented as one base deletion plus one head addition.
+     * Side-aware paths between `ref` and the worktree, including detected renames.
+     * Untracked rename detection only considers explicitly selected paths.
      * Returns `null` for unmerged or otherwise unsupported diff states.
      */
     readonly baselineDiffPlan: (input: {
       readonly directory: string;
       readonly ref: string;
+      readonly untrackedRenamePaths?: ReadonlyArray<string>;
     }) => Effect.Effect<GitBaselineDiffPlan | null, ReactDoctorError>;
     /**
      * Files staged for commit (null-separated, `--diff-filter=ACMR`);
@@ -256,6 +313,19 @@ export class Git extends Context.Service<
     readonly stagedFilePaths: (
       directory: string,
     ) => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
+    /** Paths present in the index, or in the selected commit when a ref is given. */
+    readonly snapshotFilePaths: (
+      directory: string,
+      ref?: string,
+    ) => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
+    /** Selected config bytes, with explicit unknowns for unreadable entries. */
+    readonly snapshotConfigContents: (input: {
+      readonly directory: string;
+      readonly paths: ReadonlySet<string>;
+      readonly ref?: string;
+      readonly checkedAncestorConfigNames?: ReadonlyArray<string>;
+      readonly jsxCompilerPaths?: ReadonlySet<string>;
+    }) => Effect.Effect<SnapshotConfigContents | null, ReactDoctorError>;
     /** `git show :<path>` contents; `null` when the file isn't in the index. */
     readonly showStagedContent: (
       directory: string,
@@ -430,11 +500,176 @@ export class Git extends Context.Service<
         );
       };
 
+      const listSnapshotConfigBlobs = (
+        directory: string,
+        requestedPaths: ReadonlySet<string>,
+        ref?: string,
+      ) => {
+        const args =
+          ref === undefined
+            ? ["ls-files", "--stage", "-z", "--"]
+            : ["ls-tree", "-r", "-t", "-z", "--full-tree", ref, "--"];
+        for (const filename of requestedPaths) args.push(":(literal)" + filename);
+        if (args.join(" ").length > resolveSpawnArgsLengthCap()) return Effect.succeed(null);
+        return runCommand({
+          command: "git",
+          args,
+          directory,
+          maxStdoutBytes: GIT_LS_FILES_MAX_BUFFER_BYTES,
+        }).pipe(
+          Effect.map((result) =>
+            result.status === 0
+              ? parseSnapshotConfigBlobs(result.stdout, requestedPaths, ref === undefined)
+              : null,
+          ),
+        );
+      };
+
+      const readSnapshotConfigBlob = (directory: string, objectId: string | null) =>
+        objectId === null
+          ? Effect.succeed(null)
+          : runCommand({
+              command: "git",
+              args: ["cat-file", "blob", objectId],
+              directory,
+              maxStdoutBytes: GIT_SHOW_MAX_BUFFER_BYTES,
+            }).pipe(
+              Effect.map((result) => (result.status === 0 ? result.stdout : null)),
+              Effect.orElseSucceed(() => null),
+            );
+
+      const readSelectedJsxCompilerConfigs = (input: {
+        repositoryRoot: string;
+        selectedRoot: string;
+        initialPaths: ReadonlyArray<string>;
+        selectedRef: string | undefined;
+        blobs: ReadonlyMap<string, string | null>;
+        baseContents: ReadonlyMap<string, string | null>;
+        prefix: string;
+      }) =>
+        Effect.gen(function* () {
+          const configs = new Map<string, string | null | undefined>();
+          const requestedBlobs = new Map<string, string | null | undefined>();
+          let pending = new Set(input.initialPaths);
+          const initialCount = pending.size;
+          for (let depth = 0; pending.size > 0; depth++) {
+            if (depth > 12 || requestedBlobs.size + pending.size > initialCount + 128)
+              return undefined;
+            const blobs =
+              depth === 0
+                ? input.blobs
+                : yield* listSnapshotConfigBlobs(input.repositoryRoot, pending, input.selectedRef);
+            if (blobs === null) return undefined;
+            const nextPaths = new Set<string>();
+            for (const filename of pending) {
+              const objectId = blobs.get(filename);
+              requestedBlobs.set(filename, objectId);
+              const relativeName = filename.slice(input.prefix.length);
+              const source =
+                objectId === undefined
+                  ? undefined
+                  : depth === 0
+                    ? (input.baseContents.get(relativeName) ?? null)
+                    : yield* readSnapshotConfigBlob(input.repositoryRoot, objectId);
+              configs.set(relativeName, source);
+              if (typeof source !== "string") continue;
+              const configPath = path.resolve(input.repositoryRoot, filename);
+              for (const parentPath of getSelectedJsxConfigExtendsPaths(configPath, source)) {
+                const relative = path.relative(input.selectedRoot, parentPath);
+                if (
+                  relative === "" ||
+                  relative === ".." ||
+                  relative.startsWith(`..${path.sep}`) ||
+                  path.isAbsolute(relative)
+                )
+                  continue;
+                const repoPath = input.prefix + relative.split(path.sep).join("/");
+                if (!requestedBlobs.has(repoPath) && !pending.has(repoPath))
+                  nextPaths.add(repoPath);
+              }
+            }
+            pending = nextPaths;
+          }
+          if (input.selectedRef === undefined) {
+            const selectedPaths = new Set(requestedBlobs.keys());
+            const finalIndex = yield* listSnapshotConfigBlobs(input.repositoryRoot, selectedPaths);
+            if (
+              finalIndex === null ||
+              [...requestedBlobs].some(
+                ([filename, objectId]) => finalIndex.get(filename) !== objectId,
+              )
+            )
+              return undefined;
+          }
+          return configs;
+        });
+
       const runGit = (
         directory: string,
         args: ReadonlyArray<string>,
       ): Effect.Effect<GitInvocationResult, ReactDoctorError> =>
         runCommand({ command: "git", args, directory });
+
+      const findUntrackedRenames = (
+        directory: string,
+        diffArgs: ReadonlyArray<string>,
+        plan: GitBaselineDiffPlan,
+        untrackedFiles: ReadonlyArray<string>,
+      ): Effect.Effect<Record<string, string>, ReactDoctorError> => {
+        const headFiles = new Set(plan.headFiles);
+        const deletedFiles = new Set(
+          plan.baseFiles.filter(
+            (filePath) => !headFiles.has(filePath) && plan.renamedFiles?.[filePath] === undefined,
+          ),
+        );
+        if (deletedFiles.size === 0 || untrackedFiles.length === 0) return Effect.succeed({});
+        return Effect.acquireUseRelease(
+          Effect.try(() => fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-index-"))),
+          (temporaryDirectory) =>
+            Effect.gen(function* () {
+              const indexPath = yield* runGit(directory, [
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "index",
+              ]);
+              if (indexPath.status !== 0) return {};
+              const indexFile = path.join(temporaryDirectory, "index");
+              const pathspecFile = path.join(temporaryDirectory, "untracked");
+              yield* Effect.try(() => {
+                fs.copyFileSync(indexPath.stdout.trim(), indexFile);
+                fs.writeFileSync(pathspecFile, untrackedFiles.join("\0"));
+              });
+              const env = { GIT_INDEX_FILE: indexFile };
+              const intentToAdd = yield* runCommand({
+                command: "git",
+                args: [
+                  "-c",
+                  "core.splitIndex=false",
+                  "--literal-pathspecs",
+                  "add",
+                  "--intent-to-add",
+                  `--pathspec-from-file=${pathspecFile}`,
+                  "--pathspec-file-nul",
+                ],
+                directory,
+                env,
+              });
+              if (intentToAdd.status !== 0) return {};
+              const result = yield* runCommand({ command: "git", args: diffArgs, directory, env });
+              if (result.status !== 0) return {};
+              const untrackedFileSet = new Set(untrackedFiles);
+              return Object.fromEntries(
+                Object.entries(parseBaselineDiffPlan(result.stdout)?.renamedFiles ?? {}).filter(
+                  ([basePath, headPath]) =>
+                    deletedFiles.has(basePath) && untrackedFileSet.has(headPath),
+                ),
+              );
+            }),
+          (temporaryDirectory) =>
+            Effect.sync(() => fs.rmSync(temporaryDirectory, { recursive: true, force: true })),
+        ).pipe(Effect.catch(() => Effect.succeed({})));
+      };
 
       const listUntrackedFilePaths = (
         directory: string,
@@ -694,7 +929,7 @@ export class Git extends Context.Service<
               "--relative",
             ]);
             if (unmerged.status !== 0 || unmerged.stdout.length > 0) return null;
-            const result = yield* runGit(input.directory, [
+            const diffArgs = [
               "diff",
               "--no-ext-diff",
               "--no-textconv",
@@ -703,7 +938,8 @@ export class Git extends Context.Service<
               "--name-status",
               "--relative",
               input.ref,
-            ]);
+            ];
+            const result = yield* runGit(input.directory, diffArgs);
             if (result.status !== 0) return null;
             const plan = parseBaselineDiffPlan(result.stdout);
             if (plan === null) return null;
@@ -714,11 +950,20 @@ export class Git extends Context.Service<
               "-z",
             ]);
             if (untracked.status !== 0) return null;
+            const untrackedFiles = splitNullSeparated(untracked.stdout);
+            const untrackedRenamePaths = new Set(input.untrackedRenamePaths);
+            const untrackedRenamedFiles = yield* findUntrackedRenames(
+              input.directory,
+              diffArgs,
+              plan,
+              untrackedFiles.filter((filePath) => untrackedRenamePaths.has(filePath)),
+            );
+            const renamedFiles = { ...plan.renamedFiles, ...untrackedRenamedFiles };
             return {
-              ...plan,
+              ...(Object.keys(renamedFiles).length > 0 ? { renamedFiles } : {}),
               baseFiles: plan.baseFiles,
               headFiles: plan.headFiles,
-              untrackedFiles: splitNullSeparated(untracked.stdout),
+              untrackedFiles,
             } satisfies GitBaselineDiffPlan;
           }).pipe(
             Effect.catch(() => Effect.succeed(null)),
@@ -860,6 +1105,146 @@ export class Git extends Context.Service<
               return splitNullSeparated(result.stdout);
             }),
           ),
+        snapshotFilePaths: (directory, ref) => {
+          if (ref !== undefined && !isSafeGitRevision(ref)) return Effect.succeed(null);
+          const args =
+            ref === undefined
+              ? ["ls-files", "--cached", "-z"]
+              : ["ls-tree", "-r", "-z", "--name-only", ref];
+          return runGit(directory, args).pipe(
+            Effect.map((result) =>
+              result.status === 0 ? splitNullSeparated(result.stdout) : null,
+            ),
+            Effect.withSpan("Git.snapshotFilePaths"),
+          );
+        },
+        snapshotConfigContents: ({
+          directory,
+          paths,
+          ref,
+          checkedAncestorConfigNames = [],
+          jsxCompilerPaths,
+        }) =>
+          Effect.gen(function* () {
+            if (ref !== undefined && !isSafeGitRevision(ref)) return null;
+            if (paths.size === 0) return { configs: new Map() };
+            const prefixResult = yield* runGit(directory, ["rev-parse", "--show-prefix"]);
+            const repositoryRoot = yield* runGit(directory, ["rev-parse", "--show-toplevel"]);
+            if (prefixResult.status !== 0 || repositoryRoot.status !== 0) return null;
+            const prefix = prefixResult.stdout.replace(/\r?\n$/, "");
+            const rootDirectory = repositoryRoot.stdout.replace(/\r?\n$/, "");
+            if (!path.isAbsolute(rootDirectory)) return null;
+            const repositoryPaths = new Set([...paths].map((name) => prefix + name));
+            const ancestorPaths = new Set<string>();
+            let relativeDirectory = prefix.replace(/\/$/, "") || ".";
+            while (relativeDirectory !== ".") {
+              relativeDirectory = path.posix.dirname(relativeDirectory);
+              for (const name of checkedAncestorConfigNames) {
+                const ancestorConfig = path.posix.join(relativeDirectory, name);
+                repositoryPaths.add(ancestorConfig);
+                ancestorPaths.add(ancestorConfig);
+              }
+            }
+            // The whole relative compiler chain must come from the same tree.
+            const selectedRef =
+              ref === undefined
+                ? undefined
+                : yield* runGit(rootDirectory, ["rev-parse", "--verify", `${ref}^{commit}`]).pipe(
+                    Effect.map((result) => (result.status === 0 ? result.stdout.trim() : "")),
+                  );
+            if (selectedRef === "") return null;
+            const blobs = yield* listSnapshotConfigBlobs(
+              rootDirectory,
+              repositoryPaths,
+              selectedRef,
+            );
+            if (blobs === null) return null;
+            const content = new Map<string, string | null>();
+            let hasUnverifiedJsxConfigAncestor = false;
+            for (const [filename, objectId] of blobs) {
+              const selected = yield* readSnapshotConfigBlob(rootDirectory, objectId);
+              if (!ancestorPaths.has(filename)) {
+                content.set(filename.slice(prefix.length), selected);
+                continue;
+              }
+              // Resolver files inherited from outside the selected project cannot be
+              // projected. The live ancestor observation is sound only for matching Git bytes.
+              const original = path.resolve(rootDirectory, filename);
+              try {
+                const info = fs.lstatSync(original, { throwIfNoEntry: false });
+                if (
+                  selected === null ||
+                  !info?.isFile() ||
+                  info.size !== Buffer.byteLength(selected) ||
+                  fs.readFileSync(original, "utf8") !== selected
+                ) {
+                  if (!JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(filename)))
+                    return null;
+                  hasUnverifiedJsxConfigAncestor = true;
+                }
+              } catch {
+                if (!JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(filename)))
+                  return null;
+                hasUnverifiedJsxConfigAncestor = true;
+              }
+            }
+            const jsxCompilerConfigs = jsxCompilerPaths
+              ? yield* readSelectedJsxCompilerConfigs({
+                  repositoryRoot: rootDirectory,
+                  selectedRoot: path.resolve(rootDirectory, prefix),
+                  initialPaths: [...jsxCompilerPaths].map((name) => prefix + name),
+                  selectedRef,
+                  blobs,
+                  baseContents: content,
+                  prefix,
+                }).pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+            const selectedResult = {
+              configs: content,
+              jsxCompilerConfigs,
+              hasUnverifiedJsxConfigAncestor,
+            };
+            if (ref === undefined) return selectedResult;
+
+            // A matching regular tracked HEAD blob establishes that this live
+            // resolver file was added after the selected base.
+            const possibleHeadOnly = new Set(
+              [...repositoryPaths].filter(
+                (filename) =>
+                  !blobs.has(filename) &&
+                  PROJECT_RUNTIME_CONFIG_FILENAMES.has(path.posix.basename(filename)) &&
+                  isFile(path.resolve(rootDirectory, filename)),
+              ),
+            );
+            if (possibleHeadOnly.size === 0) return selectedResult;
+
+            const knownHead = yield* listSnapshotConfigBlobs(
+              rootDirectory,
+              possibleHeadOnly,
+              "HEAD",
+            ).pipe(Effect.orElseSucceed(() => null));
+            const headOnlyRuntimeConfigs = new Map<string, string>();
+            for (const [filename, objectId] of knownHead ?? []) {
+              const head = yield* readSnapshotConfigBlob(rootDirectory, objectId);
+              if (head === null) continue;
+              const original = path.resolve(rootDirectory, filename);
+              try {
+                const stat = fs.lstatSync(original, { throwIfNoEntry: false });
+                if (
+                  stat?.isFile() &&
+                  stat.size === Buffer.byteLength(head) &&
+                  fs.realpathSync.native(original) ===
+                    path.resolve(fs.realpathSync.native(rootDirectory), filename) &&
+                  fs.readFileSync(original, "utf8") === head
+                ) {
+                  headOnlyRuntimeConfigs.set(original, head);
+                }
+              } catch {
+                // A changed, missing, or symlinked file proves no omission.
+              }
+            }
+            return { ...selectedResult, headOnlyRuntimeConfigs };
+          }).pipe(Effect.withSpan("Git.snapshotConfigContents")),
         showStagedContent: (directory, relativePath, options) =>
           runCommand({
             command: "git",
@@ -998,6 +1383,9 @@ export class Git extends Context.Service<
         baselineDiffPlan: () => Effect.succeed(snapshot.baselineDiffPlan ?? null),
         diffSelection: () => Effect.succeed(snapshot.diffSelection ?? null),
         stagedFilePaths: () => Effect.succeed(snapshot.stagedFiles ?? []),
+        snapshotFilePaths: (_directory, ref) =>
+          Effect.succeed(ref === undefined ? [...(snapshot.stagedContent?.keys() ?? [])] : null),
+        snapshotConfigContents: () => Effect.succeed(null),
         showStagedContent: (_directory, relativePath) =>
           Effect.succeed(snapshot.stagedContent?.get(relativePath) ?? null),
         showRefContent: ({ ref, relativePath }) =>

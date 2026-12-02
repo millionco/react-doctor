@@ -21,6 +21,15 @@ export interface PackageManifest {
   module?: unknown;
   exports?: unknown;
   workspaces?: unknown;
+  browser?: unknown;
+  alias?: unknown;
+  jest?: unknown;
+  vitest?: unknown;
+  babel?: unknown;
+  overrides?: unknown;
+  resolutions?: unknown;
+  pnpm?: unknown;
+  engines?: Record<string, unknown>;
   private?: unknown;
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;
@@ -28,12 +37,17 @@ export interface PackageManifest {
   optionalDependencies?: Record<string, unknown>;
   scripts?: Record<string, unknown>;
   source?: unknown;
+  type?: unknown;
   version?: unknown;
   // Metro's resolution key — libraries that ship an RN-only entry
   // point declare this field at the manifest root (string path) so
   // Metro picks it over `main` / `module`. Treated as a strong
   // RN-only signal for the owning package.
   "react-native"?: unknown;
+}
+
+interface ReadPackageManifestOptions {
+  readonly fresh?: boolean;
 }
 
 // The lookup is read-only: we walk the directory tree from the file's
@@ -62,7 +76,10 @@ export const resetManifestCaches = (): void => {
 // module's reset into their own.
 export const getManifestCacheGeneration = (): number => manifestCacheGeneration;
 
-export const findNearestPackageDirectory = (filename: string): string | null => {
+export const findNearestPackageDirectory = (
+  filename: string,
+  { fresh = false }: ReadPackageManifestOptions = {},
+): string | null => {
   if (!filename) return null;
 
   const containingDirectory = path.dirname(filename);
@@ -73,7 +90,9 @@ export const findNearestPackageDirectory = (filename: string): string | null => 
   // candidate list is derivable from the filename and the memoized stop
   // directory without touching the filesystem
   // (see cross-file-probe-recorder.ts).
-  const fromCache = cachedPackageDirectoryByContainingDirectory.get(containingDirectory);
+  const fromCache = fresh
+    ? undefined
+    : cachedPackageDirectoryByContainingDirectory.get(containingDirectory);
   if (fromCache !== undefined) {
     if (isProbeRecorderActive()) {
       let probedDirectory = containingDirectory;
@@ -100,12 +119,14 @@ export const findNearestPackageDirectory = (filename: string): string | null => 
       hasPackageJson = false;
     }
     if (hasPackageJson) {
-      cachedPackageDirectoryByContainingDirectory.set(containingDirectory, currentDirectory);
+      if (!fresh) {
+        cachedPackageDirectoryByContainingDirectory.set(containingDirectory, currentDirectory);
+      }
       return currentDirectory;
     }
     const parentDirectory = path.dirname(currentDirectory);
     if (parentDirectory === currentDirectory) {
-      cachedPackageDirectoryByContainingDirectory.set(containingDirectory, null);
+      if (!fresh) cachedPackageDirectoryByContainingDirectory.set(containingDirectory, null);
       return null;
     }
     currentDirectory = parentDirectory;
@@ -115,14 +136,20 @@ export const findNearestPackageDirectory = (filename: string): string | null => 
 // Parses the nearest `package.json` above `filename`. Returns `null` when no
 // package directory exists or the manifest is unreadable / unparseable — no
 // consumer distinguishes the two.
-export const readNearestPackageManifest = (filename: string): PackageManifest | null => {
-  const packageDirectory = findNearestPackageDirectory(filename);
+export const readNearestPackageManifest = (
+  filename: string,
+  options?: ReadPackageManifestOptions,
+): PackageManifest | null => {
+  const packageDirectory = findNearestPackageDirectory(filename, options);
   if (!packageDirectory) return null;
-  return readPackageManifest(packageDirectory);
+  return readPackageManifest(packageDirectory, options);
 };
 
-export const readPackageManifest = (packageDirectory: string): PackageManifest | null => {
-  const cached = cachedManifestByPackageDirectory.get(packageDirectory);
+export const readPackageManifest = (
+  packageDirectory: string,
+  { fresh = false }: ReadPackageManifestOptions = {},
+): PackageManifest | null => {
+  const cached = fresh ? undefined : cachedManifestByPackageDirectory.get(packageDirectory);
   if (cached !== undefined && !isProbeRecorderActive()) return cached;
 
   const packageJsonPath = path.join(packageDirectory, "package.json");
@@ -135,13 +162,13 @@ export const readPackageManifest = (packageDirectory: string): PackageManifest |
 
   let manifest: PackageManifest | null = null;
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8").trimStart());
     if (typeof parsed === "object" && parsed !== null) {
       manifest = parsed as PackageManifest;
     }
   } catch {
     manifest = null;
   }
-  cachedManifestByPackageDirectory.set(packageDirectory, manifest);
+  if (!fresh) cachedManifestByPackageDirectory.set(packageDirectory, manifest);
   return manifest;
 };

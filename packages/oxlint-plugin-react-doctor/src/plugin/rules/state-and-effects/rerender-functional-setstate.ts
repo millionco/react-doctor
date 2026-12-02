@@ -1,9 +1,17 @@
+import { LOOP_TYPES } from "../../constants/js.js";
+import { areNodesOnExclusiveConditionalBranches } from "../../utils/are-nodes-on-exclusive-conditional-branches.js";
+import { isJsxAttributeOnIntrinsicHtmlElement } from "../../utils/is-on-intrinsic-html-element.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { isSetterCall } from "../../utils/is-setter-call.js";
 import { isUseStateSetterInScope } from "../../utils/is-use-state-setter-in-scope.js";
+import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { isReadonlyRenderInput } from "../../utils/is-readonly-render-input.js";
+import { resolveReactUseStatePair } from "../../utils/resolve-react-use-state-pair.js";
+import { hasOnlyExclusiveConstantSetterSiblings } from "../../utils/has-only-exclusive-constant-setter-siblings.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 
@@ -119,37 +127,82 @@ const isInsideDeferredCallback = (node: EsTreeNode): boolean => {
   return false;
 };
 
-const isFunctionLikeNode = (node: EsTreeNode): boolean =>
-  isNodeOfType(node, "ArrowFunctionExpression") ||
-  isNodeOfType(node, "FunctionExpression") ||
-  isNodeOfType(node, "FunctionDeclaration");
+const isInlineIntrinsicClickHandler = (handler: EsTreeNode): boolean => {
+  if (!isNodeOfType(handler, "ArrowFunctionExpression") || handler.async) return false;
+  const expression = handler.parent;
+  const attribute = expression?.parent;
+  return (
+    isNodeOfType(expression, "JSXExpressionContainer") &&
+    isNodeOfType(attribute, "JSXAttribute") &&
+    isNodeOfType(attribute.name, "JSXIdentifier") &&
+    attribute.name.name === "onClick" &&
+    isJsxAttributeOnIntrinsicHtmlElement(attribute)
+  );
+};
 
-// A single synchronous `setX(x - 1)` per handler invocation cannot lose its
-// own update — React renders between discrete events, so the next call reads
-// fresh state. The sync lost-update hazard needs the same stale value feeding
-// TWO updates before a render, whose static signal is a second call to the
-// same setter reachable in the same enclosing function.
-const hasMultipleSetterCallsInEnclosingFunction = (
+const isRepeatedWithinHandler = (call: EsTreeNode, handler: EsTreeNode): boolean => {
+  let ancestor = call.parent;
+  while (ancestor && ancestor !== handler) {
+    if (LOOP_TYPES.some((loopType) => loopType === ancestor?.type)) return true;
+    ancestor = ancestor.parent;
+  }
+  return false;
+};
+
+// A synchronous click handler can use a fresh state snapshot for a single
+// update. Two setters on alternative branches are one update per click,
+// unless a loop can revisit either call before React renders.
+const hasAnotherSetterCallOnSamePath = (
   setterCallNode: EsTreeNodeOfType<"CallExpression">,
   setterName: string,
+  context: RuleContext,
 ): boolean => {
-  let enclosingFunction: EsTreeNode | null | undefined = setterCallNode.parent;
-  while (enclosingFunction && !isFunctionLikeNode(enclosingFunction)) {
-    enclosingFunction = enclosingFunction.parent;
-  }
+  const setterBinding = context.scopes.symbolFor(setterCallNode.callee);
+  const enclosingFunction = findEnclosingFunction(setterCallNode);
   if (!enclosingFunction) return false;
+  const canProveExclusiveCalls =
+    isInlineIntrinsicClickHandler(enclosingFunction) &&
+    !isRepeatedWithinHandler(setterCallNode, enclosingFunction);
 
-  let setterCallCount = 0;
-  walkAst(enclosingFunction, (child: EsTreeNode) => {
+  let hasAnotherCall = false;
+  walkAst(enclosingFunction, (child) => {
+    if (hasAnotherCall) return false;
     if (
-      isNodeOfType(child, "CallExpression") &&
-      isNodeOfType(child.callee, "Identifier") &&
-      child.callee.name === setterName
+      child === setterCallNode ||
+      !isNodeOfType(child, "CallExpression") ||
+      !isNodeOfType(child.callee, "Identifier") ||
+      child.callee.name !== setterName
     ) {
-      setterCallCount += 1;
+      return;
     }
+    if (
+      canProveExclusiveCalls &&
+      areNodesOnExclusiveConditionalBranches(setterCallNode, child, enclosingFunction) &&
+      !isRepeatedWithinHandler(child, enclosingFunction)
+    ) {
+      return;
+    }
+    const otherSetterBinding = context.scopes.symbolFor(child.callee);
+    if (
+      setterBinding?.kind === "const" &&
+      otherSetterBinding?.kind === "const" &&
+      setterBinding !== otherSetterBinding
+    ) {
+      const pair = resolveReactUseStatePair(setterCallNode.callee, context.scopes);
+      const otherPair = resolveReactUseStatePair(child.callee, context.scopes);
+      if (
+        pair?.setterSymbol === setterBinding &&
+        otherPair?.setterSymbol === otherSetterBinding &&
+        isDirectNamedReactHookCall(pair.declarator.init, "useState", context.scopes) &&
+        isDirectNamedReactHookCall(otherPair.declarator.init, "useState", context.scopes)
+      ) {
+        return;
+      }
+    }
+    hasAnotherCall = true;
+    return false;
   });
-  return setterCallCount >= 2;
+  return hasAnotherCall;
 };
 
 export const rerenderFunctionalSetstate = defineRule({
@@ -170,6 +223,21 @@ export const rerenderFunctionalSetstate = defineRule({
       const calleeName = node.callee.name;
       const argument = node.arguments[0];
       const expectedStateName = deriveStateVariableName(calleeName);
+      const statePair = resolveReactUseStatePair(node.callee, context.scopes);
+      const stateSymbol = statePair?.stateSymbol;
+      const renderFunction = statePair ? findEnclosingFunction(statePair.declarator) : null;
+      const matchesExpectedStateBinding = (operand: EsTreeNode | null | undefined): boolean => {
+        if (!isNodeOfType(operand, "Identifier") || operand.name !== expectedStateName)
+          return false;
+        const operandSymbol = context.scopes.symbolFor(operand);
+        return (
+          !stateSymbol ||
+          !operandSymbol ||
+          operandSymbol.id === stateSymbol.id ||
+          !renderFunction ||
+          !isReadonlyRenderInput(operandSymbol, renderFunction, context.scopes)
+        );
+      };
 
       // The arithmetic / update shapes are hazardous when the closure runs
       // past later renders (deferred execution) or when one stale value can
@@ -179,7 +247,8 @@ export const rerenderFunctionalSetstate = defineRule({
       // an update.
       const canSyncArithmeticGoStale = (): boolean =>
         isInsideDeferredCallback(node) ||
-        hasMultipleSetterCallsInEnclosingFunction(node, calleeName);
+        (hasAnotherSetterCallOnSamePath(node, calleeName, context) &&
+          !hasOnlyExclusiveConstantSetterSiblings(node, context.scopes));
 
       if (
         isNodeOfType(argument, "BinaryExpression") &&
@@ -187,12 +256,9 @@ export const rerenderFunctionalSetstate = defineRule({
         expectedStateName &&
         canSyncArithmeticGoStale()
       ) {
-        const matchesExpected = (operand: EsTreeNode | undefined): boolean =>
-          isNodeOfType(operand, "Identifier") && operand.name === expectedStateName;
-
-        const stateIdentifier = matchesExpected(argument.left)
+        const stateIdentifier = matchesExpectedStateBinding(argument.left)
           ? argument.left
-          : matchesExpected(argument.right)
+          : matchesExpectedStateBinding(argument.right)
             ? argument.right
             : null;
 
@@ -209,7 +275,7 @@ export const rerenderFunctionalSetstate = defineRule({
         isNodeOfType(argument, "UpdateExpression") &&
         (argument.operator === "++" || argument.operator === "--") &&
         isNodeOfType(argument.argument, "Identifier") &&
-        argument.argument.name === expectedStateName &&
+        matchesExpectedStateBinding(argument.argument) &&
         canSyncArithmeticGoStale()
       ) {
         const display = argument.prefix
@@ -247,9 +313,7 @@ export const rerenderFunctionalSetstate = defineRule({
       if (expectedStateName && isNodeOfType(argument, "ArrayExpression")) {
         const spreadsState = (argument.elements ?? []).some(
           (element: EsTreeNode | null) =>
-            isNodeOfType(element, "SpreadElement") &&
-            isNodeOfType(element.argument, "Identifier") &&
-            element.argument.name === expectedStateName,
+            isNodeOfType(element, "SpreadElement") && matchesExpectedStateBinding(element.argument),
         );
         if (spreadsState) {
           context.report({
@@ -264,8 +328,7 @@ export const rerenderFunctionalSetstate = defineRule({
         const spreadsState = (argument.properties ?? []).some(
           (property: EsTreeNode | null) =>
             isNodeOfType(property, "SpreadElement") &&
-            isNodeOfType(property.argument, "Identifier") &&
-            property.argument.name === expectedStateName,
+            matchesExpectedStateBinding(property.argument),
         );
         if (spreadsState) {
           context.report({

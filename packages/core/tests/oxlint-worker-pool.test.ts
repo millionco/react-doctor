@@ -33,7 +33,7 @@ process.on("message", (job) => {
     fs.writeSync(1, JSON.stringify({
       paths: ["src/dep.ts"],
       existenceAnswers: ["file"],
-      traces: job.files.map((file) => ({ file, content: [0], existence: [0], ruleIds: job.ruleIds })),
+      traces: job.files.map((file) => ({ file, content: [0], existence: [0], directory: [0], realpath: [], ruleIds: job.ruleIds })),
     }));
     writeLine(1, MARKER + ":" + job.id + ":ok");
     writeLine(2, MARKER + ":" + job.id + ":end");
@@ -380,7 +380,7 @@ describe("createOxlintWorkerPool", () => {
       workerScriptPath,
       oxlintPackageDirectory: temporaryDirectory,
       pluginPath: null,
-      environment: { ...process.env },
+      environment: { ...process.env, FAKE_WORKER_VARIANT: "prespawn-only" },
     });
     prespawnOxlintWorkers(spec, 1);
     const pool = createPool();

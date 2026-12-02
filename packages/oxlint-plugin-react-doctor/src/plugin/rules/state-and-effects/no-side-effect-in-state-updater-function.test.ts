@@ -1853,6 +1853,160 @@ describe("conditional fresh updater containers", () => {
   });
 });
 
+describe("private structured clones in state updaters", () => {
+  const render = (update: string, setup = "", initial = "{ panel: { enabled: false } }") => `
+    import { useState } from "react";
+    export function View({ expose, supplied, field }) {
+      const [state, setState] = useState(${initial});
+      ${setup}
+      function toggle() {
+        setState((previous) => {
+          ${update}
+        });
+      }
+      return <button onClick={toggle}>{String(state.panel.enabled)}</button>;
+    }
+  `;
+
+  it.each([
+    "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+    "const next = structuredClone({ panel: { enabled: false } }); next.panel.enabled = true; return next;",
+    "const next = structuredClone(previous); next['panel'].enabled = true; next.panel['enabled'] = false; return next;",
+  ])("accepts scalar writes to an owned closed record: %s", (update) => {
+    const result = runRule(noSideEffectInStateUpdaterFunction, render(update));
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    ["const next = { ...previous }; next.panel.enabled = true; return next;", "", undefined],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "supplied",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "{ get panel() { return supplied.panel; } }",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "{ panel: { enabled: false }, ...supplied }",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "",
+      "{ panel: { enabled: /preview/ } }",
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "expose(state.panel);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "state.panel = supplied.panel;",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "setState(supplied);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "const structuredClone = (value) => value;",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "globalThis.structuredClone = (value) => value;",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "[globalThis.structuredClone] = [supplied.clone];",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "[structuredClone] = [supplied.clone];",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "eval(supplied.setup);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "const builtinIterator = Array.prototype[Symbol.iterator]; expose(builtinIterator);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.enabled = true; return next;",
+      "expose((() => {}).constructor);",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous, supplied); next.panel.enabled = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel.missing = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next[field].enabled = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); expose(next); next.panel.enabled = true; return next;",
+      "",
+      undefined,
+    ],
+    [
+      "const next = structuredClone(previous); next.panel = supplied.panel; next.panel.enabled = true; return next;",
+      "",
+      undefined,
+    ],
+  ])("keeps the write visible when clone ownership is unproven: %s", (update, setup, initial) => {
+    const source = render(update, setup, initial);
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    const write = update.match(/next(?:\.panel|\[field\])\.(?:enabled|missing) = true/)?.[0];
+    expect(write).toBeDefined();
+    const offset = source.lastIndexOf(write ?? "");
+    const prefix = source.slice(0, offset).split("\n");
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        line: prefix.length,
+        column: prefix.at(-1)?.length,
+        nodeType: "AssignmentExpression",
+      }),
+    );
+  });
+
+  it.each([
+    'import "./compatibility.js";',
+    'import { type Compatibility } from "./compatibility.js";',
+    'export { type Compatibility } from "./compatibility.js";',
+    'import CompatReact from "react";',
+  ])("keeps the write visible with a possible runtime dependency: %s", (dependency) => {
+    const source =
+      dependency +
+      render("const next = structuredClone(previous); next.panel.enabled = true; return next;");
+    const result = runRule(noSideEffectInStateUpdaterFunction, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
 describe("copy-on-write updater containers", () => {
   it.each([
     ["next === previous.entries", "", "", 0],
@@ -1900,5 +2054,335 @@ describe("copy-on-write updater containers", () => {
     );
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics.length).toBeGreaterThan(0);
+  });
+});
+
+interface SelectionUpdaterOptions {
+  origin?: string;
+  key?: string;
+  declaration?: string;
+  guard?: string;
+  clone?: string;
+  afterWrite?: string;
+  write?: string;
+}
+
+describe("copy-on-write from an immutable seed", () => {
+  const makeSelectionUpdater = (options: SelectionUpdaterOptions = {}) => `
+    import { useState } from "react";
+
+    function Selection({ enabled, requestedKey, isEditable, retain }) {
+      const [, setSelection] = useState({ records: {} });
+      setSelection((previous) => {
+        ${options.origin ?? "const origin = previous.records || {};"}
+        const key = ${options.key ?? '"selected"'};
+        ${options.declaration ?? "let draft = origin;"}
+        for (const shouldSelect of enabled) {
+          if (!shouldSelect) continue;
+          if (${options.guard ?? "draft === origin"}) draft = { ${options.clone ?? "...draft, selected: false"} };
+          ${options.write ?? "draft[key] = true;"}
+          ${options.afterWrite ?? ""}
+        }
+        return { records: draft };
+      });
+    }
+  `;
+
+  it("allows a private write to a data property created by the guarded copy", () => {
+    const result = runRule(noSideEffectInStateUpdaterFunction, makeSelectionUpdater());
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("tracks the original alias in the spread and reports an independent original write", () => {
+    const originalWrite = "origin[key] = false;";
+    const source = makeSelectionUpdater({
+      guard: "origin === draft",
+      clone: "...origin, selected: false",
+      afterWrite: originalWrite,
+    });
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.line)).toEqual([
+      source.split("\n").findIndex((line) => line.includes(originalWrite)) + 1,
+    ]);
+  });
+
+  it("keeps the warning for a TypeScript namespace field outside the updater", () => {
+    const target = "draft[externalKey] = true;";
+    const source =
+      makeSelectionUpdater({ write: target }).replace(
+        "function Selection(",
+        'namespace SelectionFields { export const externalKey = "selected"; export function Selection(',
+      ) + "}";
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.line)).toContain(
+      source.split("\n").findIndex((line) => line.includes(target)) + 1,
+    );
+  });
+
+  it.each<[string, SelectionUpdaterOptions]>([
+    ["an opaque key", { key: "requestedKey" }],
+    ["a mutable original binding", { origin: "let origin = previous.records || {};" }],
+    [
+      "a seed that can compare unequal to itself",
+      { origin: "const origin = previous.records ?? {};" },
+    ],
+    ["a destructured draft", { declaration: "let { draft } = origin;" }],
+    ["a guard that can skip the copy", { guard: "draft === origin && isEditable" }],
+    ["a property supplied only by the spread", { clone: "...draft" }],
+    ["an own accessor", { clone: "...draft, set selected(value) { retain(value); }" }],
+    [
+      "a later unknown property",
+      { clone: "...draft, selected: false, set [requestedKey](value) { retain(value); }" },
+    ],
+    ["a copy that escapes to a caller", { afterWrite: "retain(draft);" }],
+    ["a draft captured by a callback", { afterWrite: "retain(() => draft);" }],
+    [
+      "a borrowed child",
+      { clone: "...draft, selected: origin.selected", write: "draft[key].active = true;" },
+    ],
+  ])("keeps the warning for %s", (_description, options) => {
+    const source = makeSelectionUpdater(options);
+    const target = options.write ?? "draft[key] = true;";
+    const result = runRule(noSideEffectInStateUpdaterFunction, source, { includeLocations: true });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.line)).toContain(
+      source.split("\n").findIndex((line) => line.includes(target)) + 1,
+    );
+  });
+});
+
+describe("consecutive writes to own fields of a guarded updater copy", () => {
+  const source = (
+    writes: string,
+    settings: {
+      seed?: string;
+      origin?: string;
+      binding?: string;
+      prelude?: string;
+    } = {},
+  ) => `
+    import { useState } from "react";
+
+    export function Summary({ group, readStatus, retain, uncertain }) {
+      const [cache, setCache] = useState({ group, rows: {} });
+      const edit = () => setCache((previous) => {
+        ${settings.prelude ?? ""}
+        const current = ${settings.origin ?? "(previous.group === group ? previous.rows || {} : {})"};
+        ${settings.binding ?? "let next = current;"}
+        if (next === current) next = { ...current, ${settings.seed ?? "status: 0, visible: false"} };
+        ${writes}
+        return next === current ? previous : { group, rows: next };
+      });
+      return <button onClick={edit}>{cache.group}</button>;
+    }
+  `;
+
+  it.each(["next.status = 1; next.visible = true;", "next['status'] = 1; next['visible'] = true;"])(
+    "recognizes consecutive writes to both own fields: %s",
+    (writes) => {
+      const result = runRule(noSideEffectInStateUpdaterFunction, source(writes));
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    },
+  );
+
+  it("recognizes a constant runtime key and leaves the original record warning", () => {
+    const code = source(
+      "next[key] = 1;\n        next.visible = true;\n        current.status = 2;",
+      {
+        prelude: 'const key = "status";',
+      },
+    );
+    const result = runRule(noSideEffectInStateUpdaterFunction, code, { includeLocations: true });
+    const originalLine =
+      code.split("\n").findIndex((line) => line.includes("current.status = 2;")) + 1;
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map(({ line }) => line)).toEqual([originalLine]);
+  });
+
+  it.each([
+    ["an unresolved key", "next[uncertain] = 1;", {}],
+    ["an erased key", "next[key] = 1;", { prelude: 'declare const key = "status";' }],
+    ["a property without own data", "next.status = 1; next.visible = true;", { seed: "status: 0" }],
+    ["an own getter", "next.status = 1;", { seed: "get status() { return readStatus(); }" }],
+    ["a destructured receiver", "next.status = 1;", { binding: "let { row: next } = current;" }],
+    [
+      "an unproven origin value",
+      "next.status = 1;",
+      { origin: "previous.group === group ? uncertain : {}" },
+    ],
+    ["a draft that escapes", "retain(next); next.status = 1;", {}],
+    ["a write beyond another statement", "next.status = 1; readStatus(); next.visible = true;", {}],
+  ])("keeps the warning with %s", (_description, writes, settings) => {
+    const result = runRule(noSideEffectInStateUpdaterFunction, source(writes, settings));
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.length).toBeGreaterThan(0);
+  });
+});
+
+describe.each(["curated", "upstream"] as const)(
+  "private local factory writes in %s mode",
+  (mode) => {
+    const makeDraft = "const makeDraft = () => ({ item: { ready: false, title: 'draft' } });";
+    const update = (
+      header: string,
+      body = "const next = makeDraft(); next.item.ready = true; return next;",
+    ) => `setDraft(${header} => { ${body} });`;
+    const source = (statement: string, factory = makeDraft) =>
+      `import { useState } from "react";
+const shared = { ready: false, title: "shared" };
+${factory}
+export const useDraft = (title: string, announce: () => string) => {
+  const [, setDraft] = useState();
+  return () => { ${statement} };
+};`;
+    const diagnose = (code: string) =>
+      runRule(noSideEffectInStateUpdaterFunction, code, {
+        filename: "/authored-app/use-draft.tsx",
+        settings: { "react-doctor": { portedRuleMode: mode } },
+      });
+
+    it.each([
+      ["a fresh factory result", source(update("()"))],
+      ["an identifier updater parameter", source(update("(previous)"))],
+      ["a literal updater default", source(update("(previous = null)"))],
+      ["a typed literal updater default", source(update("(previous = (false as boolean))"))],
+      ["a simple rest updater parameter", source(update("(previous, ...extra)"))],
+      [
+        "a factory using a passive argument",
+        source(
+          update("()", 'const next = makeDraft(title); next["item"]["ready"] = true; return next;'),
+          "const makeDraft = (title: string) => ({ item: { ready: false, title } });",
+        ),
+      ],
+    ])("accepts an own data write with %s", (_name, code) => {
+      const parsed = diagnose(code);
+      expect(parsed.parseErrors).toEqual([]);
+      expect(parsed.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      ["a side-effecting updater default", source(update("(previous = (shared.ready = true))"))],
+      ["a calling updater default", source(update("(previous = announce())"))],
+      ["a computed destructuring key", source(update("({ [announce()]: previous } = {})"))],
+      [
+        "a destructuring getter",
+        source(update("({ item } = { get item() { return announce(); } })")),
+      ],
+      ["a borrowed child", source(update("()"), "const makeDraft = () => ({ item: shared });")],
+      [
+        "an accessor",
+        source(update("()"), "const makeDraft = () => ({ get item() { return shared; } });"),
+      ],
+      [
+        "an async factory",
+        source(update("()"), "const makeDraft = async () => ({ item: { ready: false } });"),
+      ],
+      [
+        "an optional factory call",
+        source(update("()", "const next = makeDraft?.(); next.item.ready = true; return next;")),
+      ],
+      [
+        "a replaced child",
+        source(
+          update(
+            "()",
+            "const next = makeDraft(); next.item = shared; next.item.ready = true; return next;",
+          ),
+        ),
+      ],
+      [
+        "an escaped child",
+        source(
+          update(
+            "()",
+            "const next = makeDraft(); publish(next.item); next.item.ready = true; return next;",
+          ),
+        ),
+      ],
+    ])("keeps a warning for %s", (_name, code) => {
+      const parsed = diagnose(code);
+      expect(parsed.parseErrors).toEqual([]);
+      expect(parsed.diagnostics.some(({ nodeType }) => nodeType === "AssignmentExpression")).toBe(
+        true,
+      );
+    });
+
+    it("keeps an independent callback warning", () => {
+      const parsed = diagnose(
+        source(
+          update(
+            "()",
+            "const next = makeDraft(); next.item.ready = true; queueMicrotask(() => {}); return next;",
+          ),
+        ),
+      );
+      expect(parsed.parseErrors).toEqual([]);
+      expect(parsed.diagnostics.some(({ nodeType }) => nodeType === "CallExpression")).toBe(true);
+    });
+  },
+);
+
+describe("contradictory local updater helper guards", () => {
+  it.each([
+    [
+      "unreachable side effects in a nested helper",
+      "if (!ready) emitUnavailable();",
+      "if (ready) announce();",
+      0,
+    ],
+    [
+      "reachable else and following side effects",
+      "if (!ready) emitUnavailable(); else console.log('ready'); console.log('done');",
+      "if (ready) { announce(); }",
+      2,
+    ],
+    [
+      "a second unguarded entry",
+      "if (!ready) emitUnavailable();",
+      "if (ready) announce(); announce();",
+      1,
+    ],
+    [
+      "a different binding with the same name",
+      "if (!ready) emitUnavailable();",
+      "const ready = true; if (ready) announce();",
+      1,
+    ],
+    [
+      "a possible dynamically evaluated second entry",
+      "if (!ready) emitUnavailable();",
+      "if (ready) announce(); eval(source);",
+      1,
+    ],
+    [
+      "an argument that can run user code",
+      "if (!ready) emitUnavailable();",
+      "if (ready) announce(afterSelection());",
+      1,
+    ],
+  ])("reports only %s", (_name, helperBody, updaterBody, count) => {
+    const result = runRule(
+      noSideEffectInStateUpdaterFunction,
+      `
+        import { useState } from "react";
+        const Panel = ({ active, afterSelection, source }) => {
+          const ready = active;
+          const emitUnavailable = () => { console.log("unavailable"); };
+          const announce = () => { ${helperBody} };
+          const [, setCount] = useState(0);
+          const handleClick = () => setCount((value) => {
+            ${updaterBody}
+            return value + 1;
+          });
+          return <button onClick={handleClick} />;
+        };
+      `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(count);
   });
 });

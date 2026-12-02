@@ -1,3 +1,11 @@
+import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { findProgramRoot } from "../../utils/find-program-root.js";
+import { getAuthoritativeJsxAttribute } from "../../utils/get-authoritative-jsx-attribute.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
+import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
+import { getButtonDisablingStateSetter } from "./utils/get-button-disabling-state-setter.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { areNodesOnExclusiveConditionalBranches } from "../../utils/are-nodes-on-exclusive-conditional-branches.js";
 import { areNodesOnContradictoryGuardBranches } from "../../utils/are-nodes-on-contradictory-guard-branches.js";
@@ -291,6 +299,7 @@ const analyzeHandlerStatements = (
   statements: EsTreeNode[],
   initialStates: HandlerPathState[],
   context: RuleContext,
+  disablingSetter: SymbolDescriptor | null = null,
 ): { states: HandlerPathState[]; unsafeAwait: EsTreeNode | null } => {
   let states = initialStates;
   for (const statement of statements) {
@@ -300,7 +309,12 @@ const analyzeHandlerStatements = (
       continue;
     }
     if (isNodeOfType(statement, "BlockStatement")) {
-      const nested = analyzeHandlerStatements(statement.body as EsTreeNode[], states, context);
+      const nested = analyzeHandlerStatements(
+        statement.body as EsTreeNode[],
+        states,
+        context,
+        disablingSetter,
+      );
       if (nested.unsafeAwait) return nested;
       states = nested.states;
       continue;
@@ -320,6 +334,7 @@ const analyzeHandlerStatements = (
           : [statement.consequent as EsTreeNode],
         states.map((state) => ({ ...state })),
         context,
+        disablingSetter,
       );
       if (consequent.unsafeAwait) return consequent;
       const alternate = statement.alternate
@@ -329,6 +344,7 @@ const analyzeHandlerStatements = (
               : [statement.alternate as EsTreeNode],
             states.map((state) => ({ ...state })),
             context,
+            disablingSetter,
           )
         : { states: states.map((state) => ({ ...state })), unsafeAwait: null };
       if (alternate.unsafeAwait) return alternate;
@@ -343,6 +359,7 @@ const analyzeHandlerStatements = (
           collectSwitchPathStatements(statement.cases, caseIndex),
           states.map((state) => ({ ...state })),
           context,
+          disablingSetter,
         );
         if (switched.unsafeAwait) return switched;
         switchStates.push(...switched.states);
@@ -354,13 +371,19 @@ const analyzeHandlerStatements = (
       continue;
     }
     if (isNodeOfType(statement, "TryStatement")) {
-      const tried = analyzeHandlerStatements(statement.block.body as EsTreeNode[], states, context);
+      const tried = analyzeHandlerStatements(
+        statement.block.body as EsTreeNode[],
+        states,
+        context,
+        disablingSetter,
+      );
       if (tried.unsafeAwait) return tried;
       const caught = statement.handler
         ? analyzeHandlerStatements(
             statement.handler.body.body as EsTreeNode[],
             tried.states.map((state) => ({ ...state })),
             context,
+            disablingSetter,
           )
         : { states: [], unsafeAwait: null };
       if (caught.unsafeAwait) return caught;
@@ -371,6 +394,7 @@ const analyzeHandlerStatements = (
           statement.finalizer.body as EsTreeNode[],
           states,
           context,
+          disablingSetter,
         );
         if (finalized.unsafeAwait) return finalized;
         states = finalized.states;
@@ -409,7 +433,13 @@ const analyzeHandlerStatements = (
     }
     if (
       isNodeOfType(statement, "ExpressionStatement") &&
-      expressionWritesReentryGuard(statement.expression as EsTreeNode, context)
+      (expressionWritesReentryGuard(statement.expression as EsTreeNode, context) ||
+        (disablingSetter &&
+          isNodeOfType(statement.expression, "CallExpression") &&
+          isNodeOfType(statement.expression.callee, "Identifier") &&
+          context.scopes.symbolFor(statement.expression.callee) === disablingSetter &&
+          isNodeOfType(statement.expression.arguments[0], "Literal") &&
+          statement.expression.arguments[0].value === true))
     ) {
       states = states.map((state) => ({ ...state, hasReentryGuard: true }));
     }
@@ -417,15 +447,215 @@ const analyzeHandlerStatements = (
   return { states, unsafeAwait: null };
 };
 
-const analyzeAsyncHandler = (context: RuleContext, functionNode: EsTreeNode): void => {
+// Limit this proof to a native operation whose argument evaluation cannot call user code.
+const isLeadingBrowserFetch = (expression: EsTreeNode, context: RuleContext): boolean => {
+  if (!isNodeOfType(expression, "CallExpression") || expression.optional) return false;
+  const { callee, arguments: args } = expression;
+  if (
+    !isNodeOfType(callee, "Identifier") ||
+    callee.name !== "fetch" ||
+    !isProvenUnmodifiedGlobalNamespaceReference(callee, "fetch", context.scopes, undefined, true) ||
+    !isNodeOfType(args[0], "Literal") ||
+    typeof args[0].value !== "string" ||
+    args.length > 2
+  )
+    return false;
+  const options = args[1];
+  if (
+    options &&
+    (!isNodeOfType(options, "ObjectExpression") ||
+      !options.properties.every(
+        (property) =>
+          isNodeOfType(property, "Property") &&
+          property.kind === "init" &&
+          !property.computed &&
+          !property.method &&
+          getStaticPropertyKeyName(property) !== "__proto__" &&
+          isNodeOfType(property.value, "Literal") &&
+          typeof property.value.value === "string",
+      ))
+  )
+    return false;
+
+  return true;
+};
+
+// The same local state that the handler sets must disable its only native trigger.
+const hasLeadingNativeButtonDisable = (
+  handler: EsTreeNode,
+  handlerValue: EsTreeNode,
+  handlerAttribute: EsTreeNodeOfType<"JSXAttribute">,
+  opening: EsTreeNodeOfType<"JSXOpeningElement">,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(opening.name, "JSXIdentifier") ||
+    opening.name.name !== "button" ||
+    getAuthoritativeJsxAttribute(opening.attributes, "onClick") !== handlerAttribute ||
+    !isNodeOfType(handler, "ArrowFunctionExpression") ||
+    !handler.async ||
+    !isNodeOfType(handler.body, "BlockStatement") ||
+    !isNodeOfType(handlerValue, "Identifier")
+  )
+    return false;
+  const disabled = getAuthoritativeJsxAttribute(opening.attributes, "disabled")?.value;
+  if (
+    !isNodeOfType(disabled, "JSXExpressionContainer") ||
+    !isNodeOfType(disabled.expression, "Identifier")
+  )
+    return false;
+  const root = findProgramRoot(handler);
+  const owner = findEnclosingFunction(handler);
+  const { scopes } = context;
+  const trigger = scopes.symbolFor(handlerValue);
+  if (
+    !root ||
+    !owner ||
+    findEnclosingFunction(opening) !== owner ||
+    trigger?.kind !== "const" ||
+    trigger.initializer !== handler ||
+    trigger.references.length !== 1 ||
+    trigger.references[0]?.identifier !== handlerValue ||
+    !hasCompleteSymbolReferences(trigger, root, scopes)
+  )
+    return false;
+
+  const flag = scopes.symbolFor(disabled.expression);
+  const tuple = flag?.declarationNode;
+  if (
+    flag?.kind !== "const" ||
+    !isNodeOfType(tuple, "VariableDeclarator") ||
+    !isNodeOfType(tuple.id, "ArrayPattern") ||
+    tuple.id.elements[0] !== flag.bindingIdentifier ||
+    !isNodeOfType(tuple.id.elements[1], "Identifier") ||
+    findEnclosingFunction(tuple) !== owner ||
+    !isNodeOfType(tuple.init, "CallExpression") ||
+    !isReactApiCall(tuple.init, "useState", scopes, { resolveNamedAliases: true }) ||
+    tuple.init.arguments.length !== 1 ||
+    !isNodeOfType(tuple.init.arguments[0], "Literal") ||
+    tuple.init.arguments[0].value !== false
+  )
+    return false;
+
+  const setter = scopes.symbolFor(tuple.id.elements[1]);
+  const first = handler.body.body[0];
+  if (
+    !setter ||
+    !isNodeOfType(first, "ExpressionStatement") ||
+    !isNodeOfType(first.expression, "CallExpression") ||
+    scopes.symbolFor(first.expression.callee) !== setter ||
+    first.expression.optional ||
+    first.expression.arguments.length !== 1 ||
+    !isNodeOfType(first.expression.arguments[0], "Literal") ||
+    first.expression.arguments[0].value !== true ||
+    !hasCompleteSymbolReferences(setter, root, scopes)
+  )
+    return false;
+
+  const awaits: EsTreeNodeOfType<"AwaitExpression">[] = [];
+  walkAst(handler.body, (child) => {
+    if (isFunctionLike(child)) return false;
+    if (isNodeOfType(child, "AwaitExpression")) awaits.push(child);
+  });
+  const [request] = awaits;
+  const statement = request?.parent;
+  if (!request || awaits.length !== 1 || !isNodeOfType(statement, "ExpressionStatement"))
+    return false;
+  const next = handler.body.body[1];
+  const immediateRequest = isNodeOfType(next, "TryStatement") ? next.block.body[0] : next;
+  if (
+    statement !== immediateRequest ||
+    statement.expression !== request ||
+    !isLeadingBrowserFetch(request.argument, context)
+  )
+    return false;
+  return setter.references.every(({ identifier }) => {
+    const call = identifier.parent;
+    return (
+      call === first.expression ||
+      (isNodeOfType(call, "CallExpression") &&
+        call.callee === identifier &&
+        !call.optional &&
+        call.arguments.length === 1 &&
+        isNodeOfType(call.arguments[0], "Literal") &&
+        call.arguments[0].value === false &&
+        findEnclosingFunction(call) === handler &&
+        call.range[0] > request.range[1])
+    );
+  });
+};
+
+const hasOpaqueWorkBeforeSuspension = (
+  body: EsTreeNode,
+  firstAwaitEnd: number,
+  disablingSetter: SymbolDescriptor,
+  context: RuleContext,
+): boolean => {
+  let hasOpaqueWork = false;
+  walkAst(body, (child) => {
+    if (hasOpaqueWork || isFunctionLike(child)) return false;
+    const start = getNodeOffset(child, "start");
+    if (start !== null && start >= firstAwaitEnd) return false;
+    if (isNodeOfType(child, "CallExpression")) {
+      if (isLeadingBrowserFetch(child, context)) return false;
+      hasOpaqueWork =
+        !isNodeOfType(child.callee, "Identifier") ||
+        context.scopes.symbolFor(child.callee) !== disablingSetter;
+    } else if (
+      isNodeOfType(child, "NewExpression") ||
+      isNodeOfType(child, "TaggedTemplateExpression") ||
+      isNodeOfType(child, "MemberExpression")
+    ) {
+      hasOpaqueWork = true;
+    }
+  });
+  return hasOpaqueWork;
+};
+
+const analyzeAsyncHandler = (
+  context: RuleContext,
+  functionNode: EsTreeNode,
+  eventAttribute: EsTreeNodeOfType<"JSXAttribute">,
+  allowsAnySetterName: boolean,
+): void => {
   if (!isFunctionLike(functionNode)) return;
   if (!(functionNode as { async?: boolean }).async) return;
   if (!isNodeOfType(functionNode.body, "BlockStatement")) return;
 
+  const awaits = collectOrderedHandlerEvents(functionNode.body, context).filter((event) =>
+    isNodeOfType(event, "AwaitExpression"),
+  );
+  const mutatingAwaits = awaits.filter((event) =>
+    awaitedExpressionIsMutatingNetworkOp(event.argument, context),
+  );
+  const awaitEndOffsets = mutatingAwaits.map((event) => getNodeOffset(event, "end"));
+  const awaitStartOffsets = awaits.map((event) => getNodeOffset(event, "start"));
+  const disablingSetter =
+    isNodeOfType(functionNode, "ArrowFunctionExpression") &&
+    awaitEndOffsets.length > 0 &&
+    awaitEndOffsets.every((offset) => offset !== null) &&
+    awaitStartOffsets.every((offset) => offset !== null)
+      ? getButtonDisablingStateSetter({
+          eventAttribute,
+          handlerFunction: functionNode,
+          lastMutatingAwaitEnd: Math.max(...awaitEndOffsets.filter((offset) => offset !== null)),
+          firstAwaitStart: Math.min(...awaitStartOffsets.filter((offset) => offset !== null)),
+          allowsAnySetterName,
+          context,
+        })
+      : null;
+  const firstAwaitEnd = awaits[0] && getNodeOffset(awaits[0], "end");
+  const supportedDisablingSetter =
+    disablingSetter &&
+    typeof firstAwaitEnd === "number" &&
+    !hasOpaqueWorkBeforeSuspension(functionNode.body, firstAwaitEnd, disablingSetter, context)
+      ? disablingSetter
+      : null;
   const analysis = analyzeHandlerStatements(
     functionNode.body.body as EsTreeNode[],
     [{ hasReentryGuard: false, mutatingAwait: null }],
     context,
+    supportedDisablingSetter,
   );
   if (analysis.unsafeAwait) context.report({ node: analysis.unsafeAwait, message: MESSAGE });
 };
@@ -456,7 +686,14 @@ export const noAsyncEventHandlerWithoutReentryGuard = defineRule({
         const handlerFunction = resolveHandlerFunction(value.expression as EsTreeNode, context);
         if (!handlerFunction || analyzedFunctions.has(handlerFunction)) return;
         analyzedFunctions.add(handlerFunction);
-        analyzeAsyncHandler(context, handlerFunction);
+        const allowsAnySetterName = hasLeadingNativeButtonDisable(
+          handlerFunction,
+          value.expression,
+          node,
+          openingElement,
+          context,
+        );
+        analyzeAsyncHandler(context, handlerFunction, node, allowsAnySetterName);
       },
     };
   },

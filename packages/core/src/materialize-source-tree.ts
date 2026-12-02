@@ -1,25 +1,97 @@
+import {
+  JSX_RUNTIME_CONFIG_FILENAMES,
+  JSX_COMPILER_MANIFEST_FILENAME,
+  hasConfiguredJsxRuntimeAbove,
+  hasConfiguredJsxRuntimeInManifest,
+  UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME,
+  mayNeedJsxRuntimeConfiguration,
+  getUnverifiedReactCompilerSnapshotFilename,
+  hasAlternateInstalledReactProvider,
+  REACT_IMPORT_SNAPSHOT_COMPILER_NAMES,
+  type ReactStateProviderScope,
+  hasConfiguredReactImportOverrideAbove,
+  hasNamedReactCallbackRefImports,
+  hasStockInstalledReactJsxRuntime,
+  mayUseGuardedNestedCopyReactHost,
+  mayUseReactStateProvider,
+  UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
+} from "oxlint-plugin-react-doctor/core";
 import * as Effect from "effect/Effect";
 import fs from "node:fs";
 import path from "node:path";
-import { STAGED_FILES_PROJECT_CONFIG_FILENAMES } from "./constants.js";
+import { parseSync } from "oxc-parser";
+import { LINT_IGNORE_STYLE_FILENAMES, LINT_LINGUIST_FILENAME } from "./constants.js";
 import type { ReactDoctorError } from "./errors.js";
+import {
+  JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
+  LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+  STAGED_FILES_PROJECT_CONFIG_FILENAMES,
+} from "./runners/oxlint/constants.js";
+import type { SnapshotConfigContents } from "./services/git.js";
 import { isFile } from "./project-info/fs-utils.js";
+import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
+import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
+
+const mayUseNamedReactStateProvider = (filename: string, source: string): boolean => {
+  if (!mayUseReactStateProvider(source)) return false;
+  try {
+    const parsed = parseSync(filename, source);
+    return (
+      parsed.errors.some((error) => error.severity === "Error") ||
+      hasNamedReactCallbackRefImports(parsed.module.staticImports)
+    );
+  } catch {
+    return true;
+  }
+};
+
+const isExactRegularFile = (filename: string, content: string): boolean => {
+  const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+  return Boolean(
+    stat?.isFile() &&
+    stat.size === Buffer.byteLength(content) &&
+    fs.readFileSync(filename, "utf8") === content,
+  );
+};
+
+const hasUnprojectedPrimaryCompilerConfig = (directory: string): boolean => {
+  try {
+    const originalRoot = path.resolve(directory);
+    const importRoots = new Set([originalRoot, fs.realpathSync.native(originalRoot)]);
+    for (const root of importRoots) {
+      for (const ancestor of ancestorDirectories(root, { includeStart: false })) {
+        if (
+          ["tsconfig.json", "jsconfig.json"].some((name) =>
+            Boolean(fs.lstatSync(path.join(ancestor, name), { throwIfNoEntry: false })),
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+};
 
 export interface MaterializedTree {
   readonly tempDirectory: string;
   readonly materializedFiles: ReadonlyArray<string>;
   readonly unmaterializedFiles: ReadonlyArray<string>;
+  readonly reactProviderCandidateFiles?: ReadonlyArray<string>;
+  readonly omittedHeadRuntimeConfigs?: ReadonlySet<string>;
+  readonly reactStateProviderScope?: ReactStateProviderScope;
   readonly cleanup: () => void;
 }
 
 /**
  * Writes a set of source files (supplied by `readContent` — e.g.
  * `git show <ref>:<path>` for a baseline tree, or `git show :<path>` for the
- * index) into a temp tree that mirrors the project layout, copying the
- * well-known project-config files from `directory` so oxlint resolves
- * tsconfig / lint config identically to the working tree. Shared by the staged
- * and baseline scan paths so the zip-slip guard lives in one audited place.
+ * index) into a temp tree that mirrors the project layout. For renderer-sensitive
+ * sources, select JSX compiler configuration from the same Git snapshot. Copy
+ * other project configuration using the existing workspace policy.
  * Per-file read failures skip that file (the scan proceeds with whatever read
  * cleanly) rather than sinking the whole snapshot.
  */
@@ -27,18 +99,30 @@ export const materializeSourceTree = (input: {
   readonly directory: string;
   readonly files: ReadonlyArray<string>;
   readonly tempDirectory: string;
+  readonly hasExternalJsxRuntimeConfig?: boolean;
   readonly readContent: (relativePath: string) => Effect.Effect<string | null, ReactDoctorError>;
+  readonly readSnapshotConfig?: (
+    paths: ReadonlySet<string>,
+    checkedAncestorConfigNames?: ReadonlyArray<string>,
+    jsxCompilerPaths?: ReadonlySet<string>,
+  ) => Effect.Effect<SnapshotConfigContents | null, ReactDoctorError>;
   /**
    * Tree-relative subdirectories that are themselves project roots (a
    * monorepo's packages). Their config files are copied too, so each one
    * resolves its own React version, tsconfig, and lint config.
    */
   readonly configSubdirectories?: ReadonlyArray<string>;
+  readonly snapshotConfigPaths?: ReadonlyArray<string>;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
+    const reactProviderFiles: string[] = [];
+    const guardedCopySources: string[] = [];
+    const omittedHeadRuntimeConfigs = new Set<string>();
+    let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
+    const jsxConfigDirectories = new Set<string>();
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
       if (content === null) {
@@ -55,24 +139,315 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      const mayUseGuardedCopy = mayUseGuardedNestedCopyReactHost(content);
+      if (mayUseGuardedCopy) guardedCopySources.push(relativePath);
+      if (
+        input.readSnapshotConfig &&
+        (mayUseGuardedCopy || mayUseNamedReactStateProvider(candidateTargetPath, content))
+      ) {
+        reactProviderFiles.push(relativePath);
+      }
+      if (!input.readSnapshotConfig || !mayNeedJsxRuntimeConfiguration(content)) continue;
+      for (const ancestor of ancestorDirectories(path.dirname(candidateTargetPath), {
+        includeStart: true,
+      })) {
+        jsxConfigDirectories.add(path.relative(resolvedTempDirectory, ancestor));
+        if (ancestor === resolvedTempDirectory) break;
+      }
     }
-    yield* Effect.sync(() => {
-      for (const subdirectory of ["", ...(input.configSubdirectories ?? [])]) {
-        for (const configFilename of STAGED_FILES_PROJECT_CONFIG_FILENAMES) {
-          const sourcePath = path.join(input.directory, subdirectory, configFilename);
-          const targetPath = path.resolve(resolvedTempDirectory, subdirectory, configFilename);
-          if (!isPathInsideDirectory(targetPath, resolvedTempDirectory)) continue;
-          if (isFile(sourcePath) && !fs.existsSync(targetPath)) {
+    const jsxConfigPaths = new Set<string>();
+    for (const subdirectory of jsxConfigDirectories) {
+      for (const filename of JSX_RUNTIME_CONFIG_FILENAMES) {
+        jsxConfigPaths.add(path.posix.join(subdirectory.split(path.sep).join("/"), filename));
+      }
+    }
+    const selectedJsxConfigSnapshot =
+      jsxConfigPaths.size > 0 && input.readSnapshotConfig
+        ? yield* input.readSnapshotConfig(jsxConfigPaths).pipe(Effect.orElseSucceed(() => null))
+        : undefined;
+    const selectedJsxConfigs =
+      selectedJsxConfigSnapshot === null ? null : selectedJsxConfigSnapshot?.configs;
+    const sourceDirectory = path.resolve(input.directory);
+    const projectDirectories = new Set(["", ...(input.configSubdirectories ?? [])]);
+    const intermediateDirectories = new Set<string>();
+    for (const subdirectory of projectDirectories) {
+      const projectDirectory = path.resolve(sourceDirectory, subdirectory);
+      if (!isPathInsideDirectory(projectDirectory, sourceDirectory)) continue;
+      for (const ancestor of ancestorDirectories(projectDirectory, { includeStart: false })) {
+        if (!isPathInsideDirectory(ancestor, sourceDirectory)) break;
+        const relativeDirectory = path.relative(sourceDirectory, ancestor);
+        if (!projectDirectories.has(relativeDirectory))
+          intermediateDirectories.add(relativeDirectory);
+      }
+    }
+    const resolutionDirectories = new Set<string>();
+    for (const relativeFilePath of materializedFiles) {
+      const fileDirectory = path.dirname(path.resolve(sourceDirectory, relativeFilePath));
+      for (const directory of ancestorDirectories(fileDirectory, { includeStart: true })) {
+        if (!isPathInsideDirectory(directory, sourceDirectory)) break;
+        const subdirectory = path.relative(sourceDirectory, directory);
+        if (!projectDirectories.has(subdirectory)) resolutionDirectories.add(subdirectory);
+      }
+    }
+    const configFilesByDirectory = new Map<string, ReadonlyArray<string>>();
+    for (const directory of projectDirectories) {
+      configFilesByDirectory.set(directory, STAGED_FILES_PROJECT_CONFIG_FILENAMES);
+    }
+    for (const directory of resolutionDirectories) {
+      configFilesByDirectory.set(directory, LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
+    }
+    for (const directory of intermediateDirectories) {
+      configFilesByDirectory.set(directory, [
+        ...(configFilesByDirectory.get(directory) ?? ["package.json", "pnpm-workspace.yaml"]),
+        "nx.json",
+        ...LINT_IGNORE_STYLE_FILENAMES,
+        LINT_LINGUIST_FILENAME,
+      ]);
+    }
+    const snapshotConfigPaths = new Set(input.snapshotConfigPaths);
+    const moduleResolutionNames = new Set<string>(LINT_MODULE_RESOLUTION_CONFIG_FILENAMES);
+    for (const [subdirectory, filenames] of configFilesByDirectory) {
+      for (const filename of filenames) {
+        const sourcePath = path.join(sourceDirectory, subdirectory, filename);
+        const targetPath = path.resolve(resolvedTempDirectory, subdirectory, filename);
+        if (!isPathInsideDirectory(targetPath, resolvedTempDirectory) || fs.existsSync(targetPath))
+          continue;
+        const relativePath = path.posix.join(subdirectory.replaceAll("\\", "/"), filename);
+        if (
+          filename !== JSX_COMPILER_MANIFEST_FILENAME &&
+          jsxConfigPaths.has(relativePath) &&
+          selectedJsxConfigs != null &&
+          selectedJsxConfigs.get(relativePath) !== null
+        ) {
+          continue;
+        }
+        const useSnapshotConfig =
+          input.snapshotConfigPaths !== undefined && moduleResolutionNames.has(filename);
+        const snapshotContent =
+          useSnapshotConfig && snapshotConfigPaths.has(relativePath)
+            ? yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null))
+            : null;
+        yield* Effect.sync(() => {
+          if (snapshotContent !== null) {
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+            fs.writeFileSync(targetPath, snapshotContent);
+          } else if (!useSnapshotConfig && isFile(sourcePath)) {
             fs.mkdirSync(path.dirname(targetPath), { recursive: true });
             fs.cpSync(sourcePath, targetPath);
           }
+        });
+      }
+    }
+    yield* Effect.sync(() =>
+      materializeReactProviderLinks(
+        sourceDirectory,
+        resolvedTempDirectory,
+        new Set([...projectDirectories, ...resolutionDirectories]),
+        input.readSnapshotConfig === undefined,
+        guardedCopySources,
+      ),
+    );
+    if (reactProviderFiles.length > 0 && input.readSnapshotConfig) {
+      const configPaths = new Set<string>();
+      const jsxCompilerPaths = new Set<string>();
+      const compilerNames: ReadonlySet<string> = new Set(REACT_IMPORT_SNAPSHOT_COMPILER_NAMES);
+      const jsxProviderConfigNames = [
+        ...LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+        ...JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
+      ];
+      for (const relativePath of reactProviderFiles) {
+        const sourceDirectory = path.dirname(path.resolve(resolvedTempDirectory, relativePath));
+        for (const ancestor of ancestorDirectories(sourceDirectory, { includeStart: true })) {
+          const subdirectory = path
+            .relative(resolvedTempDirectory, ancestor)
+            .split(path.sep)
+            .join("/");
+          for (const configName of jsxProviderConfigNames) {
+            const configPath = path.posix.join(subdirectory, configName);
+            configPaths.add(configPath);
+            if (compilerNames.has(configName)) jsxCompilerPaths.add(configPath);
+          }
+          if (ancestor === resolvedTempDirectory) break;
         }
       }
-    });
+      const selectedConfigs = yield* input
+        .readSnapshotConfig(configPaths, jsxProviderConfigNames, jsxCompilerPaths)
+        .pipe(Effect.orElseSucceed(() => null));
+      yield* Effect.sync(() => {
+        const markUnverified = (directory: string) => {
+          fs.writeFileSync(path.join(directory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME), "");
+        };
+        if (selectedConfigs === null) {
+          markUnverified(resolvedTempDirectory);
+          return;
+        }
+
+        if (selectedConfigs.jsxCompilerConfigs) {
+          selectedJsxCompilerConfigs = new Map(
+            [...selectedConfigs.jsxCompilerConfigs].map(([relative, content]) => [
+              path.resolve(resolvedTempDirectory, relative),
+              content,
+            ]),
+          );
+        }
+        // Preserve the copied resolver files for all other rules and project
+        // discovery. Only this rule's provider check uses the attested absence.
+        const originalRoot = path.resolve(input.directory);
+        const omittedOriginalConfigs = new Set<string>();
+        const headOnlyOriginalConfigs = new Set<string>();
+        for (const [original, content] of selectedConfigs.headOnlyRuntimeConfigs ?? []) {
+          try {
+            if (!isExactRegularFile(original, content)) continue;
+            headOnlyOriginalConfigs.add(original);
+            headOnlyOriginalConfigs.add(fs.realpathSync.native(original));
+            if (!isPathInsideDirectory(original, originalRoot)) {
+              omittedOriginalConfigs.add(fs.realpathSync.native(original));
+              omittedOriginalConfigs.add(original);
+              continue;
+            }
+            const relative = path.relative(originalRoot, original);
+            const copied = path.resolve(resolvedTempDirectory, relative);
+            if (isExactRegularFile(copied, content)) omittedHeadRuntimeConfigs.add(copied);
+          } catch {
+            // A changing or unreadable live copy keeps the usual provider check.
+          }
+        }
+        if (hasConfiguredReactImportOverrideAbove(input.directory, omittedOriginalConfigs)) {
+          markUnverified(resolvedTempDirectory);
+          return;
+        }
+        const markJsxUnverified = (directory: string) => {
+          fs.writeFileSync(path.join(directory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME), "");
+        };
+        if (
+          selectedJsxCompilerConfigs === undefined ||
+          selectedConfigs.hasUnverifiedJsxConfigAncestor ||
+          hasUnprojectedPrimaryCompilerConfig(input.directory) ||
+          hasConfiguredJsxRuntimeAbove(input.directory, omittedOriginalConfigs)
+        ) {
+          markJsxUnverified(resolvedTempDirectory);
+        }
+        for (const relativePath of reactProviderFiles) {
+          const original = path.resolve(originalRoot, relativePath);
+          if (!hasStockInstalledReactJsxRuntime(original)) {
+            markJsxUnverified(path.dirname(path.resolve(resolvedTempDirectory, relativePath)));
+          }
+        }
+        for (const relativePath of configPaths) {
+          const target = path.resolve(resolvedTempDirectory, relativePath);
+          const selected = selectedConfigs.configs.get(relativePath);
+          if (JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(relativePath))) {
+            const original = path.resolve(originalRoot, relativePath);
+            try {
+              if (
+                selected === undefined &&
+                (headOnlyOriginalConfigs.has(original) ||
+                  fs.lstatSync(original, { throwIfNoEntry: false }) === undefined)
+              )
+                continue;
+            } catch {
+              // An unreadable compiler input will keep the original warning.
+            }
+            // Additional compiler configs only qualify this rule's JSX proof.
+            // Leave them out of the temporary project used by the other rules.
+            markJsxUnverified(path.dirname(target));
+            continue;
+          }
+          try {
+            const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+            const same =
+              selected === undefined
+                ? stat === undefined || omittedHeadRuntimeConfigs.has(target)
+                : selected !== null &&
+                  stat?.isFile() &&
+                  stat.size === Buffer.byteLength(selected) &&
+                  fs.readFileSync(target, "utf8") === selected;
+            if (same) continue;
+          } catch {
+            // An unreadable resolver input does not qualify the snapshot.
+          }
+          const compilerName = path.posix.basename(relativePath);
+          if (selectedJsxCompilerConfigs && compilerNames.has(compilerName)) {
+            // JSX verifies the selected Git blob separately. The original stock
+            // state-provider verdict still takes this working-tree mismatch into account.
+            fs.writeFileSync(
+              path.join(
+                path.dirname(target),
+                getUnverifiedReactCompilerSnapshotFilename(compilerName),
+              ),
+              "",
+            );
+          } else {
+            markUnverified(path.dirname(target));
+          }
+        }
+        // A physical replacement selected by the original importer must not be lost
+        // if relocating a snapshot would otherwise fall back to a stock package.
+        for (const relativePath of reactProviderFiles) {
+          const original = path.resolve(input.directory, relativePath);
+          try {
+            const physicalRoot = fs.realpathSync.native(input.directory);
+            const importerDirectory = fs.realpathSync.native(path.dirname(original));
+            const expectedDirectory = path.resolve(physicalRoot, path.dirname(relativePath));
+            if (
+              importerDirectory === expectedDirectory &&
+              !hasAlternateInstalledReactProvider(original)
+            ) {
+              continue;
+            }
+          } catch {
+            // A relocated or unreadable original importer leaves provider selection open.
+          }
+          markUnverified(path.dirname(path.resolve(resolvedTempDirectory, relativePath)));
+        }
+      });
+    }
+    if (selectedJsxConfigs !== undefined) {
+      yield* Effect.sync(() => {
+        // The selected Git tree cannot carry compiler configs outside its
+        // checkout, but ordinary lint sees those ancestors.
+        let unverified =
+          selectedJsxConfigs === null ||
+          (input.hasExternalJsxRuntimeConfig ?? hasConfiguredJsxRuntimeAbove(input.directory));
+        for (const [relativePath, content] of selectedJsxConfigs ?? []) {
+          const targetPath = path.resolve(resolvedTempDirectory, relativePath);
+          if (
+            !jsxConfigPaths.has(relativePath) ||
+            !isPathInsideDirectory(targetPath, resolvedTempDirectory)
+          ) {
+            unverified = true;
+            continue;
+          }
+          if (content === null) {
+            unverified = true;
+            continue;
+          }
+          if (path.posix.basename(relativePath) === JSX_COMPILER_MANIFEST_FILENAME) {
+            if (hasConfiguredJsxRuntimeInManifest(content)) unverified = true;
+            continue;
+          }
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, content);
+        }
+        if (unverified) {
+          fs.writeFileSync(
+            path.join(resolvedTempDirectory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME),
+            "",
+          );
+        }
+      });
+    }
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,
       unmaterializedFiles,
+      ...(reactProviderFiles.length > 0 ? { reactProviderCandidateFiles: reactProviderFiles } : {}),
+      omittedHeadRuntimeConfigs,
+      reactStateProviderScope: {
+        rootDirectory: resolvedTempDirectory,
+        omittedRuntimeConfigs: omittedHeadRuntimeConfigs,
+        selectedJsxCompilerConfigs,
+      },
       cleanup: () => {
         try {
           fs.rmSync(input.tempDirectory, { recursive: true, force: true });

@@ -73,7 +73,8 @@ export const BASELINE_SOURCE_COPY_CONCURRENCY = 32;
 // Bumped to 6: declaration-file parser diagnostic compatibility filtering
 // changed the cached diagnostic set.
 // Bumped to 7: maintainability diagnostics replace the removed dead-code pass.
-export const SCAN_RESULT_CACHE_SCHEMA_VERSION = 8;
+// Bumped to 10: entries for imported host yields now bypass whole-result storage.
+export const SCAN_RESULT_CACHE_SCHEMA_VERSION = 16;
 export const SCAN_RESULT_CACHE_MAX_ENTRY_COUNT = 20;
 export const SCAN_RESULT_CACHE_FILENAME = "scan-cache.json";
 // The dirty-worktree cache-key fingerprint content-hashes every path `git
@@ -84,6 +85,12 @@ export const SCAN_RESULT_CACHE_MAX_DIRTY_STATUS_ENTRY_COUNT = 300;
 // Dirty files larger than this are fingerprinted by `mtimeMs:size` instead of
 // a content hash, bounding the key builder's read cost and memory.
 export const SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+export const SCAN_RESULT_CACHE_WORKSPACE_DEPENDENCY_SECTIONS: ReadonlyArray<string> = [
+  "dependencies",
+  "devDependencies",
+  "peerDependencies",
+  "optionalDependencies",
+];
 
 // Stdout cap for `runGit` (git-hook-shared.ts). Node's default `maxBuffer`
 // is 1 MiB, and `git ls-files -v` alone exceeds that on repos with ~15-25k
@@ -326,6 +333,7 @@ export const METRIC = {
   // vacuous-clean-scan signal: if it never fires, the warning surface can go.
   scanNoReactDetected: "scan.no_react_detected",
   baselineDegraded: "baseline.degraded",
+  baselineStencilAttributionSkipped: "baseline.stencil_attribution_skipped",
   ruleFired: "rule.fired",
   // Rule-rejection telemetry, both keyed by `rule` + `source` attributes:
   // `rule.disabled` counts one per scan per config-off rule (`rules: "off"` /

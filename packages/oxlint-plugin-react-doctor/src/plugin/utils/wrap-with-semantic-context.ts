@@ -1,7 +1,7 @@
 import { recordDiagnosticContext } from "./record-diagnostic-context.js";
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { Rule } from "./rule.js";
-import type { BaseRuleContext, RuleContext } from "./rule-context.js";
+import type { BaseRuleContext, RuleContext, RuleSourceComment } from "./rule-context.js";
 import type { HostRule } from "./rule-plugin.js";
 import type { RuleVisitors } from "./rule-visitors.js";
 import { EMPTY_RULE_VISITORS } from "./empty-rule-visitors.js";
@@ -85,6 +85,18 @@ class SemanticRuleContext implements RuleContext {
     return this.baseContext.filename ?? this.baseContext.getFilename?.();
   }
 
+  get sourceCode(): BaseRuleContext["sourceCode"] {
+    return this.baseContext.sourceCode;
+  }
+
+  getSourceText(): string | undefined {
+    return this.baseContext.sourceCode?.getText?.();
+  }
+
+  get sourceComments(): ReadonlyArray<RuleSourceComment> {
+    return this.baseContext.sourceCode?.getAllComments?.() ?? [];
+  }
+
   get scopes(): ScopeAnalysis {
     const programRoot = this.programRoot;
     if (!programRoot) return buildFallbackScopes();
@@ -115,6 +127,11 @@ class SemanticRuleContext implements RuleContext {
     return resolvedControlFlow;
   }
 }
+
+export const getRuleSourceText = (context: RuleContext): string | undefined =>
+  context instanceof SemanticRuleContext
+    ? context.getSourceText()
+    : context.sourceCode?.getText?.();
 
 export const wrapWithSemanticContext = (rule: Rule): HostRule => ({
   ...rule,

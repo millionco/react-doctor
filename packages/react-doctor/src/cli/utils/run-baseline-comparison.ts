@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Console from "effect/Console";
@@ -7,8 +7,10 @@ import {
   computeDiagnosticDelta,
   classifyFileContext,
   filterPathsOutsideDirectories,
+  buildRuleSeverityControls,
   filterSourceFiles,
   isPathInsideDirectory,
+  isReactDoctorCrossFileRuleEnabled,
   listSourceFilesCooperative,
   MAINTAINABILITY_SOURCE_FILE_PATTERN,
   remainingDeadlineBudgetMs,
@@ -25,6 +27,7 @@ import type { ResolvedInspectOptions } from "../../inspect-options.js";
 import type { OxlintInvocationRuntime } from "../../inspect-runtime.js";
 import { buildRuntimeLayers } from "./build-runtime-layers.js";
 import { BASELINE_FILES_TEMP_DIR_PREFIX } from "./constants.js";
+import { runGitAsync } from "./git-hook-shared.js";
 import { countDeadlineSkippedFiles } from "./count-deadline-skipped-files.js";
 import { countDroppedLintFiles } from "./count-dropped-lint-files.js";
 import { copyUnchangedBaselineSources } from "./copy-unchanged-baseline-sources.js";
@@ -32,14 +35,20 @@ import { readBaselineLineMap } from "./read-baseline-line-map.js";
 import { withDiagnosticFingerprints } from "./with-diagnostic-fingerprints.js";
 import { materializeBaselineFiles } from "./materialize-baseline-files.js";
 import { makeNoopConsole } from "./noop-console.js";
+import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
+import { createStencilPropertyClassifier } from "./classify-stencil-property-diagnostic.js";
+import { selectBaselineStencilJsxFiles } from "./select-baseline-stencil-jsx-files.js";
 import { hasUnlintedSurvivingBaseFile } from "./has-unlinted-surviving-base-file.js";
 import { toForwardSlashes } from "./path-format.js";
 import { getRunId } from "./run-id.js";
 import { VERSION } from "./version.js";
 
 export interface BaselineComparison {
+  readonly hasUnfingerprintableLintInput: boolean;
   readonly displayDiagnostics: ReadonlyArray<Diagnostic>;
   readonly baselineDelta: NonNullable<InspectResult["baselineDelta"]>;
+  readonly hasProviderSensitiveBaseLint: boolean;
+  readonly unattributedStencilFiles?: ReadonlyArray<string>;
 }
 
 export interface RunBaselineComparisonInput {
@@ -51,6 +60,7 @@ export interface RunBaselineComparisonInput {
   readonly headDiagnostics: ReadonlyArray<Diagnostic>;
   readonly resolvedNodeBinaryPath: string | null;
   readonly baselineRef: string;
+  readonly hasExternalJsxRuntimeConfig?: boolean;
   readonly baseFiles?: ReadonlyArray<string>;
   readonly headFiles?: ReadonlyArray<string>;
   readonly headAnalyzedFiles: ReadonlyArray<string>;
@@ -111,10 +121,20 @@ export const runBaselineComparison = async (
       throw error;
     }
   }
-  const temporaryDirectory = mkdtempSync(path.join(tmpdir(), BASELINE_FILES_TEMP_DIR_PREFIX));
+  const selectedBaselineRef = await runGitAsync(input.directory, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${input.baselineRef}^{commit}`,
+  ]);
+  if (selectedBaselineRef === null) return null;
+  const temporaryDirectory = mkdtempSync(
+    path.join(realpathSync(tmpdir()), BASELINE_FILES_TEMP_DIR_PREFIX),
+  );
   const snapshot = await materializeBaselineFiles({
     directory: input.directory,
-    ref: input.baselineRef,
+    ref: selectedBaselineRef,
+    hasExternalJsxRuntimeConfig: input.hasExternalJsxRuntimeConfig,
     files: input.options.deadCode ? input.options.includePaths : baselineIncludePaths,
     baseFiles: input.options.deadCode ? input.baseFiles : baselineBaseFiles,
     headFiles: input.options.deadCode ? input.headFiles : baselineHeadFiles,
@@ -190,14 +210,35 @@ export const runBaselineComparison = async (
       );
     const baseIncludePaths =
       materializedLintPaths.length > 0 ? materializedLintPaths : maintainabilityFocusPaths;
+    const shouldLintBase =
+      input.options.lint &&
+      input.resolvedNodeBinaryPath !== null &&
+      materializedLintPaths.length > 0;
+    const shouldCheckStencilCompiler =
+      shouldLintBase &&
+      isReactDoctorCrossFileRuleEnabled("no-unknown-property", {
+        project: input.headProjectInfo,
+        customRulesOnly: input.options.customRulesOnly,
+        ignoredTags: input.options.ignoredTags,
+        includedTags: input.options.includedTags,
+        includeTagDefaults: input.options.includeTagDefaults,
+        severityControls: buildRuleSeverityControls(input.userConfig),
+      });
+    const stencilJsxSelection = shouldCheckStencilCompiler
+      ? selectBaselineStencilJsxFiles({
+          directory: input.directory,
+          selectedRef: selectedBaselineRef,
+          snapshotDirectory: snapshot.tempDirectory,
+          lintPaths: materializedLintPaths,
+        })
+      : undefined;
     const runtimeLayers = buildRuntimeLayers({
       directory: snapshot.tempDirectory,
       hasConfigOverride: true,
       userConfig: input.userConfig,
       configSourceDirectory: input.configSourceDirectory,
       projectInfoOverride: input.headProjectInfo,
-      shouldSkipLint:
-        !input.options.lint || !input.resolvedNodeBinaryPath || materializedLintPaths.length === 0,
+      shouldSkipLint: !shouldLintBase,
       shouldRunDeadCode: input.options.deadCode,
       shouldRunSupplyChain: input.options.supplyChain,
       shouldComputeScore: false,
@@ -208,6 +249,14 @@ export const runBaselineComparison = async (
     const baseProgram = runInspectEffect(
       {
         directory: snapshot.tempDirectory,
+        jsxRuntimeConfigRoot: snapshot.tempDirectory,
+        reactStateProviderScope: stencilJsxSelection
+          ? {
+              rootDirectory: snapshot.tempDirectory,
+              ...snapshot.reactStateProviderScope,
+              stencilClassicJsxFiles: stencilJsxSelection.classicFiles,
+            }
+          : snapshot.reactStateProviderScope,
         includePaths: baseIncludePaths,
         maintainabilityFocusPaths,
         customRulesOnly: input.options.customRulesOnly,
@@ -264,22 +313,102 @@ export const runBaselineComparison = async (
         excludedDirectories: input.options.excludedProjectDirectories,
       }).map(toForwardSlashes),
     ).some((filePath) => !analyzedHeadFiles.has(filePath));
-    const diagnosticDelta = computeDiagnosticDelta({
-      headDiagnostics: input.headDiagnostics,
+    const comparison = {
       renamedFiles: snapshot.renamedFiles ?? {},
-      mapBaseLine: readBaselineLineMap(input.directory, input.baselineRef),
-      baseDiagnostics: withDiagnosticFingerprints(snapshot.tempDirectory, baseOutput.diagnostics),
+      mapBaseLine: readBaselineLineMap(input.directory, selectedBaselineRef),
       readHeadLine: () => null,
       readBaseLine: () => null,
+    };
+    let comparableBaseDiagnostics = withDiagnosticFingerprints(
+      snapshot.tempDirectory,
+      baseOutput.diagnostics,
+    );
+    let comparableHeadDiagnostics = input.headDiagnostics;
+    const ambiguousBaseFiles = stencilJsxSelection?.uncertainFiles;
+    let unattributedStencilFiles: string[] | undefined;
+    let groupDiscriminator:
+      | ((diagnostic: Diagnostic, isBase: boolean) => string | undefined)
+      | undefined;
+    if (ambiguousBaseFiles?.size) {
+      const ambiguousHeadFiles = new Set(
+        [...ambiguousBaseFiles].map((file) => snapshot.renamedFiles?.[file] ?? file),
+      );
+      const classifyBase = createStencilPropertyClassifier(
+        snapshot.tempDirectory,
+        ambiguousBaseFiles,
+      );
+      const classifyHead = createStencilPropertyClassifier(input.directory, ambiguousHeadFiles);
+      groupDiscriminator = (diagnostic, isBase) =>
+        (isBase ? classifyBase : classifyHead)(diagnostic);
+      const uncertainBase = comparableBaseDiagnostics.filter(
+        (diagnostic) => classifyBase(diagnostic) === "stencil-class",
+      );
+      if (uncertainBase.length > 0) {
+        const stencilHead = input.headDiagnostics.filter(
+          (diagnostic) => classifyHead(diagnostic) === "stencil-class",
+        );
+        // Only potentially pre-existing occurrences are uncertain. Any head
+        // surplus remains new even if every possible base occurrence was warned.
+        const knownNewStencilHead = new Set(
+          computeDiagnosticDelta({
+            ...comparison,
+            headDiagnostics: stencilHead,
+            baseDiagnostics: uncertainBase,
+          }).newDiagnostics,
+        );
+        const unattributedHead = new Set(
+          stencilHead.filter((diagnostic) => !knownNewStencilHead.has(diagnostic)),
+        );
+        const unattributedBase = new Set(uncertainBase);
+        comparableBaseDiagnostics = comparableBaseDiagnostics.filter(
+          (diagnostic) => !unattributedBase.has(diagnostic),
+        );
+        comparableHeadDiagnostics = comparableHeadDiagnostics.filter(
+          (diagnostic) => !unattributedHead.has(diagnostic),
+        );
+        if (
+          comparableBaseDiagnostics.length === 0 &&
+          comparableHeadDiagnostics.length === 0 &&
+          !filterSourceFiles(materializedLintPaths).some((file) => !ambiguousBaseFiles.has(file)) &&
+          !filterSourceFiles([...expectedHeadFiles]).some((file) => !ambiguousHeadFiles.has(file))
+        ) {
+          return null;
+        }
+        unattributedStencilFiles = [
+          ...new Set(
+            uncertainBase.map(({ filePath }) => {
+              const normalized = toForwardSlashes(filePath);
+              return snapshot.renamedFiles?.[normalized] ?? normalized;
+            }),
+          ),
+        ].sort();
+      }
+    }
+    const diagnosticDelta = computeDiagnosticDelta({
+      ...comparison,
+      headDiagnostics: comparableHeadDiagnostics,
+      baseDiagnostics: comparableBaseDiagnostics,
+      groupDiscriminator,
     });
     return {
+      unattributedStencilFiles,
+      hasUnfingerprintableLintInput:
+        input.options.lint &&
+        hasUnfingerprintableStencilLintInput(snapshot.tempDirectory, materializedLintPaths),
+      hasProviderSensitiveBaseLint:
+        input.options.lint &&
+        Boolean(
+          snapshot.reactProviderCandidateFiles?.some((filename) =>
+            baselineLintPaths.has(toForwardSlashes(filename)),
+          ),
+        ),
       displayDiagnostics: diagnosticDelta.newDiagnostics,
       baselineDelta: {
         baseRef: input.baselineRef,
         source: "base",
-        matchedCount: baseOutput.diagnostics.length - diagnosticDelta.fixedCount,
+        matchedCount: comparableBaseDiagnostics.length - diagnosticDelta.fixedCount,
         fixedCount: hasUnscannedUntrackedSourceFiles ? 0 : diagnosticDelta.fixedCount,
-        baseTotalCount: baseOutput.diagnostics.length,
+        baseTotalCount: comparableBaseDiagnostics.length,
         crossFileMatchCount: diagnosticDelta.crossFileMatchCount,
         ruleCountMatchCount: diagnosticDelta.ruleCountMatchCount,
       },

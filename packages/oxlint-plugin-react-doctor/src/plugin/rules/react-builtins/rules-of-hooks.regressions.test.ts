@@ -1,12 +1,143 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { runRule } from "../../../test-utils/run-rule.js";
+import {
+  NON_REACT_UTILITY_WORK_LARGE_CALL_COUNT,
+  NON_REACT_UTILITY_WORK_SMALL_CALL_COUNT,
+} from "../../constants/thresholds.js";
 import { clearRulesOfHooksSuppressionCache } from "./rules-of-hooks-suppression.js";
 import { rulesOfHooks } from "./rules-of-hooks.js";
 
 const runTsx = (code: string) => runRule(rulesOfHooks, code, { filename: "fixture.tsx" });
+
+describe("react-builtins/rules-of-hooks — placement advice", () => {
+  it("uses a title that covers conditional and nonconditional violations", () => {
+    expect(rulesOfHooks.title).toBe("Invalid Hook placement");
+  });
+
+  it.each(["Panel", "useExample"])(
+    "explains an unconditional nested callback in %s without claiming changing Hook order",
+    (ownerName) => {
+      const result = runRule(
+        rulesOfHooks,
+        `
+        import { useEffect } from "react";
+        const invoke = (callback: () => void) => callback();
+        export const ${ownerName} = () => {
+          invoke(() => {
+            useEffect(() => {}, []);
+          });
+          return null;
+        };
+      `,
+        { filename: "fixture.tsx", includeLocations: true },
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([
+        {
+          nodeType: "Identifier",
+          line: 6,
+          column: 12,
+          message:
+            "`useEffect` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
+        },
+      ]);
+    },
+  );
+
+  it("still reports nested callback placement when the callback is conditional", () => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      const invoke = (callback: () => void) => callback();
+      export const Panel = ({ enabled }) => {
+        if (enabled) invoke(() => { useEffect(() => {}, []); });
+        return null;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([
+      {
+        nodeType: "Identifier",
+        message:
+          "`useEffect` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.",
+      },
+    ]);
+  });
+
+  it.each([
+    "if (enabled) useEffect(() => {}, []);",
+    "if (!enabled) return null; useEffect(() => {}, []);",
+  ])("preserves conditional-order advice for %s", (hookBody) => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      export const Panel = ({ enabled }) => {
+        ${hookBody}
+        return null;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([
+      {
+        nodeType: "Identifier",
+        message:
+          "`useEffect` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.",
+      },
+    ]);
+  });
+
+  it.each(["Panel", "useExample"])("keeps top-level Hooks valid in %s", (ownerName) => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      export const ${ownerName} = () => {
+        useEffect(() => {}, []);
+        return null;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("preserves named non-Hook callback advice", () => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      export const Panel = () => {
+        const handleClick = () => { useEffect(() => {}, []); };
+        return <button onClick={handleClick} />;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([
+      {
+        nodeType: "Identifier",
+        message:
+          "`useEffect` runs inside `handleClick`, which is not a component or Hook, so React cannot attach Hook state to a render.",
+      },
+    ]);
+  });
+
+  it("preserves the conservative skip for callbacks without a known render owner", () => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      register(() => { useEffect(() => {}, []); });
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("preserves the conditional React use exception", () => {
+    const result = runTsx(`
+      import { use } from "react";
+      export const Panel = ({ enabled, promise }) => {
+        if (enabled) use(promise);
+        return null;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+});
 
 describe("react-builtins/rules-of-hooks — invariant React capability guards", () => {
   it("stays silent after the authentic named-import capability guard", () => {
@@ -587,6 +718,218 @@ describe("react-builtins/rules-of-hooks — regressions: local non-hook use* cal
       `);
     expect(result.diagnostics).toHaveLength(1);
   });
+});
+
+describe("react-builtins/rules-of-hooks — CommonJS string utilities", () => {
+  const provider = `
+    const slash = "/";
+    const backslash = "\\\\";
+    function normalizeOnWindows(value) {
+      return value.split(backslash).join(slash);
+    }
+    function normalizeOnPosix(value) {
+      return value;
+    }
+    function onWindows() {
+      return process.platform === "win32" && !process.env["SHELL"];
+    }
+    const selected = onWindows() ? normalizeOnWindows : normalizeOnPosix;
+    module.exports = {
+      usePathFormat: Object.assign(selected, { cmd: normalizeOnWindows, shell: normalizeOnPosix }),
+    };
+  `;
+  const providerWithHook = provider.replace(
+    "return value;",
+    'return require("react").useState(value)[0];',
+  );
+
+  it.each([
+    { name: "a default CommonJS package", expectedDiagnostics: 0 },
+    { name: "an explicit CommonJS package", packageType: "commonjs", expectedDiagnostics: 0 },
+    {
+      name: "a passive declaration before the import",
+      consumerPrefix: 'const version = "1";\n',
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a string argument we cannot prove",
+      argument: "pattern",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a concatenation with unknown coercion",
+      argument: "pattern + suffix",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a template with unknown coercion",
+      argument: "`${pattern}`",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an identity-only utility",
+      argument: "pattern",
+      providerSource: provider.replace(
+        "return value.split(backslash).join(slash);",
+        "return value;",
+      ),
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a React Hook branch",
+      providerSource: providerWithHook,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an edit that preserves provider size and modification time",
+      updatedProvider: providerWithHook,
+      expectedDiagnostics: 0,
+    },
+    {
+      name: "a replacement export",
+      providerSource: provider + "\nmodule.exports.usePathFormat = useExternalHook;",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a locally shadowed Object.assign",
+      providerSource: "const Object = getObjectProvider();\n" + provider,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a shadowed CommonJS module object",
+      providerSource: "const module = { exports: {} };\n" + provider,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an ES module provider in a package without a type",
+      providerSource: provider + "\nexport {};",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a modified string operation",
+      providerSource: "String.prototype.split = useExternalHook;\n" + provider,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a competing extensionless provider",
+      extensionlessProvider: true,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a nearer ES module package",
+      providerPackageType: "module",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a shadowed loader",
+      consumerPrefix: "const require = getLoader();\n",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a competing require of the same cached export",
+      consumerPrefix: `
+        const formats = require("./utils/provider.js");
+        formats.usePathFormat = require("react").useState;
+      `,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an opaque dependency evaluated before capture",
+      consumerPrefix: 'require("./initialize");\n',
+      initializer: `
+        const formats = require("./utils/provider");
+        formats.usePathFormat = require("react").useState;
+      `,
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an opaque dependency evaluated after capture",
+      consumerAfterCapture: 'require("./initialize");\n',
+      initializer: "module.exports = () => {};",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "an opaque CommonJS wrapper argument use",
+      consumerPrefix: "configure(arguments);\n",
+      expectedDiagnostics: 1,
+    },
+    {
+      name: "a native string operation reassigned through destructuring",
+      consumerAfterCapture: `
+        function replaceStringOperation(replacement) {
+          const { constructor: { prototype: operations } } = "";
+          [operations.split] = [replacement];
+        }
+      `,
+      expectedDiagnostics: 1,
+    },
+  ])(
+    "checks calls from $name",
+    ({
+      argument = "prefix + suffix",
+      consumerAfterCapture = "",
+      consumerPrefix = "",
+      expectedDiagnostics,
+      extensionlessProvider = false,
+      initializer,
+      packageType,
+      providerPackageType,
+      providerSource = provider,
+      updatedProvider,
+    }) => {
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "rules-of-hooks-commonjs-")));
+      try {
+        const providerDirectory = join(directory, "utils");
+        mkdirSync(providerDirectory);
+        writeFileSync(join(directory, "package.json"), JSON.stringify({ type: packageType }));
+        if (providerPackageType) {
+          writeFileSync(
+            join(providerDirectory, "package.json"),
+            JSON.stringify({ type: providerPackageType }),
+          );
+        }
+        const providerPath = join(providerDirectory, "provider.js");
+        const sourceLength = Math.max(providerSource.length, updatedProvider?.length ?? 0);
+        writeFileSync(providerPath, providerSource.padEnd(sourceLength));
+        if (initializer) writeFileSync(join(directory, "initialize.js"), initializer);
+        if (extensionlessProvider) {
+          writeFileSync(
+            join(providerDirectory, "provider"),
+            "module.exports = { usePathFormat: useExternalHook };",
+          );
+        }
+        const source = `
+          ${consumerPrefix}
+          const { usePathFormat } = require("./utils/provider");
+          ${consumerAfterCapture}
+          function createGlobber() {
+            const extension = "log";
+            const prefix = "events";
+            const suffix = \`.demo.\${extension}\`;
+            return {
+              search: async (pattern) => usePathFormat(${argument}),
+            };
+          }
+          module.exports = createGlobber;
+        `;
+        const filename = join(directory, "consumer.js");
+        writeFileSync(filename, source);
+        const lint = () => runRule(rulesOfHooks, source, { filename, forceJsx: false });
+        const stableTime = new Date(0);
+        if (updatedProvider) utimesSync(providerPath, stableTime, stableTime);
+        const result = lint();
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toHaveLength(expectedDiagnostics);
+        if (updatedProvider) {
+          writeFileSync(providerPath, updatedProvider.padEnd(sourceLength));
+          utimesSync(providerPath, stableTime, stableTime);
+          expect(lint().diagnostics).toHaveLength(1);
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("react-builtins/rules-of-hooks — regressions: same-named non-React useEffectEvent", () => {
@@ -1523,5 +1866,462 @@ describe("imported static data getters", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("non-React Vidstack layout utility", () => {
+  it.each([
+    { callCount: NON_REACT_UTILITY_WORK_SMALL_CALL_COUNT, mutation: "" },
+    { callCount: NON_REACT_UTILITY_WORK_LARGE_CALL_COUNT, mutation: "" },
+    {
+      callCount: NON_REACT_UTILITY_WORK_SMALL_CALL_COUNT,
+      mutation: "usePlyrLayoutClasses = replacement;",
+    },
+    {
+      callCount: NON_REACT_UTILITY_WORK_LARGE_CALL_COUNT,
+      mutation: "usePlyrLayoutClasses = replacement;",
+    },
+  ])("checks each imported reference once: $callCount $mutation", ({ callCount, mutation }) => {
+    let referenceFlagReads = 0;
+    let importedReferenceCount = 0;
+    const profiledRule: typeof rulesOfHooks = {
+      ...rulesOfHooks,
+      create: (context) => {
+        const symbol = context.scopes.rootScope.symbols.find(
+          (candidate) => candidate.name === "usePlyrLayoutClasses",
+        );
+        if (!symbol) throw new Error("Expected layout utility import binding");
+        importedReferenceCount = symbol.references.length;
+        for (const reference of symbol.references) {
+          const originalFlag = reference.flag;
+          Object.defineProperty(reference, "flag", {
+            configurable: true,
+            get: () => {
+              referenceFlagReads += 1;
+              return originalFlag;
+            },
+          });
+        }
+        return rulesOfHooks.create(context);
+      },
+    };
+    const components = Array.from(
+      { length: callCount },
+      (_, componentIndex) =>
+        `export const Panel${componentIndex} = ({ element, context }) => { useEffect(() => { if (!element) return; return usePlyrLayoutClasses(element, context); }, [element, context]); return <section />; };`,
+    ).join("\n");
+    const result = runRule(
+      profiledRule,
+      `import { useEffect } from "react"; import { usePlyrLayoutClasses } from "vidstack"; ${components} ${mutation}`,
+      { filename: "panels.tsx" },
+    );
+
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(mutation ? callCount : 0);
+    expect(referenceFlagReads).toBeGreaterThan(0);
+    expect(referenceFlagReads).toBeLessThanOrEqual(importedReferenceCount);
+  });
+
+  it.each([
+    ['import { usePlyrLayoutClasses } from "vidstack";', "usePlyrLayoutClasses(element, context)"],
+    [
+      'import { usePlyrLayoutClasses as useLayoutClasses } from "vidstack";',
+      "useLayoutClasses(element, context)",
+    ],
+  ])("accepts the exact imported utility: %s", (declaration, call) => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      ${declaration}
+      export const Panel = ({ element, context }) => {
+        useEffect(() => {
+          if (!element) return;
+          return ${call};
+        }, [element, context]);
+        return <section />;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    "export const Panel = ({element, context, enabled}) => { if (enabled) usePlyrLayoutClasses(element, context); return <section />; };",
+    "export const Panel = async ({element, context}) => { usePlyrLayoutClasses(element, context); return <section />; };",
+  ])("does not assign React ordering to the utility: %s", (component) => {
+    const result = runTsx(`import {usePlyrLayoutClasses} from "vidstack"; ${component}`);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ['import {usePlyrLayoutClasses} from "./layout";', "usePlyrLayoutClasses(element, context)"],
+    [
+      'import {usePlyrLayoutClasses} from "other-runtime";',
+      "usePlyrLayoutClasses(element, context)",
+    ],
+    [
+      'import {usePlyrLayoutClasses} from "maverick.js/react";',
+      "usePlyrLayoutClasses(element, context)",
+    ],
+    ['import usePlyrLayoutClasses from "vidstack";', "usePlyrLayoutClasses(element, context)"],
+    [
+      'import type {usePlyrLayoutClasses} from "vidstack";',
+      "usePlyrLayoutClasses(element, context)",
+    ],
+    ['import {useUnknown} from "vidstack";', "useUnknown(element, context)"],
+    ['import {useState as useCounter} from "react";', "useCounter(0)"],
+    ['import {useQuery} from "@tanstack/react-query";', "useQuery({})"],
+    [
+      'import {usePlyrLayoutClasses as importedUtility} from "vidstack"; const useLayoutClasses = importedUtility;',
+      "useLayoutClasses(element, context)",
+    ],
+    [
+      "const usePlyrLayoutClasses = () => { const [value] = useState(0); return value; };",
+      "usePlyrLayoutClasses(element, context)",
+    ],
+  ])("keeps unproven nested Hook checks: %s", (declaration, call) => {
+    const result = runTsx(`
+      import { useEffect, useState } from "react";
+      ${declaration}
+      export const Panel = ({ element, context }) => {
+        useEffect(() => {
+          if (!element) return;
+          return ${call};
+        }, [element, context]);
+        return <section />;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    "usePlyrLayoutClasses = replacement;",
+    "({utility: usePlyrLayoutClasses} = replacement);",
+    "for (usePlyrLayoutClasses of replacements) {}",
+  ])("keeps checks after an imported binding is written: %s", (mutation) => {
+    const result = runTsx(`
+      import { useEffect } from "react";
+      import { usePlyrLayoutClasses } from "vidstack";
+      ${mutation}
+      export const Panel = ({ element, context }) => {
+        useEffect(() => usePlyrLayoutClasses(element, context), [element, context]);
+        return <section />;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("does not exempt a genuine Hook that shadows the imported utility", () => {
+    const result = runTsx(`
+      import { useEffect, useState } from "react";
+      import { usePlyrLayoutClasses } from "vidstack";
+      export const Panel = () => {
+        const usePlyrLayoutClasses = () => useState(0);
+        useEffect(() => usePlyrLayoutClasses(), []);
+        return <section />;
+      };
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
+describe("async imported data getters", () => {
+  it.each(
+    [
+      {
+        name: "a primitive returned by an explicit TypeScript module",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider: "export const useData = async function () { return 3; };",
+        extra: {},
+        posixOnly: false,
+        warningCount: 0,
+      },
+      {
+        name: "a primitive const returned by an explicit JavaScript module",
+        loader: "loader.mjs",
+        providerFile: "data.mjs",
+        entry: 'import { useData as useReader } from "./data.mjs";',
+        call: "useReader()",
+        provider: 'const value = "ready"; export const useData = async () => value;',
+        extra: {},
+        posixOnly: false,
+        warningCount: 0,
+      },
+      {
+        name: "an async React Hook from the same file",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider:
+          'import { useState } from "react"; export async function useData() { return useState(3)[0]; }',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a default parameter that calls a Hook",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider:
+          'import { useState } from "react"; export async function useData(value = useState(3)[0]) { return 3; }',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "an object result",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider: 'export async function useData() { return { label: "Ready" }; }',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "an unknown call",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider: "export async function useData() { return lookup(); }",
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "an extensionless request",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data";',
+        call: "useData()",
+        provider: "export const useData = async () => 3;",
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a JavaScript specifier resolved to a TypeScript file",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mjs";',
+        call: "useData()",
+        provider: "export const useData = async () => 3;",
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a real Hook on a default export with a colliding named export",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import Data from "./data.mts";',
+        call: "Data.useData()",
+        provider:
+          'import { useState } from "react"; export const useData = async () => 3; export default { useData: () => useState(3)[0] };',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a real Hook destructured from a default export",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import Data from "./data.mts"; const { useData } = Data;',
+        call: "useData()",
+        provider:
+          'import { useState } from "react"; export const useData = async () => 3; export default { useData: () => useState(3)[0] };',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a supplier that replaces its CommonJS export",
+        loader: "loader.ts",
+        providerFile: "data.ts",
+        entry: 'import { useData } from "./data.ts";',
+        call: "useData()",
+        provider:
+          'import { useState } from "react"; export async function useData() { return 3; } module.exports.useData = () => useState(3)[0];',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a caller that replaces the required export",
+        loader: "loader.ts",
+        providerFile: "data.ts",
+        entry:
+          'import { useData } from "./data.ts"; import { useState } from "react"; const provider = require("./data.ts"); provider.useData = () => useState(3)[0];',
+        call: "useData()",
+        provider: "export async function useData() { return 3; }",
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a TypeScript importer with an ambiguous module format",
+        loader: "loader.ts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider: "export const useData = async () => 3;",
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a mutable exported function declaration",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider: "export async function useData() { return 3; }",
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a live export reassigned through a pattern",
+        loader: "loader.mts",
+        providerFile: "data.mts",
+        entry: 'import { useData } from "./data.mts";',
+        call: "useData()",
+        provider:
+          'import { useState } from "react"; export async function useData() { return 3; } ({ useData } = { useData: () => useState(3)[0] });',
+        extra: {},
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a specifier whose fragment selects another physical file",
+        loader: "loader.mts",
+        providerFile: "data.mjs#version.mjs",
+        entry: 'import { useData } from "./data.mjs#version.mjs";',
+        call: "useData()",
+        provider: "export const useData = async () => 3;",
+        extra: {
+          "data.mjs":
+            'import { useState } from "react"; export const useData = async () => useState(3)[0];',
+        },
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a specifier with an encoded character",
+        loader: "loader.mts",
+        providerFile: "data%23version.mjs",
+        entry: 'import { useData } from "./data%23version.mjs";',
+        call: "useData()",
+        provider: "export const useData = async () => 3;",
+        extra: {
+          "data#version.mjs":
+            'import { useState } from "react"; export const useData = async () => useState(3)[0];',
+        },
+        posixOnly: false,
+        warningCount: 1,
+      },
+      {
+        name: "a POSIX filename containing a literal backslash",
+        loader: "loader.mts",
+        providerFile: "directory\\data.mjs",
+        entry: 'import { useData } from "./directory\\\\data.mjs";',
+        call: "useData()",
+        provider: "export const useData = async () => 3;",
+        extra: {
+          "directory/data.mjs":
+            'import { useState } from "react"; export const useData = async () => useState(3)[0];',
+        },
+        posixOnly: true,
+        warningCount: 1,
+      },
+    ].filter(({ posixOnly }) => !posixOnly || sep === "/"),
+  )("checks $name", ({ loader, providerFile, entry, call, provider, extra, warningCount }) => {
+    const directory = mkdtempSync(join(tmpdir(), "async-hook-data-getter-"));
+    try {
+      writeFileSync(join(directory, providerFile), provider);
+      for (const [file, code] of Object.entries(extra)) {
+        const destination = join(directory, file);
+        mkdirSync(dirname(destination), { recursive: true });
+        writeFileSync(destination, code);
+      }
+      const result = runRule(
+        rulesOfHooks,
+        `${entry}\nexport async function load() { return await ${call}; }`,
+        { filename: join(directory, loader) },
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(warningCount);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("react-builtins/rules-of-hooks — named React use aliases", () => {
+  it.each([
+    ["in a conditional", "return enabled ? useValue(context) : null;"],
+    ["inside a loop", "for (const resource of contexts) useValue(resource); return null;"],
+    ["after an early return", "if (!enabled) return null; return useValue(context);"],
+  ])("allows an exact named React use alias %s", (_name, body) => {
+    const result = runTsx(`
+      import { use as useValue } from "react";
+      export function Example({ context, contexts, enabled }) { ${body} }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    [
+      "wrapped in try/catch",
+      'import { use as useValue } from "react";',
+      "function Example() { try { return useValue(resource); } catch { return null; } }",
+    ],
+    [
+      "in an event handler",
+      'import { use as useValue } from "react";',
+      "function Example() { return <button onClick={() => useValue(context)}>Read</button>; }",
+    ],
+    [
+      "in an async component",
+      'import { use as useValue } from "react";',
+      "async function Example() { return useValue(context); }",
+    ],
+    [
+      "at module scope",
+      'import { use as useValue } from "react";',
+      "const value = useValue(context);",
+    ],
+    [
+      "aliased from a regular React Hook",
+      'import { useContext as useValue } from "react";',
+      "function Example({ enabled }) { return enabled ? useValue(context) : null; }",
+    ],
+    [
+      "imported from another module",
+      'import { use as useValue } from "./hooks.js";',
+      "function Example({ enabled }) { return enabled ? useValue(context) : null; }",
+    ],
+    [
+      "shadowed by another React Hook",
+      'import { use as useValue, useContext } from "react";',
+      "function Example({ enabled }) { const useValue = useContext; return enabled ? useValue(context) : null; }",
+    ],
+  ])("preserves the warning %s", (_name, declaration, body) => {
+    const result = runTsx(`${declaration}
+${body}`);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
   });
 });

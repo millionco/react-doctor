@@ -1,3 +1,12 @@
+import {
+  isServiceHookClosureSnapshot,
+  type ServiceHookClosureSnapshot,
+} from "./service-hook-closure-snapshot.js";
+import * as path from "node:path";
+import {
+  isCrossFileClosureSnapshot,
+  type CrossFileClosureSnapshot,
+} from "./cross-file-closure-snapshot.js";
 import * as Schema from "effect/Schema";
 import { Diagnostic as DiagnosticSchema } from "@react-doctor/core/schemas";
 import type {
@@ -8,7 +17,10 @@ import type {
   ScoreResult,
   SuppressedRuleCount,
 } from "@react-doctor/core";
+import type { ReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import { isRecord } from "./git-hook-shared.js";
+import type { JsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
+import { isJsxRuntimeConfigSnapshot } from "./jsx-runtime-config-snapshot.js";
 
 export interface CachedScanPayload {
   readonly diagnostics: ReadonlyArray<Diagnostic>;
@@ -34,6 +46,10 @@ export interface CachedScanPayload {
   readonly securityScanFailureReason?: string | null;
   readonly suppressedRuleCounts?: ReadonlyArray<SuppressedRuleCount>;
   readonly manifestContentHash?: string | null;
+  readonly jsxRuntimeConfigSnapshot?: JsxRuntimeConfigSnapshot;
+  readonly serviceHookClosureSnapshot?: ServiceHookClosureSnapshot;
+  readonly crossFileClosureSnapshot?: CrossFileClosureSnapshot;
+  readonly reactStateProviderSnapshot?: ReactStateProviderSnapshot;
 }
 
 interface CachedScanPayloadFieldValidator {
@@ -120,6 +136,25 @@ const OPTIONAL_CACHED_SCAN_PAYLOAD_FIELDS: ReadonlyArray<CachedScanPayloadFieldV
   { key: "securityScanFailureReason", isValid: isNullableString },
   { key: "suppressedRuleCounts", isValid: isSuppressedRuleCountArray },
   { key: "manifestContentHash", isValid: isNullableString },
+  { key: "jsxRuntimeConfigSnapshot", isValid: isJsxRuntimeConfigSnapshot },
+  { key: "serviceHookClosureSnapshot", isValid: isServiceHookClosureSnapshot },
+  { key: "crossFileClosureSnapshot", isValid: isCrossFileClosureSnapshot },
+  {
+    key: "reactStateProviderSnapshot",
+    isValid: (value) =>
+      Array.isArray(value) &&
+      value.every(
+        (entry) =>
+          isRecord(entry) &&
+          typeof entry.filename === "string" &&
+          path.isAbsolute(entry.filename) &&
+          typeof entry.stock === "boolean" &&
+          (entry.jsxDialect === undefined ||
+            entry.jsxDialect === "automatic" ||
+            entry.jsxDialect === "classic" ||
+            entry.jsxDialect === "unknown"),
+      ),
+  },
 ];
 
 const hasValidRequiredCachedScanPayloadFields = (value: Record<string, unknown>): boolean =>

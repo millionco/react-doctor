@@ -1,3 +1,4 @@
+import type { ReactStateProviderScope } from "oxlint-plugin-react-doctor/core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,6 +16,7 @@ export interface StagedSnapshot {
    * index, or refused for resolving outside the temp tree.
    */
   readonly unmaterializedFiles: ReadonlyArray<string>;
+  readonly reactStateProviderScope?: ReactStateProviderScope;
   readonly cleanup: () => void;
 }
 
@@ -78,6 +80,13 @@ export class StagedFiles extends Context.Service<
             files: stagedFiles,
             tempDirectory,
             configSubdirectories,
+            readSnapshotConfig: (paths, checkedAncestorConfigNames, jsxCompilerPaths) =>
+              git.snapshotConfigContents({
+                directory,
+                paths,
+                checkedAncestorConfigNames,
+                jsxCompilerPaths,
+              }),
             readContent: (relativePath) =>
               git.showStagedContent(directory, relativePath, {
                 maxBufferBytes: GIT_SHOW_MAX_BUFFER_BYTES,
@@ -88,6 +97,7 @@ export class StagedFiles extends Context.Service<
                 ({
                   tempDirectory: tree.tempDirectory,
                   stagedFiles: tree.materializedFiles,
+                  reactStateProviderScope: tree.reactStateProviderScope,
                   unmaterializedFiles: tree.unmaterializedFiles,
                   cleanup: tree.cleanup,
                 }) satisfies StagedSnapshot,

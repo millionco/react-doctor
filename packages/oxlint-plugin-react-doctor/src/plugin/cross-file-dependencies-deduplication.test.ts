@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const classifierMocks = vi.hoisted(() => ({
-  classifyPackagePlatform: vi.fn(() => "web"),
+const packageLookupMocks = vi.hoisted(() => ({
+  findNearestPackageDirectory: vi.fn(() => null),
 }));
 
-vi.mock("./utils/classify-package-platform.js", () => classifierMocks);
+vi.mock("./utils/read-nearest-package-manifest.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/read-nearest-package-manifest.js")>()),
+  ...packageLookupMocks,
+}));
 
 import { collectCrossFileDependencyProbes } from "./cross-file-dependencies.js";
 
 beforeEach(() => {
-  classifierMocks.classifyPackagePlatform.mockClear();
+  packageLookupMocks.findNearestPackageDirectory.mockClear();
 });
 
 describe("collectCrossFileDependencyProbes collector deduplication", () => {
@@ -21,6 +24,6 @@ describe("collectCrossFileDependencyProbes collector deduplication", () => {
     });
 
     expect(trace).not.toBeNull();
-    expect(classifierMocks.classifyPackagePlatform).toHaveBeenCalledTimes(1);
+    expect(packageLookupMocks.findNearestPackageDirectory).toHaveBeenCalledTimes(1);
   });
 });

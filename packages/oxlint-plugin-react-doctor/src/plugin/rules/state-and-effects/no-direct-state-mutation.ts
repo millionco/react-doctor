@@ -1,7 +1,11 @@
+import { isOwnedChartOptionsStateAssignment } from "./utils/is-owned-chart-options-state-assignment.js";
+import { isWorkspaceRefVisibilityAssignment } from "../../utils/is-workspace-ref-visibility-assignment.js";
 import { MUTATING_ARRAY_METHODS } from "../../constants/js.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
 import { getRootIdentifierName } from "../../utils/get-root-identifier-name.js";
+import { getStaticStringExpression } from "../../utils/get-static-string-expression.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isUppercaseName } from "../../utils/is-uppercase-name.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
@@ -9,8 +13,10 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
 import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
+import { isClosedLocalInstanceFacadeState } from "./utils/is-closed-local-instance-facade-state.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { isNativeDomPointerEventsStateWrite } from "./utils/is-native-dom-pointer-events-state-write.js";
 
 // Global producers whose result is always plain React-owned data — never an
 // opaque third-party instance: `Array(5)`, `structuredClone(defaults)`.
@@ -213,7 +219,7 @@ export const noDirectStateMutation = defineRule({
   title: "State mutated in place",
   severity: "warn",
   recommendation:
-    "Call the setter with a brand new value instead: `setItems([...items, newItem])`, `setItems(items.filter(x => x !== target))`, or `setItems(items.toSorted(...))`. React only redraws when the value is new, so changing it in place does nothing.",
+    "Call the setter with a brand new value instead: `setItems([...items, newItem])`, `setItems(items.filter(x => x !== target))`, or `setItems(items.toSorted(...))`. When changing a nested record, copy that record and every containing object or array. Passing the same state value back can make React skip that update.",
   create: (context: RuleContext) => {
     const checkComponent = (componentBody: EsTreeNode | null | undefined): void => {
       if (!componentBody || !isNodeOfType(componentBody, "BlockStatement")) return;
@@ -232,6 +238,12 @@ export const noDirectStateMutation = defineRule({
         if (!isNodeOfType(binding.declarator.init, "CallExpression")) continue;
         const initializerArgument = binding.declarator.init.arguments?.[0];
         if (!initializerMarksPlainState(initializerArgument)) continue;
+        if (
+          isNodeOfType(binding.declarator.id, "ArrayPattern") &&
+          isClosedLocalInstanceFacadeState(binding.declarator.init, binding.declarator.id, scopes)
+        ) {
+          continue;
+        }
         const isNullishInitializer =
           !initializerArgument ||
           isNullOrUndefinedExpression(stripParenExpression(initializerArgument));
@@ -266,6 +278,24 @@ export const noDirectStateMutation = defineRule({
             parent.left === expressionRoot &&
             isNodeOfType(expressionRoot, "MemberExpression")
           ) {
+            if (isNativeDomPointerEventsStateWrite({ assignment: parent, binding, context }))
+              continue;
+            if (
+              isOwnedChartOptionsStateAssignment(
+                parent,
+                stateSymbol,
+                binding.declarator,
+                componentBody,
+                context,
+              )
+            )
+              continue;
+            const setterIdentifier = binding.declarator.id.elements?.[1];
+            if (
+              setterIdentifier &&
+              isWorkspaceRefVisibilityAssignment(context, parent, stateIdentifier, setterIdentifier)
+            )
+              continue;
             context.report({
               node: parent,
               message: `React can't tell you changed "${binding.valueName}" in place, so this update can be skipped or lost.`,
@@ -275,13 +305,19 @@ export const noDirectStateMutation = defineRule({
           if (
             !isNodeOfType(parent, "CallExpression") ||
             parent.callee !== expressionRoot ||
-            !isNodeOfType(expressionRoot, "MemberExpression") ||
-            !isNodeOfType(expressionRoot.property, "Identifier")
+            !isNodeOfType(expressionRoot, "MemberExpression")
           ) {
             continue;
           }
-          const methodName = expressionRoot.property.name;
-          if (!MUTATING_ARRAY_METHODS.has(methodName)) continue;
+          const methodKey = expressionRoot.property;
+          // Preserve the existing heuristic when a runtime key cannot be resolved.
+          const methodName =
+            getResolvedStaticPropertyName(expressionRoot, scopes, {
+              allowConstTemplateLiteral: true,
+            }) ??
+            getStaticStringExpression(methodKey) ??
+            (isNodeOfType(methodKey, "Identifier") ? methodKey.name : null);
+          if (methodName === null || !MUTATING_ARRAY_METHODS.has(methodName)) continue;
           context.report({
             node: parent,
             message: `React can't tell .${methodName}() changed "${binding.valueName}" in place, so this update can be skipped or lost.`,

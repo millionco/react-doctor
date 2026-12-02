@@ -1,10 +1,31 @@
+import { isAbsolute } from "node:path";
+import { findProgramRoot } from "../../utils/find-program-root.js";
+import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
+import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
+import { collectBrowserEffectForwardingCandidates } from "../../utils/collect-browser-effect-forwarding-candidates.js";
+import * as path from "node:path";
+import { getReactDoctorStringSetting } from "../../utils/get-react-doctor-setting.js";
+import { getFreshCallbackCoveredBindings } from "./exhaustive-deps-fresh-callback-coverage.js";
+import { readNamedVite8CallbackCompiler } from "../../utils/read-named-vite8-callback-compiler.js";
+import { STOCK_VITE8_CALLBACK_PROFILE } from "../../utils/stock-vite8-callback-profile.js";
+import { hasVerifiedStockTsupMemoFactory } from "../../utils/read-verified-stock-tsup-memo-factory.js";
+import { readDeferredMemoCaptureShape } from "./exhaustive-deps-deferred-memo-capture.js";
 import type { ReportDescriptor } from "../../utils/report-descriptor.js";
 import { isStableXstateServiceSend } from "../../utils/is-stable-xstate-service-send.js";
+import { isClosedStringMemberCapture } from "./utils/is-closed-string-member-capture.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
+import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-path.js";
+import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import { findLiteralIndexDependencyCoverage } from "../../utils/find-literal-index-dependency-coverage.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
+import { collectMemoizedCallbackCoveredDependencies } from "../../utils/collect-memoized-callback-covered-dependencies.js";
 import type {
   ReferenceDescriptor,
   ScopeAnalysis,
@@ -16,17 +37,28 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findForwardedFreshHookDependencies } from "../../utils/find-forwarded-fresh-hook-dependencies.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
+import { resolveReactUseStatePair } from "../../utils/resolve-react-use-state-pair.js";
 import { getImportSourceForName } from "../../utils/find-import-source-for-name.js";
 import { findSameFileTypeDeclarations } from "../../utils/find-same-file-type-declaration.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getAssignedExpressionForWrite } from "../../utils/get-assigned-expression-for-write.js";
 import { getStaticKeyName } from "../../utils/get-static-key-name.js";
 import { getStaticTemplateLiteralValue } from "../../utils/get-static-template-literal-value.js";
+
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
+
 import { getSymbolTypeAnnotation } from "../../utils/get-symbol-type-annotation.js";
+import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isAstNode } from "../../utils/is-ast-node.js";
 import { isReactComponentOrHookName } from "../../utils/is-react-component-or-hook-name.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHocCallbackArgument } from "../../utils/is-react-hoc-callback-argument.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isTypeOnlyImport } from "../../utils/is-type-only-import.js";
+import { normalizeFilename } from "../../utils/normalize-filename.js";
 import { shouldUseCuratedPortBehavior } from "../../utils/should-use-curated-port-behavior.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { EFFECT_HOOK_NAMES, REACT_HOC_NAMES } from "../../constants/react.js";
@@ -57,9 +89,33 @@ import {
   buildUnnecessaryDepMessage,
   buildUnstableDepMessage,
 } from "./exhaustive-deps-messages.js";
+import { isLocalCallbackRefCurrentCapture } from "./exhaustive-deps-local-callback-ref.js";
+import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned-ref.js";
+import { resolveDebouncedDependencyCallback } from "./exhaustive-deps-debounced-callback.js";
+import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
+import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
+import { resolveImportedForwarderSourceKeys } from "./exhaustive-deps-imported-forwarder.js";
 import { resolveExhaustiveDepsSettings } from "./exhaustive-deps-settings.js";
+import { isDiscardedRenderArrayDependency } from "./exhaustive-deps-render-retry.js";
 import { isSoleWriterEffectGuardCapture } from "./exhaustive-deps-sole-writer-guard.js";
+import { isStableInlineRefCurrentCapture } from "./exhaustive-deps-inline-ref-current.js";
+import { hasClosedReactValueImports } from "../../utils/has-closed-react-value-imports.js";
+import { hasConfiguredReactHookOverride } from "../../utils/has-configured-react-import-override.js";
+import { isGuardedRefCallbackRead } from "./exhaustive-deps-guarded-ref-callback.js";
+import {
+  endsWithDisabledTerminalStateGuard,
+  hasNeverArmedTerminalStateReset,
+  hasUnreachableRefGuardedStateWrite,
+} from "./exhaustive-deps-disabled-terminal-state.js";
 import { isExhaustiveDepsSuppressedAt } from "./exhaustive-deps-suppression.js";
+import { getCoveredWindowListenerCaptures } from "./exhaustive-deps-window-listener-captures.js";
+import { resolveDeclaredEffectAliasSource } from "./exhaustive-deps-declared-effect-alias.js";
+import {
+  type CoveredLookupEffect,
+  getCoveredLookupEffect,
+  isPureDerivedFunction,
+  resolveCoveredLookupSourceKeys,
+} from "./exhaustive-deps-covered-lookup.js";
 import {
   getFunctionValueNode,
   isRecursiveInitializerCapture,
@@ -223,7 +279,10 @@ const truncateAtRefCurrent = (chain: string): string => {
 //   reference is `props` in `props.foo`    → "props.foo"
 //   reference is `ref` in `ref.current`    → "ref" (`.current` access
 //                                             doesn't add a dep)
-const computeDepKey = (reference: ReferenceDescriptor): string => {
+const computeDepKey = (
+  reference: ReferenceDescriptor,
+  allowStaticComputedMembers = false,
+): string => {
   const referencedIdentifier = reference.identifier;
   let parent = referencedIdentifier.parent ?? null;
   // Strip ChainExpression wrappers (a?.b parses to `ChainExpression {
@@ -268,7 +327,9 @@ const computeDepKey = (reference: ReferenceDescriptor): string => {
     }
     break;
   }
-  const fullName = stringifyMemberChain(outermost);
+  const fullName =
+    (allowStaticComputedMembers ? stringifyStaticMemberChain(outermost) : null) ??
+    stringifyMemberChain(outermost);
   if (fullName === null) return flattenReferenceRootName(reference);
   const declarator = outermost.parent;
   if (
@@ -364,6 +425,26 @@ const stringifyMemberChain = (node: EsTreeNode): string | null => {
   return null;
 };
 
+// Restrict computed segments to single identifier-shaped string keys so the
+// dotted key representation cannot conflate a literal containing a dot
+// with a nested member. Leave all other computed paths to the existing rules.
+const stringifyStaticMemberChain = (node: EsTreeNode): string | null => {
+  const stripped = unwrapExpression(node);
+  if (!isNodeOfType(stripped, "MemberExpression")) return stringifyMemberChain(stripped);
+  const property = stripped.property;
+  if (
+    stripped.computed &&
+    (!isNodeOfType(property, "Literal") ||
+      typeof property.value !== "string" ||
+      !/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(property.value))
+  ) {
+    return null;
+  }
+  const objectName = stringifyStaticMemberChain(stripped.object);
+  const propertyName = getStaticPropertyName(stripped);
+  return objectName && propertyName !== null ? `${objectName}.${propertyName}` : null;
+};
+
 interface CaptureCollection {
   keys: Set<string>;
   // Names of bindings that the callback captured but that we filtered
@@ -385,6 +466,139 @@ interface CaptureCollection {
   outerFunctionCapturedNames: Set<string>;
 }
 
+// Resolve only a private function property transported by a direct local hook's
+// fresh memoized object. This is value provenance, not a callback-timing waiver.
+const getUniqueTailReturn = (fn: EsTreeNode): EsTreeNode | null => {
+  if (!isFunctionLike(fn) || !isNodeOfType(fn.body, "BlockStatement")) return null;
+  const tail = fn.body.body.at(-1);
+  if (!isNodeOfType(tail, "ReturnStatement") || !tail.argument) return null;
+  let otherReturn = false;
+  walkAst(fn.body, (node) => {
+    if (node !== fn.body && isFunctionLike(node)) return false;
+    if (isNodeOfType(node, "ReturnStatement") && node !== tail) otherReturn = true;
+  });
+  return otherReturn ? null : unwrapExpression(tail.argument);
+};
+
+// Direct eval can observe parameter properties absent from resolved references.
+// Keep this fence local to the new returned-helper provenance route.
+const hasSelectedHelperDirectEval = (helper: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  let found = false;
+  walkAst(helper, (node) => {
+    if (found) return false;
+    if (!isNodeOfType(node, "CallExpression")) return;
+    const callee = unwrapExpression(node.callee);
+    if (
+      isNodeOfType(callee, "Identifier") &&
+      callee.name === "eval" &&
+      scopes.isGlobalReference(callee)
+    )
+      found = true;
+  });
+  return found;
+};
+
+const resolveMemoizedLocalHookProperty = (
+  callee: EsTreeNode,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  if (!isNodeOfType(callee, "Identifier")) return null;
+  const symbol = scopes.symbolFor(callee);
+  const declaration = symbol?.declarationNode;
+  const program = findProgramRoot(callee);
+  if (
+    !symbol ||
+    symbol.kind !== "const" ||
+    !program ||
+    !isSymbolReadOnly(symbol) ||
+    !hasCompleteSymbolReferences(symbol, program, scopes) ||
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    !isNodeOfType(declaration.id, "ObjectPattern") ||
+    !isNodeOfType(declaration.init, "CallExpression") ||
+    declaration.init.optional ||
+    declaration.init.arguments.length !== 0
+  )
+    return null;
+  let propertyName: string | null = null;
+  for (const property of declaration.id.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.kind !== "init" ||
+      property.computed ||
+      property.method ||
+      !isNodeOfType(property.value, "Identifier")
+    )
+      return null;
+    const name = getStaticPropertyKeyName(property);
+    if (!name || name === "__proto__") return null;
+    if (scopes.symbolFor(property.value) === symbol) propertyName = name;
+  }
+  if (!propertyName) return null;
+  const hook = resolveExactLocalFunction(declaration.init.callee, scopes);
+  if (!hook || !isFunctionLike(hook) || hook.async || hook.generator || hook.params.length !== 0)
+    return null;
+  const memo = getUniqueTailReturn(hook);
+  if (
+    !isNodeOfType(memo, "CallExpression") ||
+    memo.optional ||
+    memo.arguments.length !== 2 ||
+    !isNodeOfType(memo.callee, "Identifier") ||
+    !isNodeOfType(memo.arguments[1], "ArrayExpression") ||
+    memo.arguments[1].elements.some((entry) => !entry || isNodeOfType(entry, "SpreadElement"))
+  )
+    return null;
+  const imported = resolveImportedApiReference(memo.callee, scopes);
+  const memoSymbol = scopes.symbolFor(memo.callee);
+  const importedDeclaration = memoSymbol && getImportDeclarationForSymbol(memoSymbol);
+  if (
+    imported?.source !== "react" ||
+    imported.importedName !== "useMemo" ||
+    imported.isNamespace ||
+    !memoSymbol ||
+    !isSymbolReadOnly(memoSymbol) ||
+    importedDeclaration?.importKind === "type" ||
+    importedDeclaration?.attributes?.length
+  )
+    return null;
+  const factory = memo.arguments[0];
+  if (
+    !isNodeOfType(factory, "ArrowFunctionExpression") ||
+    factory.async ||
+    factory.params.length !== 0
+  )
+    return null;
+  const returned = getUniqueTailReturn(factory);
+  if (!isNodeOfType(returned, "ObjectExpression")) return null;
+  const names = new Set<string>();
+  let selected: EsTreeNode | null = null;
+  for (const property of returned.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.kind !== "init" ||
+      property.computed ||
+      property.method ||
+      !isNodeOfType(property.value, "Identifier")
+    )
+      return null;
+    const name = getStaticPropertyKeyName(property);
+    if (!name || name === "__proto__" || names.has(name)) return null;
+    names.add(name);
+    const binding = scopes.symbolFor(property.value);
+    if (
+      !binding ||
+      binding.kind !== "const" ||
+      !isSymbolReadOnly(binding) ||
+      !hasCompleteSymbolReferences(binding, program, scopes) ||
+      findEnclosingFunction(binding.declarationNode) !== factory ||
+      !isNodeOfType(binding.initializer, "ArrowFunctionExpression") ||
+      binding.initializer.async
+    )
+      return null;
+    if (name === propertyName) selected = binding.initializer;
+  }
+  return selected && !hasSelectedHelperDirectEval(selected, scopes) ? selected : null;
+};
+
 const resolveCalledArgumentPropertyKeys = (
   reference: ReferenceDescriptor,
   scopes: ScopeAnalysis,
@@ -393,7 +607,9 @@ const resolveCalledArgumentPropertyKeys = (
   const call = argument.parent;
   if (!isNodeOfType(call, "CallExpression") || call.callee === argument) return null;
   const position = call.arguments.findIndex((candidate) => candidate === argument);
-  const helper = resolveExactLocalFunction(call.callee, scopes);
+  const helper =
+    resolveExactLocalFunction(call.callee, scopes) ??
+    resolveMemoizedLocalHookProperty(call.callee, scopes);
   if (
     position < 0 ||
     call.arguments
@@ -432,6 +648,250 @@ const resolveCalledArgumentPropertyKeys = (
   return keys;
 };
 
+interface ProjectedBooleanMemoTest {
+  readonly guard: EsTreeNode;
+  readonly verifiedResult: boolean;
+}
+
+const readBooleanProjection = (node: EsTreeNode, scopes: ScopeAnalysis): EsTreeNode | null => {
+  if (isNodeOfType(node, "UnaryExpression") && node.operator === "!") {
+    const inner = unwrapExpression(node.argument);
+    return isNodeOfType(inner, "UnaryExpression") && inner.operator === "!" ? inner.argument : null;
+  }
+  if (isNodeOfType(node, "CallExpression") && !node.optional && node.arguments.length === 1) {
+    const callee = unwrapExpression(node.callee);
+    const [argument] = node.arguments;
+    if (
+      isNodeOfType(callee, "Identifier") &&
+      callee.name === "Boolean" &&
+      !isNodeOfType(argument, "SpreadElement") &&
+      isProvenUnmodifiedGlobalNamespaceReference(callee, "Boolean", scopes, undefined, true)
+    ) {
+      return argument;
+    }
+  }
+  if (!isNodeOfType(node, "ConditionalExpression")) return null;
+  const consequent = unwrapExpression(node.consequent);
+  const alternate = unwrapExpression(node.alternate);
+  return isNodeOfType(consequent, "Literal") &&
+    consequent.value === true &&
+    isNodeOfType(alternate, "Literal") &&
+    alternate.value === false
+    ? node.test
+    : null;
+};
+
+const isCallableExpression = (node: EsTreeNode | null): boolean =>
+  isNodeOfType(node, "ArrowFunctionExpression") || isNodeOfType(node, "FunctionExpression");
+
+const isInertDefault = (node: EsTreeNode): boolean =>
+  isNodeOfType(node, "Identifier") ||
+  (isNodeOfType(node, "AssignmentPattern") &&
+    isNodeOfType(node.left, "Identifier") &&
+    isNodeOfType(unwrapExpression(node.right), "Literal"));
+
+const returnsCallableWithoutEvaluatingArgument = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const callee = unwrapExpression(call.callee);
+  const [argument] = call.arguments;
+  if (
+    call.optional ||
+    call.arguments.length !== 1 ||
+    !argument ||
+    !isCallableExpression(unwrapExpression(argument)) ||
+    !isNodeOfType(callee, "Identifier")
+  ) {
+    return false;
+  }
+
+  const symbol = scopes.symbolFor(callee);
+  if (!symbol || !isSymbolReadOnly(symbol)) return false;
+  const declaration = symbol.declarationNode;
+  const container = isNodeOfType(declaration, "VariableDeclarator")
+    ? declaration.parent?.parent
+    : declaration.parent;
+  if (!isNodeOfType(container, "Program")) return false;
+
+  const factory = isNodeOfType(declaration, "FunctionDeclaration")
+    ? declaration
+    : getDirectConstInitializer(symbol);
+  if (!isFunctionLike(factory) || factory.async || factory.generator) return false;
+  if (!isNodeOfType(factory.params[0], "Identifier") || !factory.params.every(isInertDefault))
+    return false;
+
+  const body = unwrapExpression(factory.body);
+  if (!isNodeOfType(body, "BlockStatement")) return isCallableExpression(body);
+  const terminal = body.body.at(-1);
+  return (
+    isNodeOfType(terminal, "ReturnStatement") &&
+    terminal.argument !== null &&
+    isCallableExpression(unwrapExpression(terminal.argument)) &&
+    body.body
+      .slice(0, -1)
+      .every(
+        (statement) =>
+          isNodeOfType(statement, "VariableDeclaration") &&
+          (statement.kind === "let" || statement.kind === "var") &&
+          statement.declarations.every(
+            (binding) => isNodeOfType(binding.id, "Identifier") && !binding.init,
+          ),
+      )
+  );
+};
+
+const isDeferredMemoResult = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const value = unwrapExpression(node);
+  return (
+    isCallableExpression(value) ||
+    isNodeOfType(value, "Literal") ||
+    (isNodeOfType(value, "Identifier") &&
+      value.name === "undefined" &&
+      scopes.isGlobalReference(value)) ||
+    (isNodeOfType(value, "CallExpression") &&
+      returnsCallableWithoutEvaluatingArgument(value, scopes))
+  );
+};
+
+const isEagerMemoMemberRead = (node: EsTreeNode): boolean => {
+  const value = unwrapExpression(node);
+  return isNodeOfType(
+    isNodeOfType(value, "ChainExpression") ? value.expression : value,
+    "MemberExpression",
+  );
+};
+
+const findProjectedBooleanMemoTest = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  callback: EsTreeNode,
+  deps: EsTreeNodeOfType<"ArrayExpression">,
+  scopes: ScopeAnalysis,
+): ProjectedBooleanMemoTest | undefined => {
+  const [dependency] = deps.elements;
+  if (
+    call.optional ||
+    call.arguments.length !== 2 ||
+    deps.elements.length !== 1 ||
+    !dependency ||
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length !== 0
+  )
+    return undefined;
+
+  const callee = unwrapExpression(call.callee);
+  const imported = isNodeOfType(callee, "Identifier") ? scopes.symbolFor(callee) : null;
+  const importDeclaration = imported && getImportDeclarationForSymbol(imported);
+  if (
+    !imported ||
+    !importDeclaration ||
+    importDeclaration.source.value !== "react" ||
+    importDeclaration.importKind === "type" ||
+    !isNodeOfType(imported.declarationNode, "ImportSpecifier") ||
+    imported.declarationNode.importKind === "type" ||
+    getImportedName(imported.declarationNode) !== "useMemo"
+  )
+    return undefined;
+
+  const projection = unwrapExpression(dependency);
+  const body = unwrapExpression(callback.body);
+  if (!isNodeOfType(body, "ConditionalExpression")) return undefined;
+  const operand = readBooleanProjection(projection, scopes);
+  const test = unwrapExpression(body.test);
+  if (!operand || !isNodeOfType(test, "Identifier") || !isSameSymbol(test, operand, scopes))
+    return undefined;
+  const verifiedResult =
+    isDeferredMemoResult(body.consequent, scopes) && isDeferredMemoResult(body.alternate, scopes);
+  if (
+    !verifiedResult &&
+    (!isNodeOfType(projection, "ConditionalExpression") ||
+      isEagerMemoMemberRead(body.consequent) ||
+      isEagerMemoMemberRead(body.alternate))
+  )
+    return undefined;
+
+  // A default or namespace import can expose the writable React export object
+  // in CommonJS interop builds, even when the call uses a named import.
+  const program = scopes.rootScope.node;
+  if (
+    !isNodeOfType(program, "Program") ||
+    program.body.some(
+      (statement) =>
+        isNodeOfType(statement, "ImportDeclaration") &&
+        statement.source.value === "react" &&
+        statement.importKind !== "type" &&
+        statement.specifiers.some(
+          (specifier) =>
+            !isNodeOfType(specifier, "ImportSpecifier") ||
+            (specifier.importKind !== "type" && getImportedName(specifier) === "default"),
+        ),
+    )
+  )
+    return undefined;
+
+  const symbol = scopes.symbolFor(test);
+  if (
+    !symbol ||
+    (symbol.kind !== "const" &&
+      !(symbol.kind === "parameter" && isNodeOfType(symbol.declarationNode, "ObjectPattern"))) ||
+    symbol.references.some((reference) => reference.flag !== "read") ||
+    !hasCompleteSymbolReferences(symbol, scopes.rootScope.node, scopes) ||
+    closureCaptures(callback, scopes).some(
+      (reference) => reference.resolvedSymbol === symbol && reference.identifier !== test,
+    )
+  )
+    return undefined;
+
+  // Destructured parameters do not alias arguments. Dynamic lexical access
+  // can still read the original value, and CommonJS loaders can expose the
+  // React export object behind a compiled named import.
+  const lexicalReadBoundary = verifiedResult
+    ? (findEnclosingFunction(callback) ?? callback)
+    : callback;
+  let usesDynamicAccess = false;
+  walkAst(program, (node) => {
+    if (usesDynamicAccess) return false;
+    if (
+      ((isNodeOfType(node, "Identifier") && node.name === "arguments") ||
+        isNodeOfType(node, "ThisExpression") ||
+        isNodeOfType(node, "Super") ||
+        (isNodeOfType(node, "MetaProperty") && node.meta.name === "new")) &&
+      isAstDescendant(node, lexicalReadBoundary)
+    ) {
+      usesDynamicAccess = true;
+      return false;
+    }
+    if (
+      isNodeOfType(node, "WithStatement") ||
+      isNodeOfType(node, "ImportExpression") ||
+      isNodeOfType(node, "TSImportEqualsDeclaration") ||
+      (isNodeOfType(node, "ImportDeclaration") &&
+        node.importKind !== "type" &&
+        (node.source.value === "node:module" || node.source.value === "module")) ||
+      (isNodeOfType(node, "Identifier") &&
+        (node.name === "require" || node.name === "module") &&
+        scopes.referenceFor(node))
+    )
+      usesDynamicAccess = true;
+    if (isNodeOfType(node, "MemberExpression")) {
+      const property = getStaticPropertyName(node);
+      if (property === "require" || property === "createRequire" || property === "getBuiltinModule")
+        usesDynamicAccess = true;
+    }
+    if (isNodeOfType(node, "CallExpression") && !node.optional) {
+      const callee = unwrapExpression(node.callee);
+      if (isNodeOfType(callee, "Identifier") && callee.name === "eval") usesDynamicAccess = true;
+    }
+  });
+  return usesDynamicAccess ? undefined : { guard: test, verifiedResult };
+};
+
+interface PrivateLiteralReadContext {
+  readonly hookCall: EsTreeNode;
+  readonly declaredSymbols: ReadonlySet<SymbolDescriptor>;
+}
+
 const collectCaptureDepKeys = (
   callback: EsTreeNode,
   scopes: ScopeAnalysis,
@@ -439,8 +899,27 @@ const collectCaptureDepKeys = (
   declaredKeys?: ReadonlySet<string>,
   allowSoleWriterEffectGuards = false,
   filename?: string,
+  hookCall?: EsTreeNode,
+  localCallbackRefConsumer?: EsTreeNodeOfType<"CallExpression">,
+  projectedBooleanMemoTest?: EsTreeNode,
+  coveredWindowListenerCaptures?: ReadonlyMap<SymbolDescriptor, ReadonlySet<string>>,
+  coveredLookupEffect?: CoveredLookupEffect,
+  privateLiteralReads?: PrivateLiteralReadContext,
+  coveredBooleanGuard?: EsTreeNode,
+  declaredAliasSymbols?: ReadonlySet<SymbolDescriptor>,
+  declaredImportedForwarderDeps?: ReadonlyMap<string, EsTreeNode>,
+  omittedMemoGuard?: EsTreeNode,
+  allowFunctionalUpdaterForwarders = false,
+  allowStaticComputedMembers = false,
 ): CaptureCollection => {
   const keys = new Set<string>();
+  const projectedLiterals = privateLiteralReads
+    ? new Map<SymbolDescriptor, ReadonlySet<string> | null>()
+    : null;
+  const projectedAliases = declaredAliasSymbols
+    ? new Map<SymbolDescriptor, SymbolDescriptor | null>()
+    : null;
+  let stockReactProvider: boolean | undefined;
   const stableCapturedNames = new Set<string>();
   const moduleScopeCapturedNames = new Set<string>();
   const outerFunctionCapturedNames = new Set<string>();
@@ -449,9 +928,17 @@ const collectCaptureDepKeys = (
     ? scopes.ownScopeFor(componentOrHookFunction)
     : null;
   for (const reference of closureCaptures(callback, scopes)) {
+    if (reference.identifier === projectedBooleanMemoTest) continue;
+    if (reference.identifier === coveredBooleanGuard) continue;
+    if (reference.identifier === omittedMemoGuard) continue;
     const symbol = reference.resolvedSymbol;
     if (!symbol) continue;
     if (isRecursiveInitializerCapture(symbol, callback)) continue;
+    const coveredListenerKeys = coveredWindowListenerCaptures?.get(symbol);
+    if (coveredListenerKeys) {
+      for (const key of coveredListenerKeys) keys.add(key);
+      continue;
+    }
     if (allowSoleWriterEffectGuards && isSoleWriterEffectGuardCapture(symbol, callback, scopes)) {
       stableCapturedNames.add(symbol.name);
       continue;
@@ -477,8 +964,26 @@ const collectCaptureDepKeys = (
       outerFunctionCapturedNames.add(symbol.name);
       continue;
     }
-    const depKey = computeDepKey(reference);
+    const depKey = computeDepKey(reference, allowStaticComputedMembers);
     if (!depKey) continue;
+    if (isStableInlineRefCurrentCapture(reference, symbol, callback, scopes, filename)) {
+      stableCapturedNames.add(depKey);
+      continue;
+    }
+    if (
+      localCallbackRefConsumer &&
+      depKey === symbol.name &&
+      ![...(declaredKeys ?? [])].some((key) => key === depKey || key.startsWith(`${depKey}.`)) &&
+      isLocalCallbackRefCurrentCapture(
+        reference,
+        symbol,
+        localCallbackRefConsumer,
+        callback,
+        scopes,
+      )
+    ) {
+      continue;
+    }
     if (
       depKey === symbol.name &&
       isBooleanGuardReference(reference.identifier) &&
@@ -486,9 +991,92 @@ const collectCaptureDepKeys = (
     ) {
       continue;
     }
-    if (isStableRefContainerCapture(symbol, depKey, scopes)) {
+    if (
+      isGuardedRefCallbackRead(reference.identifier, symbol, callback, scopes) &&
+      ![...(declaredKeys ?? [])].some((key) => isMatchingDepOrPrefix(key, depKey)) &&
+      (stockReactProvider ??=
+        filename !== undefined &&
+        isAbsolute(filename) &&
+        hasClosedReactValueImports(scopes) &&
+        !hasConfiguredReactHookOverride(filename))
+    ) {
+      continue;
+    }
+    if (
+      isStableRefContainerCapture(symbol, depKey, scopes) ||
+      isClosedStringMemberCapture({
+        reference,
+        dependencyKey: depKey,
+        callback,
+        hookCall,
+        scopes,
+      }) ||
+      (!declaredExactBindingKeys?.has(depKey) &&
+        isLocalReturnedRefCurrentWrite(
+          reference,
+          callback,
+          componentOrHookFunction,
+          scopes,
+          filename,
+        ))
+    ) {
       stableCapturedNames.add(depKey);
       continue;
+    }
+    if (
+      privateLiteralReads &&
+      projectedLiterals &&
+      symbol.kind === "const" &&
+      !declaredExactBindingKeys?.has(symbol.name)
+    ) {
+      if (!projectedLiterals.has(symbol)) {
+        projectedLiterals.set(
+          symbol,
+          [...(declaredKeys ?? [])].some((key) => key.startsWith(`${symbol.name}.`))
+            ? null
+            : resolvePrivateLiteralReadSourceKeys(
+                symbol,
+                callback,
+                privateLiteralReads.hookCall,
+                privateLiteralReads.declaredSymbols,
+                scopes,
+              ),
+        );
+      }
+      const sourceKeys = projectedLiterals.get(symbol);
+      if (sourceKeys) {
+        for (const sourceKey of sourceKeys) keys.add(sourceKey);
+        continue;
+      }
+    }
+    if (
+      hookCall &&
+      declaredAliasSymbols &&
+      projectedAliases &&
+      depKey.startsWith(`${symbol.name}.`)
+    ) {
+      if (!projectedAliases.has(symbol)) {
+        const aliasAlreadyDeclared = [...(declaredKeys ?? [])].some(
+          (key) => key === symbol.name || key.startsWith(`${symbol.name}.`),
+        );
+        projectedAliases.set(
+          symbol,
+          aliasAlreadyDeclared
+            ? null
+            : resolveDeclaredEffectAliasSource(
+                symbol,
+                callback,
+                hookCall,
+                declaredAliasSymbols,
+                scopes,
+              ),
+        );
+      }
+      const source = projectedAliases.get(symbol);
+      if (source) {
+        keys.add(source.name);
+        continue;
+      }
     }
     if (depKey === symbol.name) {
       if (declaredExactBindingKeys?.has(depKey)) {
@@ -497,9 +1085,23 @@ const collectCaptureDepKeys = (
       }
       const identitySourceKeys =
         resolveCalledArgumentPropertyKeys(reference, scopes) ??
+        (allowFunctionalUpdaterForwarders
+          ? resolveFunctionalUpdaterForwarderSourceKeys(reference, symbol, scopes, declaredKeys)
+          : null) ??
         resolvePureCalledFunctionSourceKeys(reference, symbol, scopes) ??
+        (declaredImportedForwarderDeps
+          ? resolveImportedForwarderSourceKeys(
+              reference,
+              symbol,
+              scopes,
+              declaredImportedForwarderDeps,
+            )
+          : null) ??
         resolveRenderDerivedMutableSourceKeys(reference, symbol, scopes) ??
-        resolveReactiveIdentitySourceKeys(symbol, scopes);
+        resolveReactiveIdentitySourceKeys(symbol, scopes) ??
+        (coveredLookupEffect
+          ? resolveCoveredLookupSourceKeys(reference, symbol, scopes, coveredLookupEffect)
+          : null);
       if (identitySourceKeys) {
         if (identitySourceKeys.size === 0) stableCapturedNames.add(depKey);
         for (const identitySourceKey of identitySourceKeys) keys.add(identitySourceKey);
@@ -655,67 +1257,6 @@ const resolveReactiveIdentitySourceKeys = (
   return resolveIdentitySourceKeysFromExpression(symbol.initializer, scopes, new Set([symbol.id]));
 };
 
-const isPureDerivedExpression = (expression: EsTreeNode): boolean => {
-  const candidate = unwrapExpression(expression);
-  if (isNodeOfType(candidate, "Literal") || isNodeOfType(candidate, "Identifier")) return true;
-  if (isNodeOfType(candidate, "MemberExpression")) {
-    return (
-      isPureDerivedExpression(candidate.object) &&
-      (!candidate.computed || isPureDerivedExpression(candidate.property))
-    );
-  }
-  if (isNodeOfType(candidate, "BinaryExpression") || isNodeOfType(candidate, "LogicalExpression")) {
-    return isPureDerivedExpression(candidate.left) && isPureDerivedExpression(candidate.right);
-  }
-  if (isNodeOfType(candidate, "UnaryExpression")) {
-    return candidate.operator !== "delete" && isPureDerivedExpression(candidate.argument);
-  }
-  if (isNodeOfType(candidate, "ConditionalExpression")) {
-    return (
-      isPureDerivedExpression(candidate.test) &&
-      isPureDerivedExpression(candidate.consequent) &&
-      isPureDerivedExpression(candidate.alternate)
-    );
-  }
-  if (isNodeOfType(candidate, "TemplateLiteral")) {
-    return candidate.expressions.every((nestedExpression) =>
-      isPureDerivedExpression(nestedExpression),
-    );
-  }
-  return false;
-};
-
-const isPureDerivedStatement = (statement: EsTreeNode): boolean => {
-  if (isNodeOfType(statement, "BlockStatement")) {
-    return statement.body.every((nestedStatement) => isPureDerivedStatement(nestedStatement));
-  }
-  if (isNodeOfType(statement, "ReturnStatement")) {
-    return !statement.argument || isPureDerivedExpression(statement.argument);
-  }
-  if (isNodeOfType(statement, "IfStatement")) {
-    return (
-      isPureDerivedExpression(statement.test) &&
-      isPureDerivedStatement(statement.consequent) &&
-      (!statement.alternate || isPureDerivedStatement(statement.alternate))
-    );
-  }
-  return false;
-};
-
-const isPureDerivedFunction = (functionNode: EsTreeNode): boolean => {
-  if (
-    !isNodeOfType(functionNode, "FunctionDeclaration") &&
-    !isNodeOfType(functionNode, "FunctionExpression") &&
-    !isNodeOfType(functionNode, "ArrowFunctionExpression")
-  ) {
-    return false;
-  }
-  if (functionNode.async || functionNode.generator) return false;
-  return isNodeOfType(functionNode.body, "BlockStatement")
-    ? isPureDerivedStatement(functionNode.body)
-    : isPureDerivedExpression(functionNode.body);
-};
-
 const resolvePureCalledFunctionSourceKeys = (
   reference: ReferenceDescriptor,
   symbol: SymbolDescriptor,
@@ -748,6 +1289,203 @@ const resolvePureCalledFunctionSourceKeys = (
     sourceKeys.add(capturedKey);
   }
   return sourceKeys.size > 0 ? sourceKeys : null;
+};
+
+const isFreshStateRecordFactory = (
+  fallback: EsTreeNode,
+  discriminator: EsTreeNode,
+  key: string,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    !isNodeOfType(fallback, "CallExpression") ||
+    fallback.optional ||
+    !isNodeOfType(fallback.callee, "Identifier") ||
+    fallback.arguments.length !== 1 ||
+    !isNodeOfType(fallback.arguments[0], "Identifier") ||
+    scopes.symbolFor(fallback.arguments[0]) !== scopes.symbolFor(discriminator)
+  )
+    return false;
+  const symbol = scopes.symbolFor(fallback.callee);
+  const factory = symbol && getDirectConstInitializer(symbol);
+  if (
+    !symbol ||
+    !isOutsideAllFunctions(symbol) ||
+    !isNodeOfType(factory, "ArrowFunctionExpression") ||
+    factory.async ||
+    factory.params.length !== 1 ||
+    !isNodeOfType(factory.params[0], "Identifier")
+  )
+    return false;
+  const parameter = scopes.symbolFor(factory.params[0]);
+  const record = unwrapExpression(factory.body);
+  if (!parameter || !isNodeOfType(record, "ObjectExpression")) return false;
+  const keys = new Set<string>();
+  for (const property of record.properties) {
+    if (
+      !isNodeOfType(property, "Property") ||
+      property.computed ||
+      property.kind !== "init" ||
+      property.method
+    )
+      return false;
+    const name = getStaticPropertyKeyName(property);
+    if (!name || name === "__proto__" || keys.has(name)) return false;
+    keys.add(name);
+    const value = unwrapExpression(property.value);
+    if (name === key) {
+      if (!isNodeOfType(value, "Identifier") || scopes.symbolFor(value) !== parameter) return false;
+      continue;
+    }
+    if (isNodeOfType(value, "Literal")) continue;
+    if (
+      !isNodeOfType(value, "NewExpression") ||
+      value.arguments.length !== 0 ||
+      !isNodeOfType(value.callee, "Identifier") ||
+      !["Map", "Set"].includes(value.callee.name) ||
+      !scopes.isGlobalReference(value.callee)
+    )
+      return false;
+  }
+  return keys.has(key);
+};
+
+const resolveFunctionalUpdaterForwarderSourceKeys = (
+  reference: ReferenceDescriptor,
+  symbol: SymbolDescriptor,
+  scopes: ScopeAnalysis,
+  declaredKeys: ReadonlySet<string> | undefined,
+): Set<string> | null => {
+  const caller = reference.identifier.parent;
+  const forwarder = getDirectConstInitializer(symbol);
+  if (
+    reference.flag !== "read" ||
+    symbol.references.some(({ flag, identifier }) => {
+      const parent = identifier.parent;
+      return (
+        flag !== "read" ||
+        !isNodeOfType(parent, "CallExpression") ||
+        parent.callee !== identifier ||
+        parent.optional
+      );
+    }) ||
+    !isNodeOfType(caller, "CallExpression") ||
+    caller.callee !== reference.identifier ||
+    caller.optional ||
+    caller.arguments.length !== 1 ||
+    !isFunctionLike(caller.arguments[0]) ||
+    !isNodeOfType(forwarder, "ArrowFunctionExpression") ||
+    forwarder.async ||
+    forwarder.params.length !== 1 ||
+    !isNodeOfType(forwarder.params[0], "Identifier")
+  )
+    return null;
+  const owner = findEnclosingFunction(forwarder);
+  const transformParameter = scopes.symbolFor(forwarder.params[0]);
+  const write = unwrapExpression(forwarder.body);
+  if (
+    !owner ||
+    !transformParameter ||
+    !isNodeOfType(write, "CallExpression") ||
+    write.optional ||
+    !isNodeOfType(write.callee, "Identifier") ||
+    write.arguments.length !== 1
+  )
+    return null;
+  const pair = resolveReactUseStatePair(write.callee, scopes);
+  const hook = pair?.declarator.init;
+  const updater = write.arguments[0];
+  if (
+    !pair ||
+    !isNodeOfType(hook, "CallExpression") ||
+    !isReactApiCall(hook, "useState", scopes) ||
+    findEnclosingFunction(pair.declarator) !== owner ||
+    pair.setterSymbol !== scopes.symbolFor(write.callee) ||
+    pair.setterSymbol.references.some(({ flag }) => flag !== "read") ||
+    !isNodeOfType(updater, "ArrowFunctionExpression") ||
+    updater.async ||
+    updater.params.length !== 1 ||
+    !isNodeOfType(updater.params[0], "Identifier")
+  )
+    return null;
+  const previous = scopes.symbolFor(updater.params[0]);
+  const transform = unwrapExpression(updater.body);
+  if (
+    !previous ||
+    !isNodeOfType(transform, "CallExpression") ||
+    transform.optional ||
+    !isNodeOfType(transform.callee, "Identifier") ||
+    scopes.symbolFor(transform.callee) !== transformParameter ||
+    transform.arguments.length !== 1
+  )
+    return null;
+  const choice = transform.arguments[0];
+  if (
+    !isNodeOfType(choice, "ConditionalExpression") ||
+    !isNodeOfType(choice.test, "BinaryExpression") ||
+    choice.test.operator !== "===" ||
+    !isNodeOfType(choice.test.left, "MemberExpression") ||
+    choice.test.left.optional ||
+    choice.test.left.computed ||
+    !isNodeOfType(choice.test.left.object, "Identifier") ||
+    scopes.symbolFor(choice.test.left.object) !== previous ||
+    !isNodeOfType(choice.test.right, "Identifier") ||
+    !isNodeOfType(choice.consequent, "Identifier") ||
+    scopes.symbolFor(choice.consequent) !== previous
+  )
+    return null;
+  const key = getStaticPropertyName(choice.test.left);
+  const source = scopes.symbolFor(choice.test.right);
+  const callback = findEnclosingFunction(caller);
+  const program = findProgramRoot(forwarder);
+  const callbackRoot = callback && findTransparentExpressionRoot(callback);
+  const hookCall = callbackRoot?.parent;
+  if (
+    !key ||
+    !source ||
+    !declaredKeys?.has(source.name) ||
+    (source.kind !== "const" && source.kind !== "parameter") ||
+    !program ||
+    !hasCompleteSymbolReferences(source, program, scopes) ||
+    !hasCompleteSymbolReferences(symbol, program, scopes) ||
+    !hasCompleteSymbolReferences(pair.setterSymbol, program, scopes) ||
+    source.references.some(
+      ({ flag, identifier }) => flag !== "read" || isWithinAssignmentTarget(identifier),
+    ) ||
+    !callback ||
+    findEnclosingFunction(callback) !== owner ||
+    !isNodeOfType(hookCall, "CallExpression") ||
+    hookCall.arguments[0] !== callbackRoot ||
+    !isReactApiCall(hookCall, "useEffect", scopes) ||
+    !isNodeOfType(hookCall.arguments[1], "ArrayExpression") ||
+    !hookCall.arguments[1].elements.some(
+      (element) => isNodeOfType(element, "Identifier") && scopes.symbolFor(element) === source,
+    ) ||
+    !isFreshStateRecordFactory(choice.alternate, choice.test.right, key, scopes)
+  )
+    return null;
+  for (const capture of closureCaptures(callback, scopes)) {
+    const captured = capture.resolvedSymbol;
+    if (
+      !captured ||
+      captured.id === symbol.id ||
+      isOutsideAllFunctions(captured) ||
+      symbolHasStableValue(captured, scopes)
+    )
+      continue;
+    const capturedKey = computeDepKey(capture);
+    if (![...declaredKeys].some((declared) => isMatchingDepOrPrefix(declared, capturedKey)))
+      return null;
+  }
+  let opaque = false;
+  walkAst(owner, (node) => {
+    if (opaque) return false;
+    opaque =
+      isNodeOfType(node, "WithStatement") ||
+      (isNodeOfType(node, "Identifier") && node.name === "eval");
+    return !opaque;
+  });
+  return opaque ? null : new Set([source.name]);
 };
 
 const mergeDerivedExpressionSourceKeys = (
@@ -1711,6 +2449,7 @@ const isProvablyRenderChangingSetterCall = (
 const findRenderChangingStateSetterName = (
   node: EsTreeNode,
   scopes: ScopeAnalysis,
+  filename: string | undefined,
 ): string | null => {
   let setterName: string | null = null;
   const visit = (current: EsTreeNode): void => {
@@ -1725,7 +2464,13 @@ const findRenderChangingStateSetterName = (
     }
     if (isNodeOfType(current, "Identifier")) {
       const descriptor = getStateSetterDescriptor(current, scopes);
-      if (descriptor && isProvablyRenderChangingSetterCall(current, scopes)) {
+      if (
+        descriptor &&
+        isProvablyRenderChangingSetterCall(current, scopes) &&
+        !endsWithDisabledTerminalStateGuard(node, current, scopes, filename) &&
+        !hasUnreachableRefGuardedStateWrite(node, current, scopes, filename) &&
+        !hasNeverArmedTerminalStateReset(node, current, scopes, filename)
+      ) {
         setterName = descriptor.setterSymbol.name;
         return;
       }
@@ -1868,7 +2613,15 @@ const findRefCurrentInCleanup = (
   const visitCleanup = (node: EsTreeNode): void => {
     if (found) return;
     if (isNodeOfType(node, "MemberExpression")) {
-      const candidateName = getRefCurrentNameFromMemberExpression(node);
+      // The receiver can still read a ref when the terminal `.current` is write-only.
+      const isPlainCurrentWrite =
+        !node.computed &&
+        isNodeOfType(node.property, "Identifier") &&
+        node.property.name === "current" &&
+        getAssignedExpressionForWrite(node) !== null;
+      const candidateName = isPlainCurrentWrite
+        ? null
+        : getRefCurrentNameFromMemberExpression(node);
       if (candidateName) {
         const rootIdentifier = getMemberRootIdentifier(node);
         const symbol = rootIdentifier ? scopes.symbolFor(rootIdentifier) : null;
@@ -2053,6 +2806,514 @@ const addAggregatePropsDependency = (
   if (hasMemberCallForRoot(callback, "props", scopes)) captureKeys.add("props");
 };
 
+const isReadOnlyMemoBinding = (symbol: SymbolDescriptor): boolean =>
+  symbol.scope.symbols.every((other) => other === symbol || other.name !== symbol.name) &&
+  isSymbolReadOnly(symbol);
+
+const getOwnMemoBinding = (
+  symbol: SymbolDescriptor,
+  body: EsTreeNodeOfType<"BlockStatement">,
+): EsTreeNodeOfType<"VariableDeclaration"> | null => {
+  const declaration = symbol.declarationNode;
+  const statement = declaration.parent;
+  return symbol.kind === "const" &&
+    isNodeOfType(declaration, "VariableDeclarator") &&
+    declaration.id === symbol.bindingIdentifier &&
+    isNodeOfType(statement, "VariableDeclaration") &&
+    statement.declarations.length === 1 &&
+    statement.parent === body &&
+    isReadOnlyMemoBinding(symbol)
+    ? statement
+    : null;
+};
+
+const getDirectCalleeCall = (node: EsTreeNode): EsTreeNodeOfType<"CallExpression"> | null => {
+  const call = node.parent;
+  return isNodeOfType(call, "CallExpression") &&
+    call.callee === node &&
+    !call.optional &&
+    call.arguments.every((argument) => !isNodeOfType(argument, "SpreadElement"))
+    ? call
+    : null;
+};
+
+const isReadOnlyReactImport = (symbol: SymbolDescriptor | null | undefined): boolean =>
+  !!symbol && getValueImportSource(symbol) === "react" && isReadOnlyMemoBinding(symbol);
+
+const isNamedReactMemoHook = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  hookName: "useCallback" | "useEffect" | "useRef",
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (!isNodeOfType(call.callee, "Identifier") || getDirectCalleeCall(call.callee) !== call)
+    return false;
+  const binding = scopes.symbolFor(call.callee);
+  const declaration = binding?.declarationNode;
+  return (
+    isReadOnlyReactImport(binding) &&
+    isNodeOfType(declaration, "ImportSpecifier") &&
+    getImportedName(declaration) === hookName
+  );
+};
+
+const isPrivateNullRefInitializer = (
+  initializer: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const [initialValue] = initializer.arguments;
+  if (
+    initializer.arguments.length !== 1 ||
+    !isNodeOfType(initialValue, "Literal") ||
+    initialValue.value !== null
+  )
+    return false;
+  if (isNamedReactMemoHook(initializer, "useRef", scopes)) return true;
+  const callee = initializer.callee;
+  if (
+    !isNodeOfType(callee, "MemberExpression") ||
+    callee.computed ||
+    callee.optional ||
+    !isNodeOfType(callee.object, "Identifier") ||
+    getStaticPropertyName(callee) !== "useRef" ||
+    getDirectCalleeCall(callee) !== initializer
+  )
+    return false;
+  const binding = scopes.symbolFor(callee.object);
+  if (!binding || !isReadOnlyReactImport(binding)) return false;
+  if (
+    !isNodeOfType(binding.declarationNode, "ImportDefaultSpecifier") &&
+    !isNodeOfType(binding.declarationNode, "ImportNamespaceSpecifier")
+  )
+    return false;
+  return isReadOnlyReactObject(binding);
+};
+
+const getOwnRefCurrent = (identifier: EsTreeNode): EsTreeNodeOfType<"MemberExpression"> | null => {
+  const member = identifier.parent;
+  return isNodeOfType(member, "MemberExpression") &&
+    member.object === identifier &&
+    !member.optional &&
+    !member.computed &&
+    getStaticPropertyName(member) === "current"
+    ? member
+    : null;
+};
+
+const isMemoCallbackBookkeepingRef = (
+  symbol: SymbolDescriptor,
+  references: ReadonlyArray<ReferenceDescriptor>,
+  callbackBody: EsTreeNodeOfType<"BlockStatement">,
+  ownerBody: EsTreeNodeOfType<"BlockStatement">,
+  memoStatement: EsTreeNodeOfType<"VariableDeclaration">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const refDeclaration = getOwnMemoBinding(symbol, ownerBody);
+  const initializer = symbol.initializer;
+  if (
+    !refDeclaration ||
+    refDeclaration.range[0] >= memoStatement.range[0] ||
+    !isNodeOfType(initializer, "CallExpression") ||
+    !isPrivateNullRefInitializer(initializer, scopes) ||
+    !symbol.references.every((reference) => getOwnRefCurrent(reference.identifier))
+  )
+    return false;
+
+  // The callback can initialize a private ref and use that handle as a method receiver.
+  // Arbitrary live ref inputs and reading the previous handle are outside this proof.
+  let initialization: EsTreeNodeOfType<"ExpressionStatement"> | undefined;
+  const uses: EsTreeNodeOfType<"MemberExpression">[] = [];
+  for (const reference of references) {
+    const current = getOwnRefCurrent(reference.identifier);
+    if (!current) return false;
+    const parent = current.parent;
+    if (
+      isNodeOfType(parent, "AssignmentExpression") &&
+      parent.operator === "=" &&
+      parent.left === current
+    ) {
+      const statement = parent.parent;
+      if (
+        initialization ||
+        !isNodeOfType(statement, "ExpressionStatement") ||
+        statement.expression !== parent ||
+        statement.parent !== callbackBody
+      )
+        return false;
+      initialization = statement;
+      continue;
+    }
+    if (
+      !isNodeOfType(parent, "MemberExpression") ||
+      parent.object !== current ||
+      parent.optional ||
+      parent.computed ||
+      !getDirectCalleeCall(parent)
+    )
+      return false;
+    uses.push(current);
+  }
+  const initializationEnd = initialization?.range[1];
+  if (initializationEnd === undefined) return false;
+  return uses.every((use) => {
+    const useOwner = findEnclosingFunction(use);
+    if (useOwner === callbackBody.parent) return use.range[0] >= initializationEnd;
+    if (
+      !isNodeOfType(useOwner, "ArrowFunctionExpression") &&
+      !isNodeOfType(useOwner, "FunctionExpression")
+    ) {
+      return false;
+    }
+    const registration = useOwner.parent;
+    return (
+      isNodeOfType(registration, "CallExpression") &&
+      registration.arguments.some((argument) => argument === useOwner) &&
+      findEnclosingFunction(registration) === callbackBody.parent &&
+      registration.range[0] >= initializationEnd
+    );
+  });
+};
+
+const getMemoDependencySymbols = (
+  dependencies: EsTreeNodeOfType<"ArrayExpression">,
+  owner: EsTreeNode,
+  scopes: ScopeAnalysis,
+): ReadonlySet<SymbolDescriptor> | null => {
+  const symbols = new Set<SymbolDescriptor>();
+  for (const item of dependencies.elements) {
+    if (!isNodeOfType(item, "Identifier")) return null;
+    const symbol = scopes.referenceFor(item)?.resolvedSymbol;
+    if (
+      !symbol ||
+      (symbol.kind !== "const" && symbol.kind !== "parameter") ||
+      findEnclosingFunction(symbol.bindingIdentifier) !== owner ||
+      symbols.has(symbol) ||
+      !isReadOnlyMemoBinding(symbol)
+    ) {
+      return null;
+    }
+    symbols.add(symbol);
+  }
+  return symbols;
+};
+
+const REACT_LOADING_GLOBALS = new Set([
+  "__non_webpack_require__",
+  "__webpack_require__",
+  "document",
+  "exports",
+  "frames",
+  "Function",
+  "global",
+  "globalThis",
+  "jest",
+  "module",
+  "opener",
+  "parent",
+  "process",
+  "require",
+  "self",
+  "setInterval",
+  "setTimeout",
+  "top",
+  "vi",
+]);
+
+const REACT_LOADING_MODULES = new Set([
+  "@jest/globals",
+  "bun:test",
+  "esmock",
+  "mock-require",
+  "module",
+  "node:module",
+  "node:test",
+  "proxyquire",
+  "rewire",
+  "testdouble",
+  "vitest",
+]);
+
+const isReadOnlyReactObject = (symbol: SymbolDescriptor): boolean =>
+  isReadOnlyMemoBinding(symbol) &&
+  symbol.references.every((reference) => {
+    const member = reference.identifier.parent;
+    return (
+      isNodeOfType(member, "MemberExpression") &&
+      member.object === reference.identifier &&
+      !member.computed &&
+      !member.optional &&
+      getStaticPropertyName(member) === "useRef" &&
+      !!getDirectCalleeCall(member)
+    );
+  });
+
+const isDirectWindowListenerUse = (identifier: EsTreeNode): boolean => {
+  const member = identifier.parent;
+  if (
+    !isNodeOfType(member, "MemberExpression") ||
+    member.object !== identifier ||
+    member.computed ||
+    member.optional ||
+    !getDirectCalleeCall(member)
+  )
+    return false;
+  const property = getStaticPropertyName(member);
+  return property === "addEventListener" || property === "removeEventListener";
+};
+
+const REACT_PROVIDER_CAPABILITY_PROPERTIES = new Set([
+  "__proto__",
+  "constructor",
+  "createRequire",
+  "getBuiltinModule",
+  "require",
+  "useCallback",
+  "useEffect",
+]);
+
+const isReactModuleSpecifier = (value: string): boolean => {
+  const source = normalizeFilename(value).toLowerCase();
+  return (
+    source === "react" ||
+    source.startsWith("react/") ||
+    /(?:^|\/)node_modules\/react(?:\/|$)/u.test(source)
+  );
+};
+
+const isExecutablePathImport = (source: string): boolean =>
+  source.startsWith(".") ||
+  source.startsWith("/") ||
+  source.startsWith("#") ||
+  source.includes("\\") ||
+  /^[a-z][a-z\d+.-]*:/iu.test(source);
+
+const isDirectMemoStylesheetImport = (
+  statement: EsTreeNodeOfType<"ImportDeclaration">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  // Under ordinary CSS-module loading, only an immutable className lookup is
+  // admitted. Executable path imports cannot transport a second React provider.
+  if (
+    !/^(?:\.\/|(?:\.\.\/)+)[a-z\d_.-]+\.module\.(?:css|less|sass|scss)$/iu.test(
+      statement.source.value,
+    ) ||
+    statement.specifiers.length !== 1
+  )
+    return false;
+  const [specifier] = statement.specifiers;
+  if (!isNodeOfType(specifier, "ImportDefaultSpecifier")) return false;
+  const symbol = scopes.symbolFor(specifier.local);
+  return (
+    !!symbol &&
+    isReadOnlyMemoBinding(symbol) &&
+    symbol.references.every((reference) => {
+      const member = reference.identifier.parent;
+      if (
+        !isNodeOfType(member, "MemberExpression") ||
+        member.object !== reference.identifier ||
+        member.computed ||
+        member.optional ||
+        getStaticPropertyName(member) === null
+      )
+        return false;
+      const container = member.parent;
+      const attribute = container?.parent;
+      return (
+        isNodeOfType(container, "JSXExpressionContainer") &&
+        container.expression === member &&
+        isNodeOfType(attribute, "JSXAttribute") &&
+        attribute.value === container &&
+        isNodeOfType(attribute.name, "JSXIdentifier") &&
+        attribute.name.name === "className"
+      );
+    })
+  );
+};
+
+const openReactProviderByProgram = new WeakMap<EsTreeNode, boolean>();
+
+const hasOpenReactMemoProvider = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+  const program = findProgramRoot(node);
+  if (!program) return true;
+  const cached = openReactProviderByProgram.get(program);
+  if (cached !== undefined) return cached;
+  let found = false;
+  walkAst(program, (candidate) => {
+    if (found) return false;
+    if (isNodeOfType(candidate, "ImportDeclaration")) {
+      if (isTypeOnlyImport(candidate)) return false;
+      const source = candidate.source.value;
+      if (typeof source !== "string" || REACT_LOADING_MODULES.has(source)) {
+        found = true;
+        return false;
+      }
+      if (isExecutablePathImport(source)) {
+        found = !isDirectMemoStylesheetImport(candidate, scopes);
+        return false;
+      }
+      if (!isReactModuleSpecifier(source)) return false;
+      // Decline alternate paths into the React package. For the default/CJS
+      // namespace object, permit only direct useRef calls without object escape.
+      found =
+        source !== "react" ||
+        candidate.specifiers.some((specifier) => {
+          if (isNodeOfType(specifier, "ImportSpecifier")) {
+            if (specifier.importKind === "type") return false;
+            const name = getImportedName(specifier);
+            if (name?.startsWith("__")) return true;
+            if (name !== "default") return false;
+          }
+          const symbol = scopes.symbolFor(specifier.local);
+          return !symbol || !isReadOnlyReactObject(symbol);
+        });
+      return false;
+    }
+    if (
+      isNodeOfType(candidate, "ImportExpression") ||
+      isNodeOfType(candidate, "TSImportEqualsDeclaration") ||
+      isNodeOfType(candidate, "ThisExpression") ||
+      isNodeOfType(candidate, "WithStatement") ||
+      (isNodeOfType(candidate, "Identifier") &&
+        (candidate.name === "eval" ||
+          candidate.name === "arguments" ||
+          (scopes.isGlobalReference(candidate) &&
+            (REACT_LOADING_GLOBALS.has(candidate.name) ||
+              (candidate.name === "window" && !isDirectWindowListenerUse(candidate)))))) ||
+      (isNodeOfType(candidate, "MemberExpression") &&
+        REACT_PROVIDER_CAPABILITY_PROPERTIES.has(getStaticPropertyName(candidate) ?? "")) ||
+      (isNodeOfType(candidate, "Literal") &&
+        typeof candidate.value === "string" &&
+        isReactModuleSpecifier(candidate.value)) ||
+      (isNodeOfType(candidate, "TemplateLiteral") &&
+        isReactModuleSpecifier(getStaticTemplateLiteralValue(candidate) ?? ""))
+    )
+      found = true;
+  });
+  openReactProviderByProgram.set(program, found);
+  return found;
+};
+
+const canSkipOrReorderMemoHooks = (
+  effect: EsTreeNode,
+  ownerBody: EsTreeNodeOfType<"BlockStatement">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  let found = false;
+  walkAst(ownerBody, (node) => {
+    if (found || node.range[0] >= effect.range[0] || isFunctionLike(node)) return false;
+    const hook = isNodeOfType(node, "CallExpression") ? getHookName(node.callee, scopes) : null;
+    if (
+      isNodeOfType(node, "ReturnStatement") ||
+      (hook !== null && isReactHookName(hook) && !isNodeOnUnconditionalPath(node, ownerBody))
+    ) {
+      found = true;
+      return false;
+    }
+  });
+  return found;
+};
+
+const isCoveredDirectMemoCall = (
+  effect: EsTreeNodeOfType<"CallExpression">,
+  dependencies: EsTreeNodeOfType<"ArrayExpression">,
+  name: string,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const [effectCallback] = effect.arguments;
+  const statement = effect.parent;
+  const owner = findEnclosingFunction(effect);
+  if (
+    !isFunctionLike(owner) ||
+    !isNodeOfType(owner.body, "BlockStatement") ||
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.parent !== owner.body ||
+    !isNodeOfType(effectCallback, "ArrowFunctionExpression") ||
+    effectCallback.async ||
+    effectCallback.params.length !== 0 ||
+    effect.arguments.length !== 2 ||
+    effect.arguments[1] !== dependencies ||
+    !isNamedReactMemoHook(effect, "useEffect", scopes)
+  )
+    return false;
+  const ownerBody = owner.body;
+  if (canSkipOrReorderMemoHooks(effect, ownerBody, scopes)) return false;
+  const effectDeps = getMemoDependencySymbols(dependencies, owner, scopes);
+  if (!effectDeps) return false;
+  const references = closureCaptures(effectCallback, scopes).filter(
+    (reference) => reference.resolvedSymbol?.name === name,
+  );
+  const symbol = references[0]?.resolvedSymbol;
+  if (
+    !symbol ||
+    !references.every((reference) => {
+      if (reference.resolvedSymbol !== symbol) return false;
+      const call = getDirectCalleeCall(reference.identifier);
+      return (
+        !!call &&
+        findEnclosingFunction(call) === effectCallback &&
+        isNodeOfType(call.parent, "ExpressionStatement") &&
+        call.parent.expression === call
+      );
+    })
+  )
+    return false;
+  if (!symbol.references.every((reference) => getDirectCalleeCall(reference.identifier)))
+    return false;
+
+  const memoDeclaration = getOwnMemoBinding(symbol, ownerBody);
+  const initializer = symbol.initializer;
+  if (
+    !memoDeclaration ||
+    memoDeclaration.range[0] >= statement.range[0] ||
+    !isNodeOfType(initializer, "CallExpression") ||
+    initializer.arguments.length !== 2 ||
+    !isNamedReactMemoHook(initializer, "useCallback", scopes)
+  )
+    return false;
+  const [callback, memoDependencies] = initializer.arguments;
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    !callback.params.every((param) => isNodeOfType(param, "Identifier")) ||
+    !isNodeOfType(callback.body, "BlockStatement") ||
+    !isNodeOfType(memoDependencies, "ArrayExpression")
+  )
+    return false;
+  const memoDeps = getMemoDependencySymbols(memoDependencies, owner, scopes);
+  if (
+    !memoDeps ||
+    memoDeps.size === 0 ||
+    ![...memoDeps].every((dep) => effectDeps.has(dep)) ||
+    hasOpenReactMemoProvider(effect, scopes)
+  )
+    return false;
+
+  const callbackBody = callback.body;
+  const remainingCaptures = new Map<SymbolDescriptor, ReferenceDescriptor[]>();
+  for (const reference of closureCaptures(callback, scopes)) {
+    const captured = reference.resolvedSymbol;
+    if (!captured || memoDeps.has(captured) || isOutsideAllFunctions(captured)) continue;
+    const existing = remainingCaptures.get(captured);
+    if (existing) existing.push(reference);
+    else remainingCaptures.set(captured, [reference]);
+  }
+  return [...remainingCaptures].every(([captured, references]) =>
+    isMemoCallbackBookkeepingRef(
+      captured,
+      references,
+      callbackBody,
+      ownerBody,
+      memoDeclaration,
+      scopes,
+    ),
+  );
+};
+type ForwardedEffectCall = EsTreeNodeOfType<"CallExpression">;
+
+interface BrowserEffectAnalysis {
+  readonly uncheckedCallers: Set<ForwardedEffectCall>;
+  readonly fallbackReports: Array<() => void>;
+}
+
 export const exhaustiveDeps = defineRule({
   id: "exhaustive-deps",
   title: "Missing effect dependencies",
@@ -2074,6 +3335,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
   category: "Correctness",
   create: (hostContext) => {
     const shouldUseCuratedBehavior = shouldUseCuratedPortBehavior(hostContext.settings);
+    let didVerifyFreshCallbackCompiler: boolean | undefined;
     const nodeStartOffset = (node: EsTreeNode): number | null => {
       const nodeWithOffsets = node as { start?: number; range?: [number, number] };
       if (typeof nodeWithOffsets.start === "number") return nodeWithOffsets.start;
@@ -2116,10 +3378,32 @@ If the missing value is recreated every render, move it inside the hook or stabi
     const isAutoDependenciesHook = (hookName: string): boolean =>
       settings.experimental_autoDependenciesHooks.includes(hookName);
 
+    const forwardingAnalyses: BrowserEffectAnalysis[] = [];
+    const forwardingByCaller = new Map<ForwardedEffectCall, BrowserEffectAnalysis>();
+    const forwardingByInnerCall = new Map<ForwardedEffectCall, BrowserEffectAnalysis>();
+
     return {
+      Program() {
+        if (!shouldUseCuratedBehavior) return;
+        for (const candidate of collectBrowserEffectForwardingCandidates(context.scopes)) {
+          if (HOOKS_REQUIRING_DEPS_MATCH.has(candidate.name)) continue;
+          const analysis: BrowserEffectAnalysis = {
+            uncheckedCallers: new Set(candidate.callers),
+            fallbackReports: [],
+          };
+          forwardingAnalyses.push(analysis);
+          for (const caller of candidate.callers) forwardingByCaller.set(caller, analysis);
+          for (const innerCall of candidate.innerCalls)
+            forwardingByInnerCall.set(innerCall, analysis);
+        }
+      },
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
-        const hookName = getHookName(node.callee, context.scopes);
-        if (!hookName || !isHookOfInterest(hookName, node.callee)) return;
+        const diagnosticHookName = getHookName(node.callee, context.scopes);
+        if (!diagnosticHookName) return;
+        const forwarding = forwardingByCaller.get(node);
+        const isOrdinaryHook = isHookOfInterest(diagnosticHookName, node.callee);
+        if (!forwarding && !isOrdinaryHook) return;
+        const hookName = forwarding && !isOrdinaryHook ? "useEffect" : diagnosticHookName;
         let callbackToAnalyze: EsTreeNode | null = null;
         const report = (descriptor: ReportDescriptor): void =>
           context.report({
@@ -2127,18 +3411,21 @@ If the missing value is recreated every render, move it inside the hook or stabi
             contextNodes: callbackToAnalyze ? [node, callbackToAnalyze] : [node],
           });
 
-        for (const finding of findForwardedFreshHookDependencies(
-          node,
-          context,
-          EFFECT_HOOK_NAMES,
-        )) {
-          report({
-            node: finding.reportNode,
-            message: buildForwardedUnstableDepMessage(finding.bindingName),
-          });
+        if (isOrdinaryHook) {
+          for (const finding of findForwardedFreshHookDependencies(
+            node,
+            context,
+            EFFECT_HOOK_NAMES,
+          )) {
+            report({
+              node: finding.reportNode,
+              message: buildForwardedUnstableDepMessage(finding.bindingName),
+            });
+          }
         }
 
         if (
+          !forwarding &&
           HOOKS_REQUIRING_DEPS_MATCH.has(hookName) &&
           !isReactApiCall(node, HOOKS_REQUIRING_DEPS_MATCH, context.scopes, {
             allowGlobalReactNamespace: true,
@@ -2153,13 +3440,19 @@ If the missing value is recreated every render, move it inside the hook or stabi
         const depsArgumentIndex = getDepsArgumentIndex(hookName);
         const callbackArgument = node.arguments[callbackArgumentIndex];
         if (!callbackArgument) {
-          report({ node, message: buildMissingCallbackMessage(hookName) });
+          report({ node, message: buildMissingCallbackMessage(diagnosticHookName) });
           return;
         }
         const depsArgumentRaw = node.arguments[depsArgumentIndex];
         const callbackExpression = unwrapExpression(callbackArgument as EsTreeNode);
         const forcedCaptureKeys = new Set<string>();
-        if (
+        const debouncedCallback =
+          shouldUseCuratedBehavior && hookName === "useCallback"
+            ? resolveDebouncedDependencyCallback(node, callbackExpression, context)
+            : null;
+        if (debouncedCallback) {
+          callbackToAnalyze = debouncedCallback;
+        } else if (
           isNodeOfType(callbackExpression, "ArrowFunctionExpression") ||
           isNodeOfType(callbackExpression, "FunctionExpression")
         ) {
@@ -2184,16 +3477,20 @@ If the missing value is recreated every render, move it inside the hook or stabi
             ) {
               return;
             }
-            report({
-              node: callbackExpression,
-              message: buildUnknownCallbackMessage(hookName),
-            });
+            const reportUnknownCallback = () =>
+              report({
+                node: callbackExpression,
+                message: buildUnknownCallbackMessage(diagnosticHookName),
+              });
+            const innerForwarding = forwardingByInnerCall.get(node);
+            if (innerForwarding) innerForwarding.fallbackReports.push(reportUnknownCallback);
+            else reportUnknownCallback();
             return;
           }
         } else if (depsArgumentRaw) {
           report({
             node: callbackArgument as EsTreeNode,
-            message: buildUnknownCallbackMessage(hookName),
+            message: buildUnknownCallbackMessage(diagnosticHookName),
           });
           return;
         } else {
@@ -2201,7 +3498,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           // variable) — can't statically analyze its closure. We
           // still flag missing deps for hooks that require them.
           if (HOOKS_REQUIRING_DEPS_ARRAY.has(hookName) && !node.arguments[depsArgumentIndex]) {
-            report({ node, message: buildMissingDepArrayMessage(hookName) });
+            report({ node, message: buildMissingDepArrayMessage(diagnosticHookName) });
           }
           return;
         }
@@ -2212,7 +3509,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           callbackToAnalyze.async &&
           (EFFECT_HOOKS_ALLOWING_EXTRA_REACTIVE_DEPS.has(hookName) || hookName === "useEffect")
         ) {
-          report({ node: callbackArgument, message: buildAsyncEffectMessage(hookName) });
+          report({ node: callbackArgument, message: buildAsyncEffectMessage(diagnosticHookName) });
         }
         if (callbackToAnalyze) {
           const outerAssignments = collectOuterAssignments(callbackToAnalyze, context.scopes);
@@ -2244,12 +3541,16 @@ If the missing value is recreated every render, move it inside the hook or stabi
         if (!depsArgumentRaw) {
           if (callbackToAnalyze && EFFECT_HOOKS_ALLOWING_EXTRA_REACTIVE_DEPS.has(hookName)) {
             const setterName = shouldUseCuratedBehavior
-              ? findRenderChangingStateSetterName(callbackToAnalyze, context.scopes)
+              ? findRenderChangingStateSetterName(
+                  callbackToAnalyze,
+                  context.scopes,
+                  isReactApiCall(node, "useEffect", context.scopes) ? context.filename : undefined,
+                )
               : findStateSetterReferenceName(callbackToAnalyze, context.scopes);
             if (setterName) {
               report({
                 node: callbackToAnalyze,
-                message: buildSetStateWithoutDepsMessage(hookName, setterName),
+                message: buildSetStateWithoutDepsMessage(diagnosticHookName, setterName),
               });
               return;
             }
@@ -2258,7 +3559,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
             HOOKS_REQUIRING_DEPS_ARRAY.has(hookName) ||
             (settings.requireExplicitEffectDeps && HOOKS_REQUIRING_DEPS_MATCH.has(hookName))
           ) {
-            report({ node, message: buildMissingDepArrayMessage(hookName) });
+            report({ node, message: buildMissingDepArrayMessage(diagnosticHookName) });
           }
           return;
         }
@@ -2274,7 +3575,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (HOOKS_REQUIRING_DEPS_ARRAY.has(hookName)) {
             report({
               node: depsArgument,
-              message: buildMissingDepArrayMessage(hookName),
+              message: buildMissingDepArrayMessage(diagnosticHookName),
             });
           }
           return;
@@ -2284,7 +3585,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (HOOKS_REQUIRING_DEPS_ARRAY.has(hookName)) {
             report({
               node: depsArgument,
-              message: buildMissingDepArrayMessage(hookName),
+              message: buildMissingDepArrayMessage(diagnosticHookName),
             });
             return;
           }
@@ -2299,7 +3600,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
             ? context.scopes.symbolFor(depsArgument)
             : null;
           if (depsSymbol?.kind === "parameter") return;
-          report({ node: depsArgument, message: buildNonArrayDepsMessage(hookName) });
+          report({ node: depsArgument, message: buildNonArrayDepsMessage(diagnosticHookName) });
           const nonArrayCaptureKeys =
             callbackToAnalyze !== null
               ? new Set(
@@ -2310,6 +3611,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
                     undefined,
                     false,
                     context.filename,
+                    node,
                   ).keys,
                 )
               : new Set<string>();
@@ -2318,7 +3620,10 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (nonArrayCaptureKeys.size > 0) {
             report({
               node: depsArgument,
-              message: buildMissingDepMessage(hookName, [...nonArrayCaptureKeys].join(", ")),
+              message: buildMissingDepMessage(
+                diagnosticHookName,
+                [...nonArrayCaptureKeys].join(", "),
+              ),
             });
           }
           return;
@@ -2340,17 +3645,41 @@ If the missing value is recreated every render, move it inside the hook or stabi
           return isNonStringLiteral(unwrapExpression(element as EsTreeNode));
         });
         if (hasNonStringLiteralDep) {
-          report({ node: depsArgument, message: buildLiteralDepMessage(hookName) });
+          report({ node: depsArgument, message: buildLiteralDepMessage(diagnosticHookName) });
         }
 
+        const projectedMemoTest =
+          hookName === "useMemo"
+            ? findProjectedBooleanMemoTest(node, callbackExpression, depsArgument, context.scopes)
+            : undefined;
+        // Call dependencies have their own comparison policy. Preserve that
+        // policy for arrays that mix calls with ordinary member entries.
+        const allowStaticComputedMembers =
+          shouldUseCuratedBehavior &&
+          !depsArgument.elements.some(
+            (element) =>
+              element && isNodeOfType(unwrapExpression(element as EsTreeNode), "CallExpression"),
+          );
         const declaredKeys = new Set<string>();
         const declaredExactBindingKeys = new Set<string>();
+        const hasExactDependencyBindings =
+          (hookName === "useMemo" || hookName === "useEffect") &&
+          depsArgument.elements.every(
+            (element) => element && !isNodeOfType(element, "SpreadElement"),
+          ) &&
+          isReactApiCall(node, hookName, context.scopes, { resolveNamedAliases: true });
+        const declaredSymbols =
+          hasExactDependencyBindings && hookName === "useMemo" ? new Set<SymbolDescriptor>() : null;
+        const declaredAliasSymbols =
+          hasExactDependencyBindings && hookName === "useEffect"
+            ? new Set<SymbolDescriptor>()
+            : null;
         const declaredKeyToReportNode = new Map<string, EsTreeNode>();
         const seenDeclaredKeys = new Set<string>();
         let didReportRefCurrentDep = false;
         let didReportDuplicateDep = false;
         for (const element of depsArgument.elements) {
-          if (!element) continue;
+          if (!element || projectedMemoTest?.verifiedResult) continue;
           const elementNode = element as EsTreeNode;
           if (isNodeOfType(elementNode, "SpreadElement")) {
             // Spreading a caller-supplied deps parameter (`[...resetDeps]`,
@@ -2358,7 +3687,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
             // reusable hook, not a hidden-deps mistake.
             const spreadRootSymbol = getRootSymbol(elementNode.argument, context.scopes);
             if (spreadRootSymbol?.kind !== "parameter") {
-              report({ node: elementNode, message: buildSpreadDepMessage(hookName) });
+              report({ node: elementNode, message: buildSpreadDepMessage(diagnosticHookName) });
             }
             continue;
           }
@@ -2380,7 +3709,12 @@ If the missing value is recreated every render, move it inside the hook or stabi
           // Detect `<ref>.current` in deps where `<ref>` is a useRef
           // binding — upstream's "depend on the ref itself, not its
           // mutable .current" warning.
-          const fullChain = stringifyMemberChain(stripped);
+          const hasComputedMember = hasComputedMemberExpression(stripped);
+          const staticMemberKey =
+            allowStaticComputedMembers && hasComputedMember
+              ? stringifyStaticMemberChain(stripped)
+              : null;
+          const fullChain = staticMemberKey ?? stringifyMemberChain(stripped);
           if (
             fullChain &&
             fullChain.endsWith(".current") &&
@@ -2392,7 +3726,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
               if (!didReportRefCurrentDep) {
                 report({
                   node: elementNode,
-                  message: buildRefCurrentDepMessage(hookName, fullChain),
+                  message: buildRefCurrentDepMessage(diagnosticHookName, fullChain),
                 });
                 didReportRefCurrentDep = true;
               }
@@ -2400,28 +3734,39 @@ If the missing value is recreated every render, move it inside the hook or stabi
             }
           }
 
-          const key = computeDeclaredDepKey(elementNode);
-          if (key === null) {
-            report({ node: elementNode, message: buildComplexDepMessage(hookName) });
-            continue;
-          }
-          if (hasComputedMemberExpression(stripped)) {
-            report({ node: elementNode, message: buildComplexDepMessage(hookName) });
+          const key = staticMemberKey ?? computeDeclaredDepKey(elementNode);
+          if (key === null || (hasComputedMember && staticMemberKey === null)) {
+            report({ node: elementNode, message: buildComplexDepMessage(diagnosticHookName) });
             continue;
           }
           if (seenDeclaredKeys.has(key)) {
             report({
               node: elementNode,
-              message: buildDuplicateDepMessage(hookName, key),
+              message: buildDuplicateDepMessage(diagnosticHookName, key),
             });
             didReportDuplicateDep = true;
             continue;
           }
           seenDeclaredKeys.add(key);
           declaredKeys.add(key);
-          if (isNodeOfType(stripped, "Identifier")) declaredExactBindingKeys.add(key);
+          if (isNodeOfType(stripped, "Identifier")) {
+            declaredExactBindingKeys.add(key);
+            const symbolsForProjection = declaredSymbols ?? declaredAliasSymbols;
+            if (symbolsForProjection) {
+              const declaredSymbol = context.scopes.symbolFor(stripped);
+              if (declaredSymbol) symbolsForProjection.add(declaredSymbol);
+            }
+          }
           declaredKeyToReportNode.set(key, elementNode);
         }
+        const memoShape =
+          shouldUseCuratedBehavior && hookName === "useMemo"
+            ? readDeferredMemoCaptureShape(node, callbackArgument, depsArgument, context.scopes)
+            : null;
+        const omittedMemoGuard =
+          memoShape && hasVerifiedStockTsupMemoFactory(memoShape.factory, hostContext)
+            ? memoShape.guard
+            : undefined;
         const {
           keys: captureKeys,
           stableCapturedNames,
@@ -2434,6 +3779,34 @@ If the missing value is recreated every render, move it inside the hook or stabi
           declaredKeys,
           SOLE_WRITER_GUARD_HOOKS.has(hookName),
           context.filename,
+          node,
+          shouldUseCuratedBehavior && hookName === "useCallback" ? node : undefined,
+          projectedMemoTest?.guard,
+          shouldUseCuratedBehavior &&
+            hookName === "useEffect" &&
+            callbackToAnalyze === callbackExpression &&
+            isReactApiCall(node, "useEffect", context.scopes, { resolveNamedAliases: true })
+            ? getCoveredWindowListenerCaptures(callbackExpression, depsArgument, context.scopes)
+            : undefined,
+          shouldUseCuratedBehavior && hookName === "useEffect"
+            ? getCoveredLookupEffect(
+                node,
+                callbackToAnalyze ?? callbackArgument,
+                depsArgument,
+                context.scopes,
+              )
+            : undefined,
+          declaredSymbols ? { hookCall: node, declaredSymbols } : undefined,
+          hookName === "useMemo"
+            ? findDeferredBooleanMemoGuard(node, context.filename, context.scopes)
+            : undefined,
+          declaredAliasSymbols ?? undefined,
+          shouldUseCuratedBehavior && isDirectNamedReactHookCall(node, "useEffect", context.scopes)
+            ? declaredKeyToReportNode
+            : undefined,
+          omittedMemoGuard,
+          shouldUseCuratedBehavior && isReactApiCall(node, "useEffect", context.scopes),
+          allowStaticComputedMembers,
         );
         for (const forcedCaptureKey of forcedCaptureKeys) captureKeys.add(forcedCaptureKey);
         addAggregatePropsDependency(
@@ -2444,6 +3817,27 @@ If the missing value is recreated every render, move it inside the hook or stabi
           shouldUseCuratedBehavior,
         );
 
+        const freshCallbackCoverage = shouldUseCuratedBehavior
+          ? getFreshCallbackCoveredBindings(node, context.scopes, () => {
+              if (didVerifyFreshCallbackCompiler !== undefined)
+                return didVerifyFreshCallbackCompiler;
+              const root = getReactDoctorStringSetting(context.settings, "rootDirectory");
+              const filename = hostContext.filename;
+              const source = hostContext.getSourceText?.();
+              didVerifyFreshCallbackCompiler = Boolean(
+                root &&
+                filename &&
+                source &&
+                readNamedVite8CallbackCompiler(
+                  root,
+                  path.resolve(root, filename),
+                  source,
+                  STOCK_VITE8_CALLBACK_PROFILE,
+                ),
+              );
+              return didVerifyFreshCallbackCompiler;
+            })
+          : new Set<string>();
         const missingCaptureKeys: string[] = [];
         for (const captureKey of captureKeys) {
           let isCoveredByDeclared = false;
@@ -2453,25 +3847,54 @@ If the missing value is recreated every render, move it inside the hook or stabi
               break;
             }
           }
-          if (isCoveredByDeclared) continue;
+          if (isCoveredByDeclared || freshCallbackCoverage.has(captureKey)) continue;
           missingCaptureKeys.push(captureKey);
         }
+        const callbackCoveredKeys =
+          shouldUseCuratedBehavior && hookName === "useEffect" && missingCaptureKeys.length > 0
+            ? collectMemoizedCallbackCoveredDependencies(node, depsArgument, context.scopes)
+            : null;
+        const literalIndexCoverage = findLiteralIndexDependencyCoverage({
+          callback: callbackToAnalyze ?? callbackArgument,
+          dependencies: depsArgument,
+          missingCaptureKeys,
+          scopes: context.scopes,
+        });
+        const reportableMissingCaptureKeys = missingCaptureKeys.filter(
+          (captureKey) =>
+            !literalIndexCoverage.has(captureKey) && !callbackCoveredKeys?.has(captureKey),
+        );
         const shouldGroupMissingDeps = !hasLiteralDepElement;
-        if (missingCaptureKeys.length > 0 && shouldGroupMissingDeps) {
+        const [soleMissingCapture] = missingCaptureKeys;
+        const hasCoveredMemoCall =
+          shouldUseCuratedBehavior &&
+          hookName === "useEffect" &&
+          missingCaptureKeys.length === 1 &&
+          soleMissingCapture !== undefined &&
+          isCoveredDirectMemoCall(node, depsArgument, soleMissingCapture, context.scopes);
+        // Keep the existing missing-dependency gates for secondary reports.
+        if (
+          !hasCoveredMemoCall &&
+          reportableMissingCaptureKeys.length > 0 &&
+          shouldGroupMissingDeps
+        ) {
           report({
             node: depsArgument,
-            message: buildMissingDepMessage(hookName, missingCaptureKeys.join(", ")),
+            message: buildMissingDepMessage(
+              diagnosticHookName,
+              reportableMissingCaptureKeys.join(", "),
+            ),
           });
-        } else {
-          for (const missingCaptureKey of missingCaptureKeys) {
+        } else if (!hasCoveredMemoCall) {
+          for (const missingCaptureKey of reportableMissingCaptureKeys) {
             report({
               node: depsArgument,
-              message: buildMissingDepMessage(hookName, missingCaptureKey),
+              message: buildMissingDepMessage(diagnosticHookName, missingCaptureKey),
             });
           }
         }
         if (missingCaptureKeys.length === 0 && hasLiteralDepElement && !hasNonStringLiteralDep) {
-          report({ node: depsArgument, message: buildLiteralDepMessage(hookName) });
+          report({ node: depsArgument, message: buildLiteralDepMessage(diagnosticHookName) });
         }
 
         for (const declaredKey of declaredKeys) {
@@ -2481,13 +3904,16 @@ If the missing value is recreated every render, move it inside the hook or stabi
           if (
             !rootSymbol ||
             !isFunctionValueSymbol(rootSymbol) ||
+            (isNodeOfType(unwrapExpression(reportNode), "Identifier") &&
+              rootSymbol.kind === "const" &&
+              rootSymbol.scope.kind === "module") ||
             isRecursiveInitializerCapture(rootSymbol, callbackToAnalyze ?? callbackArgument)
           ) {
             continue;
           }
           report({
             node: reportNode,
-            message: buildUnstableDepMessage(hookName, declaredKey),
+            message: buildUnstableDepMessage(diagnosticHookName, declaredKey),
           });
         }
 
@@ -2534,13 +3960,15 @@ If the missing value is recreated every render, move it inside the hook or stabi
             !rootSymbol ||
             !hasDirectIdentifierDeclarator(rootSymbol) ||
             symbolHasStableValue(rootSymbol, context.scopes) ||
-            !isUnstableInitializer(rootSymbol.initializer, context.scopes)
+            !isUnstableInitializer(rootSymbol.initializer, context.scopes) ||
+            ((hookName === "useEffect" || (shouldUseCuratedBehavior && hookName === "useMemo")) &&
+              isDiscardedRenderArrayDependency(node, rootSymbol, context.scopes, hookName))
           ) {
             continue;
           }
           report({
             node: reportNode,
-            message: buildUnstableDepMessage(hookName, declaredKey),
+            message: buildUnstableDepMessage(diagnosticHookName, declaredKey),
           });
           didReportUnstableDep = true;
         }
@@ -2603,7 +4031,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
           // the callee-keyed unnecessary-dep message would be factually
           // wrong, so report it as a complex expression instead.
           if (isNodeOfType(unwrapExpression(reportNode), "CallExpression")) {
-            report({ node: reportNode, message: buildComplexDepMessage(hookName) });
+            report({ node: reportNode, message: buildComplexDepMessage(diagnosticHookName) });
             continue;
           }
           unnecessaryDeclaredKeys.push(declaredKey);
@@ -2619,9 +4047,19 @@ If the missing value is recreated every render, move it inside the hook or stabi
           report({
             node: unnecessaryReportNode,
             message: areAllModuleScopeCaptured
-              ? buildModuleScopeDepMessage(hookName, unnecessaryDeclaredKeys.join(", "))
-              : buildUnnecessaryDepMessage(hookName, unnecessaryDeclaredKeys.join(", ")),
+              ? buildModuleScopeDepMessage(diagnosticHookName, unnecessaryDeclaredKeys.join(", "))
+              : buildUnnecessaryDepMessage(diagnosticHookName, unnecessaryDeclaredKeys.join(", ")),
           });
+        }
+        forwarding?.uncheckedCallers.delete(node);
+      },
+      "Program:exit"() {
+        // Only replace the opaque-call diagnostics after every local caller
+        // has completed the ordinary dependency analysis.
+        for (const analysis of forwardingAnalyses) {
+          if (analysis.uncheckedCallers.size > 0) {
+            for (const report of analysis.fallbackReports) report();
+          }
         }
       },
     };

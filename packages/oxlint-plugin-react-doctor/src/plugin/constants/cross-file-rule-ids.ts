@@ -31,6 +31,8 @@ import { INK_RULE_IDS } from "./ink.js";
 //     manifest's react-native version plus `android/gradle.properties` and
 //     static Expo app configs (`is-legacy-arch-react-native-file.ts`) to stay
 //     silent on legacy-architecture apps where `boxShadow` is unsupported.
+//     `no-array-index-as-key` resolves tsconfig/jsconfig aliases for the
+//     React memo import used by its fixed ordinal renderer exception.
 //
 // `cross-file-rule-ids.test.ts` reproduces the transitive import-graph
 // analysis and fails if a rule reaching a cross-file primitive is missing from
@@ -40,36 +42,52 @@ import { INK_RULE_IDS } from "./ink.js";
 import { REACT_ROUTER_RULE_IDS } from "./react-router.js";
 
 export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
+  "no-direct-state-mutation",
+  "no-pass-live-state-to-parent",
   ...INK_RULE_IDS,
+  "advanced-event-handler-refs",
+  "async-await-in-loop",
   "client-passive-event-listeners",
+  "class-component-missing-component-will-unmount-teardown",
   "effect-needs-cleanup",
+  "effect-observer-needs-disconnect",
   "effect-listener-cleanup-reference-mismatch",
   "anchor-target-exists",
   "exhaustive-deps",
+  "hook-use-state",
+  "no-effect-chain",
   "no-barrel-import",
+  "no-array-index-as-key",
+  "no-prop-callback-in-effect",
   "nextjs-async-dynamic-api-not-awaited",
   "nextjs-missing-metadata",
   "nextjs-no-img-element",
   "nextjs-no-use-search-params-without-suspense",
+  "no-array-index-as-key",
   "no-dynamic-import-path",
   "no-full-lodash-import",
   "no-hydration-branch-on-browser-global",
   "no-img-without-dimensions",
   "no-indeterminate-attribute",
+  "no-unknown-property",
   "no-loading-flag-reset-outside-finally",
   "no-locale-format-in-render",
   "no-match-media-in-state-initializer",
   "no-create-ref-in-function-component",
+  "no-ref-current-in-render",
   "no-reset-all-state-on-prop-change",
   "no-side-effect-in-state-updater-function",
   "no-adjust-state-on-prop-change",
+  "no-chain-state-updates",
   "no-set-state-after-await-in-effect",
   "forwarded-set-state-in-effect",
   "no-derived-state",
+  "no-derived-useState",
   "no-derived-state-effect",
   "no-event-handler",
   "no-initialize-state",
   "no-mutating-reducer-state",
+  "no-spread-accumulator-in-reduce",
   "only-export-components",
   "no-unguarded-browser-global-at-module-scope",
   "no-unguarded-browser-global-in-render-or-hook-init",
@@ -85,7 +103,9 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "remotion-no-native-media-elements",
   "remotion-no-next-image",
   "rerender-memo-with-default-value",
+  "react-in-jsx-scope",
   "rules-of-hooks",
+  "no-promise-then-side-effect-in-effect-without-catch",
   "server-sequential-independent-await",
   "rn-no-deprecated-modules",
   "rn-no-legacy-shadow-styles",

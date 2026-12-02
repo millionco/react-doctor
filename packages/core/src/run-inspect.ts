@@ -12,6 +12,7 @@ import { dedupeRelatedDiagnostics } from "./utils/dedupe-related-diagnostics.js"
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
 import { scrubSensitivePaths } from "./utils/scrub-sensitive-paths.js";
 import { sortDiagnosticsStable } from "./utils/sort-diagnostics-stable.js";
+import { stripPropResetGroupContext } from "./utils/strip-prop-reset-group-context.js";
 import { buildDiagnosticPipeline } from "./build-diagnostic-pipeline.js";
 import { resolveRuleSeverityOverride } from "./resolve-rule-severity-override.js";
 import { buildRuleSeverityControls } from "./build-rule-severity-controls.js";
@@ -87,7 +88,7 @@ interface SupplyChainForkResult {
   readonly timedOut: boolean;
 }
 
-const NO_HOOKS: Required<InspectHooks<never>> = {
+const NO_HOOKS: Required<Pick<InspectHooks<never>, "beforeLint" | "afterLint">> = {
   beforeLint: () => Effect.void,
   afterLint: () => Effect.void,
 };
@@ -371,9 +372,10 @@ export const runInspect = <HooksR = never>(
     // ── Phase: environment checks ──────────────────────────────────
     // The project-shape checks below are sub-millisecond; the security scan
     // (whole-tree content pass) is heavy and forks separately just below.
+    const severityControls = buildRuleSeverityControls(resolvedConfig.config);
     const pnpmHardeningSeverity = resolveRuleSeverityOverride(
       { ruleKey: "react-doctor/require-pnpm-hardening" },
-      buildRuleSeverityControls(resolvedConfig.config),
+      severityControls,
     );
     const environmentDiagnostics: ReadonlyArray<Diagnostic> = isDiffMode
       ? []
@@ -423,6 +425,7 @@ export const runInspect = <HooksR = never>(
                 Effect.tryPromise((signal) =>
                   checkSecurityScanCooperative(scanDirectory, {
                     project,
+                    severityControls,
                     ignoredTags: input.ignoredTags,
                     includedTags: input.includedTags,
                     includeTagDefaults: input.includeTagDefaults,
@@ -538,26 +541,26 @@ export const runInspect = <HooksR = never>(
     const workerCountSuffix =
       scanConcurrency > 1 ? ` ${highlighter.dim(`[~${scanConcurrency} workers]`)}` : "";
     const projectCapabilities = getCapabilities(project);
-    const projectRuleSelections = resolveProjectRuleSelections(
-      buildRuleSeverityControls(resolvedConfig.config),
-    ).filter((selection) => {
-      const rule = REACT_DOCTOR_RULE_REGISTRY[selection.ruleId];
-      return (
-        rule !== undefined &&
-        shouldEnableRule(
-          rule.requires,
-          rule.tags,
-          projectCapabilities,
-          input.ignoredTags,
-          rule.disabledWhen,
-          input.includedTags,
-        ) &&
-        (selection.ruleId === MAINTAINABILITY_DUPLICATE_JSX_RULE
-          ? input.runDeadCode
-          : !isDiffMode) &&
-        (showWarnings || projectRuleSelectionsMaySurfaceWhenWarningsAreHidden([selection]))
-      );
-    });
+    const projectRuleSelections = resolveProjectRuleSelections(severityControls).filter(
+      (selection) => {
+        const rule = REACT_DOCTOR_RULE_REGISTRY[selection.ruleId];
+        return (
+          rule !== undefined &&
+          shouldEnableRule(
+            rule.requires,
+            rule.tags,
+            projectCapabilities,
+            input.ignoredTags,
+            rule.disabledWhen,
+            input.includedTags,
+          ) &&
+          (selection.ruleId === MAINTAINABILITY_DUPLICATE_JSX_RULE
+            ? input.runDeadCode
+            : !isDiffMode) &&
+          (showWarnings || projectRuleSelectionsMaySurfaceWhenWarningsAreHidden([selection]))
+        );
+      },
+    );
     const enabledProjectRuleIds = new Set(
       projectRuleSelections.map((selection) => selection.ruleId),
     );
@@ -660,6 +663,9 @@ export const runInspect = <HooksR = never>(
         project,
         includePaths: lintIncludePaths ?? undefined,
         precomputedSourceFiles: precomputedLintSourceFiles,
+        jsxRuntimeConfigRoot: input.jsxRuntimeConfigRoot,
+        reactStateProviderScope: input.reactStateProviderScope,
+        onReactStateProviderSnapshot: hooks.onReactStateProviderSnapshot,
         nodeBinaryPath: input.nodeBinaryPath,
         customRulesOnly: input.customRulesOnly,
         respectInlineDisables: input.respectInlineDisables,
@@ -680,6 +686,7 @@ export const runInspect = <HooksR = never>(
         onFileCoverage: (coverage) => {
           lintFileCoverageState.value = coverage;
         },
+        onJsxRuntimeConfigSnapshot: hooks.onJsxRuntimeConfigSnapshot,
         onCacheStats: (cacheHitFileCount, totalConsideredFileCount) => {
           lintCacheHitFileCount = cacheHitFileCount;
           lintCacheTotalFileCount = totalConsideredFileCount;
@@ -733,7 +740,11 @@ export const runInspect = <HooksR = never>(
           ),
         );
     const lintCollected = dedupeRelatedDiagnostics(filteredLintDiagnostics);
-    yield* Effect.forEach(lintCollected, reporterService.emit, { discard: true });
+    yield* Effect.forEach(
+      lintCollected,
+      (diagnostic) => reporterService.emit(stripPropResetGroupContext(diagnostic)),
+      { discard: true },
+    );
     const lintFailureState = yield* Ref.get(lintFailure);
     yield* afterLint(lintFailureState.didFail);
 
@@ -747,34 +758,35 @@ export const runInspect = <HooksR = never>(
     // short of N even though every file was scanned (issue #815). Resolve the
     // full total now and carry it into the maintainability label so
     // "scanned N files" stays visible for the whole scan.
+    const lintFileCoverage = lintFileCoverageState.value;
     const candidateFiles =
-      lintFileCoverageState.value === null
+      lintFileCoverage === null
         ? []
         : [
             ...new Set(
-              lintFileCoverageState.value.candidateFiles.map((filePath) =>
+              lintFileCoverage.candidateFiles.map((filePath) =>
                 toNormalizedRelativePath(filePath, scanDirectory),
               ),
             ),
           ];
     const analyzedFiles =
-      lintFileCoverageState.value === null
+      lintFileCoverage === null
         ? []
         : [
             ...new Set(
-              lintFileCoverageState.value.analyzedFiles.map((filePath) =>
+              lintFileCoverage.analyzedFiles.map((filePath) =>
                 toNormalizedRelativePath(filePath, scanDirectory),
               ),
             ),
           ].sort();
     const totalFileCount =
-      candidateFiles.length ||
-      lastReportedTotalFileCount ||
-      (lintIncludePaths?.length ?? project.sourceFileCount);
+      lintFileCoverage === null
+        ? lastReportedTotalFileCount || (lintIncludePaths?.length ?? project.sourceFileCount)
+        : candidateFiles.length;
     const scannedFilePaths = input.suppressScanSummary
-      ? candidateFiles.length > 0
-        ? candidateFiles.map((filePath) => path.resolve(scanDirectory, filePath))
-        : fallbackScannedFilePaths
+      ? lintFileCoverage === null
+        ? fallbackScannedFilePaths
+        : candidateFiles.map((filePath) => path.resolve(scanDirectory, filePath))
       : [];
     const scannedFilesLabel = `${totalFileCount} ${totalFileCount === 1 ? "file" : "files"}`;
 
@@ -842,13 +854,16 @@ export const runInspect = <HooksR = never>(
     // reproducible run-to-run, independent of the (parallel, cost-reordered)
     // lint arrival order.
     const finalDiagnostics: ReadonlyArray<Diagnostic> = sortDiagnosticsStable(
-      assignFixGroups([
-        ...envCollected,
-        ...securityScanCollected,
-        ...supplyChainCollected,
-        ...lintCollected,
-        ...maintainabilityCollected,
-      ]),
+      assignFixGroups(
+        [
+          ...envCollected,
+          ...securityScanCollected,
+          ...supplyChainCollected,
+          ...lintCollected,
+          ...maintainabilityCollected,
+        ],
+        scanDirectory,
+      ),
     );
 
     const { repo, sha, defaultBranch, githubViewerPermission } =

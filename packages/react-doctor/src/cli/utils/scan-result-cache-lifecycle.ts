@@ -16,6 +16,7 @@ import { recordSentryProjectContext, type RunRootSpan } from "./with-run-span.js
 
 interface CreateScanResultCacheLifecycleInput {
   readonly directory: string;
+  readonly baselineHasExternalJsxRuntimeConfig?: boolean;
   readonly options: ResolvedInspectOptions;
   readonly userConfig: ReactDoctorConfig | null;
   readonly hasConfigOverride: boolean;
@@ -30,6 +31,8 @@ interface CompleteScanResultCacheInput {
   readonly payload: CachedScanPayload;
   readonly scanMode: RenderAndRecordScanInput["scanMode"];
   readonly baselineDegraded: boolean;
+  readonly hasUnfingerprintableBaseLintInput: boolean;
+  readonly hasProviderSensitiveBaseLint?: boolean;
   readonly cacheStats: Partial<InspectExecutionCacheStats>;
 }
 
@@ -43,6 +46,7 @@ export const createScanResultCacheLifecycle = async (
 ): Promise<ScanResultCacheLifecycle> => {
   const cacheKey = await buildScanResultCacheKey({
     projectDirectory: input.directory,
+    baselineHasExternalJsxRuntimeConfig: input.baselineHasExternalJsxRuntimeConfig,
     version: VERSION,
     nodeBinaryPath: input.resolvedNodeBinaryPath,
     options: input.options,
@@ -51,7 +55,8 @@ export const createScanResultCacheLifecycle = async (
     configSourceDirectory: input.configSourceDirectory,
     invocationState: input.invocationState,
   });
-  const scanResultCache = cacheKey === null ? null : createScanResultCache(input.directory);
+  const scanResultCache =
+    cacheKey === null ? null : createScanResultCache(input.directory, input.options.lint);
   const cachedPayload =
     cacheKey === null || scanResultCache === null ? null : scanResultCache.lookup(cacheKey);
 
@@ -83,7 +88,10 @@ export const createScanResultCacheLifecycle = async (
         cacheKey !== null &&
         scanResultCache !== null &&
         shouldStoreScanPayload(completion.payload) &&
-        !completion.baselineDegraded
+        !completion.baselineDegraded &&
+        !completion.hasUnfingerprintableBaseLintInput &&
+        // The live head closure does not attest the provider used by a selected base.
+        !completion.hasProviderSensitiveBaseLint
       ) {
         scanResultCache.store(cacheKey, completion.payload);
       }

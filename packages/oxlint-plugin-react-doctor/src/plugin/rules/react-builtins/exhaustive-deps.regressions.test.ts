@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -7,6 +7,87 @@ import { exhaustiveDeps } from "./exhaustive-deps.js";
 import { clearExhaustiveDepsSuppressionCache } from "./exhaustive-deps-suppression.js";
 
 describe("react-builtins/exhaustive-deps — regressions", () => {
+  it.each(["() => {}", "function () {}", "() => undefined"])(
+    "requires a callback prop despite its %s default",
+    (fallback) => {
+      const result = runRule(
+        exhaustiveDeps,
+        `
+        function Panel({ onChange = ${fallback} }) {
+          useEffect(() => onChange(), []);
+          return null;
+        }
+      `,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain(
+        "onChange",
+      );
+    },
+  );
+
+  it.each(["const { onChange = () => {} } = props;", "const [onChange = () => {}] = props;"])(
+    "requires a destructured callback with a fallback: %s",
+    (declaration) => {
+      const result = runRule(
+        exhaustiveDeps,
+        `function Panel(props) {
+          ${declaration}
+          useEffect(() => onChange(), []);
+          return null;
+        }`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain(
+        "onChange",
+      );
+    },
+  );
+
+  it("requires a defaulted callback parameter in a custom hook", () => {
+    const result = runRule(
+      exhaustiveDeps,
+      `
+      const useNotify = (notify = () => {}) => {
+        useEffect(() => notify(), []);
+      };
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain(
+      "notify",
+    );
+  });
+
+  it("accepts a declared defaulted callback dependency", () => {
+    const result = runRule(
+      exhaustiveDeps,
+      `
+      function Panel({ onChange = () => {} }) {
+        useEffect(() => onChange(), [onChange]);
+        return null;
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("preserves stable local functions with no reactive captures", () => {
+    const result = runRule(
+      exhaustiveDeps,
+      `
+      function Panel() {
+        const notify = () => {};
+        useEffect(() => notify(), []);
+        return null;
+      }
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("accepts a member dependency when the bare object read is only its null guard", () => {
     const result = runRule(
       exhaustiveDeps,
@@ -232,7 +313,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
     const result = runRule(exhaustiveDeps, code);
     expect(result.parseErrors).toEqual([]);
     const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
-    expect(messages).toContain("`getConfig` is rebuilt every render");
+    expect(messages).toContain("`getConfig` can be recreated during render");
   });
 
   it("still flags the identifier form of an unstable local function dep", () => {
@@ -246,7 +327,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
     const result = runRule(exhaustiveDeps, code);
     expect(result.parseErrors).toEqual([]);
     const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
-    expect(messages).toContain("`getConfig` is rebuilt every render");
+    expect(messages).toContain("`getConfig` can be recreated during render");
   });
 
   // Solid signal accessors are not function-value symbols, so the
@@ -695,6 +776,52 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
     const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
     expect(messages).not.toContain("never uses it");
     expect(messages).toContain("defined outside the component");
+  });
+
+  it("does not call a module const function a render-local allocation", () => {
+    const code = `
+      import { useEffect } from 'react';
+      const normalize = (value) => value.trim();
+      export function Panel({ value }) {
+        useEffect(() => { sink(normalize(value)); }, [value, normalize]);
+        return null;
+      }
+    `;
+    const result = runRule(exhaustiveDeps, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("still reports a render-local function that shadows a module const", () => {
+    const code = `
+      import { useEffect } from 'react';
+      const normalize = (value) => value.trim();
+      export function Panel({ value }) {
+        const normalize = (input) => input.toUpperCase();
+        useEffect(() => { sink(normalize(value)); }, [value, normalize]);
+        return null;
+      }
+    `;
+    const result = runRule(exhaustiveDeps, code);
+    expect(result.parseErrors).toEqual([]);
+    const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
+    expect(messages).toContain("`normalize` can be recreated during render");
+  });
+
+  it("keeps reporting a fresh call result from a module const function", () => {
+    const code = `
+      import { useEffect } from 'react';
+      const makeSnapshot = () => ({ current: 1 });
+      export function Panel({ value }) {
+        useEffect(() => { sink(makeSnapshot(), value); }, [makeSnapshot()]);
+        return null;
+      }
+    `;
+    const result = runRule(exhaustiveDeps, code);
+    expect(result.parseErrors).toEqual([]);
+    const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
+    expect(messages).toContain("`makeSnapshot` can be recreated during render");
+    expect(messages).toContain("stale `value`");
   });
 
   it("still claims unused for a dep the callback genuinely never reads", () => {
@@ -1553,7 +1680,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("effectiveCallback");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("accepts an unreachable fresh fallback after controlled-state narrowing", () => {
@@ -1643,7 +1770,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback when uncontrolled state may be nullish", () => {
@@ -1659,7 +1786,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback when the controlled value may be null", () => {
@@ -1678,7 +1805,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it.each(["React.ReactNode", "ImportedSelection"])(
@@ -1700,7 +1827,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
         expect(result.parseErrors).toEqual([]);
         const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
         expect(messages).toContain("selectedValue");
-        expect(messages).toContain("rebuilt every render");
+        expect(messages).toContain("can be recreated during render");
       },
     );
 
@@ -1722,7 +1849,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedValue");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback when the discriminator is mutable", () => {
@@ -1739,7 +1866,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports a controlled-state fallback with a lazy nullish state initializer", () => {
@@ -1755,7 +1882,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("selectedOptions");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("still reports an exact derived dependency with a fresh ternary branch as unstable", () => {
@@ -1769,7 +1896,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("effectiveCallback");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("does not let a narrower member satisfy an exact derived binding", () => {
@@ -2155,7 +2282,7 @@ describe("react-builtins/exhaustive-deps — regressions", () => {
       expect(result.parseErrors).toEqual([]);
       const messages = result.diagnostics.map((diagnostic) => diagnostic.message).join("\n");
       expect(messages).toContain("setStatus");
-      expect(messages).toContain("rebuilt every render");
+      expect(messages).toContain("can be recreated during render");
     });
 
     it("does not resolve an alias with a fresh fallback", () => {
@@ -2811,6 +2938,181 @@ describe("stable XState service send", () => {
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
+    },
+  );
+});
+
+describe("Boolean dependency for an unused deferred memo", () => {
+  const deferredFactory = [
+    "export function later(release, delay = 200) {",
+    "  let pending;",
+    "  return (...values) => {",
+    "    clearTimeout(pending);",
+    "    pending = setTimeout(() => release(...values), delay);",
+    "  };",
+    "}",
+  ].join("\n");
+
+  const fixture = (change = (source: string): string => source): string =>
+    change(`
+      import { useEffect, useMemo, useRef } from "react";
+      import { later } from "./scheduler";
+      export function View({ publish }) {
+        const callback = useRef(publish);
+        useEffect(() => { callback.current = publish; }, [publish]);
+        const schedule = useMemo(() => {
+          if (!publish) return;
+          return later((message) => callback.current?.(message));
+        }, [publish ? true : false]);
+      }`);
+
+  const check = (
+    source: string,
+    factory: string,
+    mode: "curated" | "upstream" = "curated",
+    alternative?: "extension" | "platform" | "browser" | "react-alias" | "encoded" | "symlink",
+  ) => {
+    const directory = mkdtempSync(join(tmpdir(), "deferred-boolean-deps-"));
+    const filename = join(directory, "view.tsx");
+    try {
+      writeFileSync(join(directory, "scheduler.ts"), factory);
+      if (alternative === "symlink") {
+        mkdirSync(join(directory, "real"));
+        writeFileSync(join(directory, "real", "view.tsx"), source);
+        writeFileSync(
+          join(directory, "real", "scheduler.ts"),
+          "export function later(run) { return run(); }",
+        );
+        symlinkSync(join(directory, "real", "view.tsx"), filename);
+      } else {
+        writeFileSync(filename, source);
+      }
+      if (alternative === "encoded") {
+        writeFileSync(join(directory, "scheduler%20job.mjs"), factory);
+        writeFileSync(
+          join(directory, "scheduler job.mjs"),
+          "export function later(run) { return run(); }",
+        );
+      }
+      if (alternative === "extension") writeFileSync(join(directory, "scheduler.js"), factory);
+      if (alternative === "platform")
+        writeFileSync(join(directory, "scheduler.native.ts"), factory);
+      if (alternative === "browser") {
+        writeFileSync(
+          join(directory, "package.json"),
+          JSON.stringify({
+            browser: { "./scheduler.ts": "./alternate.js" },
+          }),
+        );
+        writeFileSync(
+          join(directory, "alternate.js"),
+          "export function later(run) { return run(); }",
+        );
+      }
+      if (alternative === "react-alias") {
+        writeFileSync(
+          join(directory, "tsconfig.json"),
+          JSON.stringify({
+            compilerOptions: { paths: { react: ["./alternate"] } },
+          }),
+        );
+        writeFileSync(
+          join(directory, "alternate.ts"),
+          "export function useMemo(run) { return run(); }",
+        );
+      }
+      const outcome = runRule(exhaustiveDeps, source, {
+        filename,
+        settings: { "react-doctor": { portedRuleMode: mode } },
+      });
+      expect(outcome.parseErrors).toEqual([]);
+      return outcome.diagnostics.map(({ message }) => message);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+
+  it.each(["curated", "upstream"] as const)(
+    "retains just the complex expression diagnostic in %s mode",
+    (mode) => {
+      const messages = check(fixture(), deferredFactory, mode);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("complex expression");
+    },
+  );
+
+  it.each([
+    [
+      "an eagerly evaluated factory",
+      fixture(),
+      "export function later(run) { run(); return () => {}; }",
+    ],
+    ["a factory with top-level work", fixture(), deferredFactory + "\nprepare();"],
+    [
+      "an imported helper without a proven source",
+      fixture((source) => source.replace("./scheduler", "scheduler")),
+      deferredFactory,
+    ],
+    [
+      "a result that leaves the component",
+      fixture((source) =>
+        source.replace(
+          "}, [publish ? true : false]);",
+          "}, [publish ? true : false]); return schedule;",
+        ),
+      ),
+      deferredFactory,
+    ],
+    [
+      "a callback that uses the original identity",
+      fixture((source) => source.replace("callback.current?.(message)", "publish?.(message)")),
+      deferredFactory,
+    ],
+    [
+      "a guard that checks nullishness",
+      fixture((source) => source.replace("!publish", "!(publish ?? true)")),
+      deferredFactory,
+    ],
+    [
+      "a deferred callback passed with an eagerly evaluated argument",
+      fixture((source) =>
+        source.replace("callback.current?.(message))", "callback.current?.(message), size())"),
+      ),
+      deferredFactory,
+    ],
+    [
+      "a deferred function that replaces the exported factory",
+      fixture(),
+      "export function later(read) { return () => { later = other => (other(), () => {}); }; }",
+    ],
+    ["an ambiguous neighboring runtime file", fixture(), deferredFactory, "extension"],
+    ["a platform-qualified supplier", fixture(), deferredFactory, "platform"],
+    ["a browser-mapped supplier", fixture(), deferredFactory, "browser"],
+    ["a locally remapped React module", fixture(), deferredFactory, "react-alias"],
+    [
+      "a path that traverses a parent directory",
+      fixture((source) => source.replace("./scheduler", "./nested/../scheduler")),
+      deferredFactory,
+    ],
+    [
+      "a URL-encoded path",
+      fixture((source) => source.replace("./scheduler", "./scheduler%20job.mjs")),
+      deferredFactory,
+      "encoded",
+    ],
+  ] as const)("retains the missing dependency for %s", (...[, source, factory, alternative]) => {
+    const messages = check(source, factory, "curated", alternative);
+    expect(
+      messages.some((message) => message.includes("stale") && message.includes("publish")),
+    ).toBe(true);
+  });
+  it.skipIf(process.platform === "win32")(
+    "keeps the binding when the importer is a link to another directory",
+    () => {
+      const messages = check(fixture(), deferredFactory, "curated", "symlink");
+      expect(
+        messages.some((message) => message.includes("stale") && message.includes("publish")),
+      ).toBe(true);
     },
   );
 });

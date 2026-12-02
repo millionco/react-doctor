@@ -1,10 +1,12 @@
+import { hasVisibleAmbientFunctionDeclaration } from "../../utils/has-visible-ambient-function-declaration.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { getJsxPropStringValue } from "../../utils/get-jsx-prop-string-value.js";
 import { hasJsxPropIgnoreCase } from "../../utils/has-jsx-prop-ignore-case.js";
+import { hasOnlyErasedTypeNameBindings } from "../../utils/has-only-erased-type-name-bindings.js";
 import { hasJsxSpreadAttribute } from "../../utils/has-jsx-spread-attribute.js";
-import { isCreateElementCall } from "../../utils/is-create-element-call.js";
+import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isNullishExpression } from "../../utils/is-nullish-expression.js";
 import type { Rule } from "../../utils/rule.js";
@@ -33,7 +35,7 @@ const MISSING_MESSAGE =
 const INVALID_VALUE_MESSAGE = (value: string): string =>
   `\`${value}\` isn't a valid \`sandbox\` token, so the browser ignores it & leaves your iframe exposed.`;
 const INVALID_COMBINATION_MESSAGE =
-  "Combining `allow-scripts` & `allow-same-origin` lets the iframe remove its own sandbox, defeating the protection.";
+  "For content with the same origin as its embedding page, combining `allow-scripts` and `allow-same-origin` lets the iframe remove its sandbox and reload without its restrictions.";
 
 // The permissions-policy boilerplate vendors ship with third-party video
 // embeds (YouTube/Vimeo: `allow="… encrypted-media; picture-in-picture …"`).
@@ -80,7 +82,7 @@ const validateSandboxValue = (
 // (DOM API, sandbox can't be set there).
 export const iframeMissingSandbox = defineRule({
   id: "iframe-missing-sandbox",
-  title: "iframe missing sandbox attribute",
+  title: "iframe sandbox configuration needs review",
   severity: "warn",
   recommendation:
     'Add `sandbox=""` or a curated value so embedded pages cannot get full access to your site by default.',
@@ -122,7 +124,42 @@ export const iframeMissingSandbox = defineRule({
       validateSandboxValue(context, stringValue, sandboxAttr);
     },
     CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
-      if (!isCreateElementCall(node)) return;
+      if (
+        !isReactApiCall(
+          node,
+          "createElement",
+          {
+            ...context.scopes,
+            isGlobalReference: (identifier) => {
+              if (
+                identifier.type === "Identifier" &&
+                (identifier.name === "React" || identifier.name === "createElement") &&
+                hasVisibleAmbientFunctionDeclaration(
+                  context.scopes.scopeFor(identifier),
+                  identifier.name,
+                )
+              )
+                return false;
+              if (context.scopes.isGlobalReference(identifier)) return true;
+              if (
+                identifier.type !== "Identifier" ||
+                (identifier.name !== "React" && identifier.name !== "createElement")
+              )
+                return false;
+              const symbol = context.scopes.symbolFor(identifier);
+              return Boolean(symbol && hasOnlyErasedTypeNameBindings(symbol));
+            },
+          },
+          {
+            allowGlobalReactNamespace: true,
+            allowUnboundBareCalls: true,
+            resolveNamedAliases: false,
+            resolveConditionalAliases: false,
+          },
+        )
+      ) {
+        return;
+      }
       const firstArgument = node.arguments[0];
       if (!firstArgument) return;
       if (!isNodeOfType(firstArgument, "Literal") || firstArgument.value !== "iframe") return;

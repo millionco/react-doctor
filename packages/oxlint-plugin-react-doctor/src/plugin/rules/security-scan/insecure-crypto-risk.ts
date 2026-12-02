@@ -1,4 +1,5 @@
 import { DEMO_CONTEXT_PATTERN } from "../../constants/security-scan.js";
+import { createRandomErrorProseFilter } from "../../utils/create-random-error-prose-filter.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { ScanFinding } from "../../utils/file-scan.js";
 import { getLocationAtIndex } from "./utils/get-location-at-index.js";
@@ -124,6 +125,7 @@ const findRandomCallIndexWithSameLineContext = (
   pattern: RegExp,
   contextPattern: RegExp,
   excludeContextPattern: RegExp,
+  isUnrelatedErrorProse: ReturnType<typeof createRandomErrorProseFilter>,
 ): number => {
   for (const callMatch of content.matchAll(pattern)) {
     const lineStartIndex = content.lastIndexOf("\n", callMatch.index) + 1;
@@ -131,7 +133,9 @@ const findRandomCallIndexWithSameLineContext = (
     const lineEndIndex = lineEndCandidate < 0 ? content.length : lineEndCandidate;
     const lineText = content.slice(lineStartIndex, lineEndIndex);
     if (excludeContextPattern.test(lineText)) continue;
-    if (contextPattern.test(lineText)) return callMatch.index;
+    if (!contextPattern.test(lineText)) continue;
+    if (isUnrelatedErrorProse(callMatch.index, lineStartIndex, lineEndIndex)) continue;
+    return callMatch.index;
   }
   return -1;
 };
@@ -143,7 +147,7 @@ export const insecureCryptoRisk = defineRule({
   recommendation:
     "Use modern primitives, `crypto.randomBytes` / Web Crypto randomness, and timing-safe comparisons for signatures, digests, tokens, and auth material.",
   scan: (file) => {
-    if (!isProductionSourcePath(file.relativePath)) return [];
+    if (file.isGeneratedBundle || !isProductionSourcePath(file.relativePath)) return [];
     if (DEMO_CONTEXT_PATTERN.test(file.relativePath)) return [];
 
     // The protocol marker often lives in the file name (`digest-auth.ts`),
@@ -185,20 +189,32 @@ export const insecureCryptoRisk = defineRule({
         matchIndex = comparisonMatch.index;
       }
     }
-    if (matchIndex < 0) {
+    const isRandomContext = matchIndex < 0;
+    if (isRandomContext) {
       matchIndex = findRandomCallIndexWithSameLineContext(
         content,
         MATH_RANDOM_CALL_PATTERN,
         SECURITY_RANDOM_CONTEXT_PATTERN,
         UI_NONCE_CONTEXT_PATTERN,
+        createRandomErrorProseFilter({
+          filename: file.absolutePath,
+          sourceText: file.content,
+          scannableContent: content,
+          contextPattern: SECURITY_RANDOM_CONTEXT_PATTERN,
+        }),
       );
     }
     if (matchIndex < 0) return [];
 
     const location = getLocationAtIndex(content, matchIndex);
     const finding: ScanFinding = {
-      message:
-        "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+      message: isRandomContext
+        ? "Math.random() appears on the same line as security-related text. Check whether the value must be hard to guess."
+        : "Code uses weak hashes, deprecated ciphers, timing-unsafe comparisons, or Math.random in a security-shaped context.",
+      ...(isRandomContext && {
+        title: "Potentially unsafe use of Math.random",
+        help: "Use cryptographic randomness for security tokens and CSP nonces. If the value only names a temporary file or directory, create it exclusively inside a trusted directory.",
+      }),
       line: location.line,
       column: location.column,
     };

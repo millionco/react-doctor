@@ -38,7 +38,19 @@ const poolsByKey = new Map<string, OxlintWorkerPool>();
 const resolveSharedPool = (nodeBinaryPath: string, maxWorkers: number): OxlintWorkerPool | null => {
   if (cachedRuntime === undefined) cachedRuntime = resolveOxlintWorkerRuntime();
   if (cachedRuntime === null) return null;
-  const poolKey = `${nodeBinaryPath}\u0000${maxWorkers}`;
+  const environment = buildOxlintChildEnv(process.env);
+  const hasDefaultViteEnvironment =
+    environment.REACT_DOCTOR_OXLINT_NODE_OPTIONS_PRESENT !== "1" &&
+    (environment.NODE_ENV === undefined || environment.NODE_ENV === "production") &&
+    ["NODE_PATH", "ESBUILD_BINARY_PATH", "COVERAGE", "ANALYZE_MODE", "PORT"].every(
+      (name) => environment[name] === undefined,
+    );
+  const poolKey = JSON.stringify([
+    nodeBinaryPath,
+    maxWorkers,
+    hasDefaultViteEnvironment,
+    environment.HOME,
+  ]);
   const existingPool = poolsByKey.get(poolKey);
   if (existingPool !== undefined) return existingPool;
   const pool = createOxlintWorkerPool({
@@ -47,7 +59,7 @@ const resolveSharedPool = (nodeBinaryPath: string, maxWorkers: number): OxlintWo
     oxlintPackageDirectory: cachedRuntime.oxlintPackageDirectory,
     pluginPath: cachedRuntime.pluginPath,
     maxWorkers,
-    environment: buildOxlintChildEnv(process.env),
+    environment,
   });
   poolsByKey.set(poolKey, pool);
   // Once the host's loop drains every worker is idle; reaping them here keeps
@@ -126,14 +138,30 @@ export interface RunOxlintProbeJobInput {
   readonly abortSignal?: AbortSignal;
 }
 
-const isProbeResult = (value: unknown): value is OxlintWorkerProbeResult =>
-  isRecord(value) &&
-  Array.isArray(value.paths) &&
-  value.paths.every((entry) => typeof entry === "string") &&
-  Array.isArray(value.existenceAnswers) &&
-  value.existenceAnswers.length === value.paths.length &&
-  value.existenceAnswers.every((entry) => entry === null || typeof entry === "string") &&
-  Array.isArray(value.traces);
+const isProbeIndexArray = (value: unknown, pathCount: number): boolean =>
+  Array.isArray(value) &&
+  value.every((index) => Number.isInteger(index) && index >= 0 && index < pathCount);
+
+const isProbeResult = (value: unknown): value is OxlintWorkerProbeResult => {
+  if (!isRecord(value) || !Array.isArray(value.paths) || !Array.isArray(value.traces)) return false;
+  const pathCount = value.paths.length;
+  return (
+    value.paths.every((entry) => typeof entry === "string") &&
+    Array.isArray(value.existenceAnswers) &&
+    value.existenceAnswers.length === pathCount &&
+    value.existenceAnswers.every((entry) => entry === null || typeof entry === "string") &&
+    value.traces.every((trace) => {
+      if (trace === null) return true;
+      if (!isRecord(trace) || typeof trace.file !== "string") return false;
+      return (
+        isProbeIndexArray(trace.content, pathCount) &&
+        isProbeIndexArray(trace.existence, pathCount) &&
+        isProbeIndexArray(trace.directory, pathCount) &&
+        isProbeIndexArray(trace.realpath, pathCount)
+      );
+    })
+  );
+};
 
 /**
  * Collects sidecar dependency probes for a batch of files on a warm pool

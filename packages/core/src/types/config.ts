@@ -27,6 +27,15 @@ export type BlockingLevel = "error" | "warning" | "none";
  */
 export type ScopeValue = "full" | "files" | "changed" | "lines" | "contextual";
 
+export interface FixedIndexKeyListConfig {
+  /** Exact project-relative filename using forward slashes. */
+  file: string;
+  /** Name of the component export. Use "default" for the default export. */
+  componentExport: string;
+  /** Property names from the props object to the list. */
+  propPath: string[];
+}
+
 export interface ReactDoctorIgnoreOverride {
   /** Glob patterns the override applies to (e.g. `["src/legacy/**"]`). */
   files: string[];
@@ -199,6 +208,13 @@ export interface SupplyChainConfig {
   includeDevDependencies?: boolean;
 }
 
+export interface OnlyExportComponentsConfig {
+  allowExportNames?: string[];
+  allowConstantExport?: boolean;
+  customHOCs?: string[];
+  checkJS?: boolean;
+}
+
 export interface ReactDoctorConfig {
   $schema?: string;
   ignore?: ReactDoctorIgnoreConfig;
@@ -340,6 +356,18 @@ export interface ReactDoctorConfig {
    */
   runtimeGlobals?: string[];
   /**
+   * Exact project-relative source paths whose selected compiler uses automatic JSX.
+   * Use forward slashes. The opt-in JSX scope rule still checks JSX tags that
+   * explicitly read the React binding.
+   */
+  automaticJsxRuntimeFiles?: string[];
+  /**
+   * Lists whose length and item at each position stay fixed across every
+   * render of each mounted instance of the named component. Only applies to
+   * direct maps rendering plain spans with text and index-based positioning.
+   */
+  fixedIndexKeyLists?: FixedIndexKeyListConfig[];
+  /**
    * Project-level allowlist of function names that the
    * `server-auth-actions` rule treats as an auth check at the top of
    * a server action. Names are accepted whether called as a bare
@@ -354,6 +382,15 @@ export interface ReactDoctorConfig {
    * no auth noun — e.g. a project-local `requireWorkspaceMember`.
    */
   serverAuthFunctionNames?: string[];
+  /**
+   * Options for the `only-export-components` rule, mirroring
+   * `eslint-plugin-react-refresh`. List project HOCs in `customHOCs`
+   * (e.g. `withErrorBoundary`) so `export const Screen =
+   * withErrorBoundary(ScreenContent)` counts as a component export;
+   * `allowExportNames`, `allowConstantExport`, and `checkJS` work the
+   * same as upstream. Unset keys keep the rule's defaults.
+   */
+  onlyExportComponents?: OnlyExportComponentsConfig;
   /**
    * Whether to respect inline `// eslint-disable*`, `// oxlint-disable*`,
    * and `// react-doctor-disable*` comments in source files. Default: `true`.
@@ -383,7 +420,10 @@ export interface ReactDoctorConfig {
    * Only JSON-format configs are supported because oxlint's `extends`
    * cannot evaluate JS/TS configs. Flat configs (`eslint.config.js`),
    * legacy JS configs (`.eslintrc.js`), and TypeScript oxlint configs
-   * (`oxlint.config.ts`) are silently skipped.
+   * (`oxlint.config.ts`) are silently skipped. Adopted JSON configs are
+   * snapshotted before linting. Chains containing `jsPlugins`, symlinks,
+   * references outside the repository, or excessive nesting are skipped.
+   * Executable plugins belong in the explicit React Doctor `plugins` option.
    *
    * Category-level enables in the user's config (`"categories": { ... }`)
    * are NOT honored — react-doctor explicitly disables every oxlint

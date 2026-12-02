@@ -1,21 +1,36 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import {
   CROSS_FILE_RULE_IDS,
+  JSX_RUNTIME_STOCK_DIRECTORIES_SETTING,
   REACT_COMPILER_BRIDGE_RULES,
   REACT_COMPILER_RULES,
   REACT_DOCTOR_RULES,
   REACT_DOCTOR_RULE_REGISTRY,
 } from "oxlint-plugin-react-doctor/core";
 import type { OxlintRuleSeverity } from "oxlint-plugin-react-doctor/core";
-import type { ProjectInfo, RuleSeverityControls } from "../../types/index.js";
+import type {
+  FixedIndexKeyListConfig,
+  OnlyExportComponentsConfig,
+  ProjectInfo,
+  RuleSeverityControls,
+} from "../../types/index.js";
 import type { AdoptedLintConfigSettings } from "../../read-adopted-lint-config-settings.js";
 import { resolveRuleSeverityOverride } from "../../resolve-rule-severity-override.js";
 import { COMPILER_CLEANUP_BUCKET, COMPILER_CLEANUP_RULE_KEYS } from "../../constants.js";
 import { getCapabilities, shouldEnableRule } from "../../project-info/capabilities.js";
 import { filterRulesToAvailable, resolveReactHooksJsPlugin } from "./plugin-resolution.js";
 import type { JsPluginEntry, ResolvedUserPlugin } from "./plugin-resolution.js";
+import { isPathInsideDirectory } from "../../utils/is-path-inside-directory.js";
 import { shouldEnableRuleByDefaultStatus } from "../../utils/should-enable-rule-by-default-status.js";
 import type { UnpluginAutoImportGlobalScope } from "./collect-unplugin-auto-import-global-scopes.js";
+
+import {
+  REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
+  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
+  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING,
+} from "oxlint-plugin-react-doctor/core";
 
 export interface OxlintConfigOptions {
   pluginPath: string;
@@ -27,9 +42,17 @@ export interface OxlintConfigOptions {
   includedTags?: ReadonlySet<string>;
   includeTagDefaults?: boolean;
   runtimeGlobals?: ReadonlyArray<string>;
+  automaticJsxRuntimeFiles?: ReadonlyArray<string>;
+  fixedIndexKeyLists?: ReadonlyArray<FixedIndexKeyListConfig>;
   unpluginAutoImportGlobalScopes?: ReadonlyArray<UnpluginAutoImportGlobalScope>;
   serverAuthFunctionNames?: ReadonlyArray<string>;
+  onlyExportComponents?: OnlyExportComponentsConfig;
   projectIndexModuleSources?: ReadonlyArray<string>;
+  jsxRuntimeStockDirectories?: ReadonlyArray<string>;
+  stockReactStateProviderFiles?: ReadonlyArray<string>;
+  stockReactStateJsxRuntimeFiles?: ReadonlyArray<string>;
+  stockReactStateJsxRuntimeClassicFiles?: ReadonlyArray<string>;
+  stencilClassicJsxFiles?: ReadonlyArray<string>;
   severityControls?: RuleSeverityControls;
   adoptedSettings?: AdoptedLintConfigSettings;
   /**
@@ -140,9 +163,17 @@ export const createOxlintConfig = ({
   includedTags = new Set<string>(),
   includeTagDefaults = false,
   runtimeGlobals,
+  automaticJsxRuntimeFiles,
+  fixedIndexKeyLists,
   unpluginAutoImportGlobalScopes,
   serverAuthFunctionNames,
+  onlyExportComponents,
   projectIndexModuleSources,
+  jsxRuntimeStockDirectories,
+  stockReactStateProviderFiles,
+  stockReactStateJsxRuntimeFiles,
+  stockReactStateJsxRuntimeClassicFiles,
+  stencilClassicJsxFiles,
   severityControls,
   adoptedSettings = {},
   userPlugins = [],
@@ -178,6 +209,21 @@ export const createOxlintConfig = ({
 
   const capabilities = getCapabilities(project);
   const settingsRootDirectory = resolveSettingsRootDirectory(project.rootDirectory);
+  const projectRootDirectory = path.resolve(project.rootDirectory);
+  const stockJsxRuntimeDirectories = jsxRuntimeStockDirectories && [
+    ...new Set(
+      jsxRuntimeStockDirectories.flatMap((directory) => {
+        if (
+          directory !== projectRootDirectory &&
+          !isPathInsideDirectory(directory, projectRootDirectory)
+        ) {
+          return [directory];
+        }
+        const relativeDirectory = path.relative(projectRootDirectory, directory);
+        return [directory, path.resolve(settingsRootDirectory, relativeDirectory)];
+      }),
+    ),
+  ];
   const noMultiCompOverride = resolveRuleSeverityOverride(
     { ruleKey: "react-doctor/no-multi-comp" },
     severityControls,
@@ -314,13 +360,30 @@ export const createOxlintConfig = ({
         portedRuleMode: "curated",
         ...(diagnosticContextDirectory ? { diagnosticContextDirectory } : {}),
         framework: project.framework,
+        reactVersion: project.reactVersion,
+        reactMajorVersion: project.reactMajorVersion,
+        styledComponentsVersion: project.styledComponentsVersion ?? null,
+        preactVersion: project.preactVersion,
+        preactMajorVersion: project.preactMajorVersion,
+        hasReactCompiler: project.hasReactCompiler,
+        hasReactNativeWorkspace: project.hasReactNativeWorkspace,
         rootDirectory: settingsRootDirectory,
+        ...(stockJsxRuntimeDirectories !== undefined &&
+        enabledReactDoctorRules["react-doctor/no-array-index-as-key"] !== undefined
+          ? { [JSX_RUNTIME_STOCK_DIRECTORIES_SETTING]: stockJsxRuntimeDirectories }
+          : {}),
         // The framework-capability vocabulary, available to any rule via
         // `hasCapability`. Sorted so equivalent projects hash identically
         // (this bag feeds the ruleset cache key).
         capabilities: [...capabilities].sort(),
         ...(runtimeGlobals && runtimeGlobals.length > 0
           ? { runtimeGlobals: [...runtimeGlobals] }
+          : {}),
+        ...(Array.isArray(automaticJsxRuntimeFiles) && automaticJsxRuntimeFiles.length > 0
+          ? { automaticJsxRuntimeFiles: [...new Set(automaticJsxRuntimeFiles)].sort() }
+          : {}),
+        ...(Array.isArray(fixedIndexKeyLists) && fixedIndexKeyLists.length > 0
+          ? { fixedIndexKeyLists }
           : {}),
         ...(unpluginAutoImportGlobalScopes && unpluginAutoImportGlobalScopes.length > 0
           ? {
@@ -339,6 +402,23 @@ export const createOxlintConfig = ({
         ...(serverAuthFunctionNames && serverAuthFunctionNames.length > 0
           ? { serverAuthFunctionNames: [...serverAuthFunctionNames] }
           : {}),
+        ...(onlyExportComponents !== undefined ? { onlyExportComponents } : {}),
+        ...(stockReactStateProviderFiles !== undefined && ruleSelection !== "cacheable"
+          ? { [REACT_STATE_PROVIDER_STOCK_FILES_SETTING]: [...stockReactStateProviderFiles] }
+          : {}),
+        ...(stockReactStateJsxRuntimeFiles !== undefined && ruleSelection !== "cacheable"
+          ? { [REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING]: [...stockReactStateJsxRuntimeFiles] }
+          : {}),
+        ...(stencilClassicJsxFiles !== undefined && ruleSelection !== "cacheable"
+          ? { [STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING]: [...stencilClassicJsxFiles] }
+          : {}),
+        ...(stockReactStateJsxRuntimeClassicFiles !== undefined && ruleSelection !== "cacheable"
+          ? {
+              [REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING]: [
+                ...stockReactStateJsxRuntimeClassicFiles,
+              ],
+            }
+          : {}),
         ...(projectIndexModuleSources !== undefined
           ? { projectIndexModuleSources: [...projectIndexModuleSources] }
           : {}),
@@ -351,3 +431,27 @@ export const createOxlintConfig = ({
     },
   };
 };
+
+// Use the same filtered rule set as lint. This query does not load optional plugins.
+export const isReactDoctorCrossFileRuleEnabled = (
+  ruleId: string,
+  options: Pick<
+    OxlintConfigOptions,
+    | "project"
+    | "customRulesOnly"
+    | "ignoredTags"
+    | "includedTags"
+    | "includeTagDefaults"
+    | "severityControls"
+  >,
+): boolean =>
+  Object.hasOwn(
+    createOxlintConfig({
+      ...options,
+      pluginPath: "",
+      disableReactHooksJsPlugin: true,
+      ruleSelection: "sidecar",
+      sidecarRuleIdFilter: new Set([ruleId]),
+    }).rules,
+    `react-doctor/${ruleId}`,
+  );

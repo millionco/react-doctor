@@ -871,6 +871,80 @@ describe("js-performance/async-await-in-loop — regressions", () => {
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics.length).toBeGreaterThan(0);
   });
+
+  it("stays silent on .map(async) passed to a local Promise.allSettled wrapper", () => {
+    const result = runRule(
+      asyncAwaitInLoop,
+      `const waitForAll = async (operations) => {
+        const settled = await Promise.allSettled(operations);
+        const values = [];
+        for (const result of settled) {
+          if (result.status === 'rejected') throw result.reason;
+          values.push(result.value);
+        }
+        return values;
+      };
+      async function runBatch(ids, operation) {
+        await waitForAll(ids.map(async (id) => {
+          await operation(id);
+        }));
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("stays silent on .map(async) passed to a local Promise.all wrapper", () => {
+    const result = runRule(
+      asyncAwaitInLoop,
+      `const runAll = async (tasks) => {
+        return await Promise.all(tasks);
+      };
+      async function execute(items) {
+        await runAll(items.map(async (item) => {
+          await process(item);
+        }));
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("stays silent on .map(async) passed to a local Promise.race wrapper", () => {
+    const result = runRule(
+      asyncAwaitInLoop,
+      `const firstToComplete = async (operations) => {
+        return await Promise.race(operations);
+      };
+      async function compete(items) {
+        return await firstToComplete(items.map(async (item) => {
+          return await load(item);
+        }));
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("still flags .map(async) passed to a local wrapper that does not use promise concurrency", () => {
+    const result = runRule(
+      asyncAwaitInLoop,
+      `const processSequentially = async (operations) => {
+        const results = [];
+        for (const op of operations) {
+          results.push(await op);
+        }
+        return results;
+      };
+      async function runBatch(ids, operation) {
+        await processSequentially(ids.map(async (id) => {
+          await operation(id);
+        }));
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.length).toBeGreaterThan(0);
+  });
 });
 
 describe("async-await-in-loop — promise consumers and advice", () => {
@@ -931,5 +1005,260 @@ describe("async-await-in-loop — promise consumers and advice", () => {
       "If iterations perform independent asynchronous work",
     );
     expect(asyncAwaitInLoop.recommendation).toContain("transaction ordering");
+  });
+
+  it.each([
+    [
+      "caught-pure-reduce",
+      0,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 4 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "caught-pure-reduce-right",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduceRight<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 2 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "alias-outside-this-proof",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const pending = previous;
+      const total = await pending;
+      return total * 10 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "discarded-prior-value",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "reverse-dependencies",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return digit * 10 + total;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "nonliteral-factor",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * factor + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "non-ordering-factor",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 1 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "opaque-return",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return read(total * 10 + digit);
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "independent-item-await",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      const loaded = await read(digit);
+      return total * 10 + loaded;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "unobserved-reduce-result",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    void [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 10 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "unhandled-returned-rejection",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 10 + digit;
+    }, 0);
+  } catch (error) {
+    throw error;
+  }
+};
+    `,
+    ],
+    [
+      "nonliteral-receiver",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await input.reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 10 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "missing-explicit-seed",
+      1,
+      `
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce(async (previous, digit) => {
+      const total = await previous;
+      return total * 10 + digit;
+    });
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "exposed-array-prototype",
+      1,
+      `
+Array.prototype.reduce = replacement;
+export const collect = async (input: number[], read: (digit: number) => Promise<number>, factor: number) => {
+  try {
+    return await [1, 2, 3].reduce<number | Promise<number>>(async (previous, digit) => {
+      const total = await previous;
+      return total * 10 + digit;
+    }, 0);
+  } catch {
+    return 0;
+  }
+};
+    `,
+    ],
+    [
+      "unobserved-map-still-warns",
+      1,
+      `
+export const collect = (read: (digit: number) => Promise<number>) => [1, 2].map(async (digit) => await read(digit));
+    `,
+    ],
+    [
+      "ignored-foreach-still-warns",
+      1,
+      `
+export const collect = (read: (digit: number) => Promise<number>) => [1, 2].forEach(async (digit) => await read(digit));
+    `,
+    ],
+    [
+      "observed-map-still-quiet",
+      0,
+      `
+export const collect = async (read: (digit: number) => Promise<number>) => await Promise.all([1, 2].map(async (digit) => await read(digit)));
+    `,
+    ],
+  ] as const)("checks observed reducer contracts: %s", (_name, expected, code) => {
+    const result = runRule(asyncAwaitInLoop, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(expected);
   });
 });

@@ -1,6 +1,8 @@
 import type {
   DiagnosticFileContext,
   DiagnosticSurface,
+  FixedIndexKeyListConfig,
+  OnlyExportComponentsConfig,
   ReactDoctorConfig,
   ReactDoctorIgnoreOverride,
   RuleSeverityOverride,
@@ -9,6 +11,7 @@ import type {
 import { DIAGNOSTIC_SURFACES, isDiagnosticSurface } from "./diagnostic-surface.js";
 import { DIAGNOSTIC_CATEGORY_BUCKETS } from "./constants.js";
 import { isRecord } from "./utils/is-record.js";
+import { getUnknownBundledRuleKeys } from "./utils/get-unknown-bundled-rule-keys.js";
 import { warnConfigIssue } from "./utils/warn-config-issue.js";
 
 const VALID_RULE_SEVERITIES: ReadonlyArray<RuleSeverityOverride> = ["error", "warn", "off"];
@@ -62,6 +65,7 @@ const STRING_ARRAY_FIELD_NAMES = [
   "textComponents",
   "rawTextWrapperComponents",
   "runtimeGlobals",
+  "automaticJsxRuntimeFiles",
   "serverAuthFunctionNames",
 ] as const satisfies ReadonlyArray<keyof ReactDoctorConfig>;
 
@@ -125,6 +129,34 @@ const validateStringArrayField = (fieldName: string, value: unknown): string[] |
       `config field "${fieldName}" contains a non-string entry (${typeof entry}); ignoring the entry.`,
     );
     return false;
+  });
+};
+
+const validateFixedIndexKeyLists = (value: unknown): FixedIndexKeyListConfig[] | undefined => {
+  if (!Array.isArray(value)) {
+    warnConfigIssue('config field "fixedIndexKeyLists" must be an array; ignoring this field.');
+    return undefined;
+  }
+  return value.flatMap((entry: unknown, index) => {
+    if (
+      isRecord(entry) &&
+      typeof entry.file === "string" &&
+      !/[:\\]/.test(entry.file) &&
+      entry.file.split("/").every((part) => part !== "" && part !== "." && part !== "..") &&
+      typeof entry.componentExport === "string" &&
+      entry.componentExport.trim().length > 0 &&
+      Array.isArray(entry.propPath) &&
+      entry.propPath.length > 0 &&
+      entry.propPath.every((part): part is string => typeof part === "string" && part.length > 0)
+    ) {
+      return [
+        { file: entry.file, componentExport: entry.componentExport, propPath: entry.propPath },
+      ];
+    }
+    warnConfigIssue(
+      `config field "fixedIndexKeyLists[${index}]" must name a project-relative file, a component export and a nonempty prop path; ignoring this entry.`,
+    );
+    return [];
   });
 };
 
@@ -281,6 +313,44 @@ const validateSeverityMap = (
   return validated;
 };
 
+const ONLY_EXPORT_COMPONENTS_STRING_ARRAY_KEYS = ["allowExportNames", "customHOCs"] as const;
+const ONLY_EXPORT_COMPONENTS_BOOLEAN_KEYS = ["allowConstantExport", "checkJS"] as const;
+
+const validateOnlyExportComponentsField = (
+  rawOptions: unknown,
+): OnlyExportComponentsConfig | undefined => {
+  if (!isRecord(rawOptions)) {
+    warnConfigIssue(
+      `config field "onlyExportComponents" must be an object (got ${typeof rawOptions}); ignoring this field.`,
+    );
+    return undefined;
+  }
+  const validated: OnlyExportComponentsConfig = {};
+  for (const [key, value] of Object.entries(rawOptions)) {
+    const fieldName = `onlyExportComponents.${key}`;
+    const stringArrayKey = ONLY_EXPORT_COMPONENTS_STRING_ARRAY_KEYS.find(
+      (candidateKey) => candidateKey === key,
+    );
+    if (stringArrayKey !== undefined) {
+      const entries = validateStringArrayField(fieldName, value);
+      if (entries !== undefined) validated[stringArrayKey] = entries;
+      continue;
+    }
+    const booleanKey = ONLY_EXPORT_COMPONENTS_BOOLEAN_KEYS.find(
+      (candidateKey) => candidateKey === key,
+    );
+    if (booleanKey !== undefined) {
+      const flag = coerceMaybeBooleanString(fieldName, value);
+      if (flag !== undefined) validated[booleanKey] = flag;
+      continue;
+    }
+    warnConfigIssue(
+      `config field "${fieldName}" is not a known option (expected one of: ${[...ONLY_EXPORT_COMPONENTS_STRING_ARRAY_KEYS, ...ONLY_EXPORT_COMPONENTS_BOOLEAN_KEYS].join(", ")}); ignoring.`,
+    );
+  }
+  return validated;
+};
+
 // Applies a validator to one config field: undefined skips, an `undefined`
 // return strips the field, anything else replaces it. Keeps the main
 // loop free of the repeating "if (raw === undefined) continue; result =
@@ -320,8 +390,10 @@ export const validateConfigTypes = (config: ReactDoctorConfig): ReactDoctorConfi
       validateStringArrayField(fieldName, value),
     );
   }
+  applyFieldValidator(config, validated, "fixedIndexKeyLists", validateFixedIndexKeyLists);
   applyFieldValidator(config, validated, "ignore", validateIgnoreField);
   applyFieldValidator(config, validated, "surfaces", validateSurfacesField);
+  applyFieldValidator(config, validated, "onlyExportComponents", validateOnlyExportComponentsField);
   for (const fieldName of SEVERITY_FIELD_NAMES) {
     applyFieldValidator(config, validated, fieldName, (value) =>
       validateSeverityMap(fieldName, value, fieldName === "categories"),
@@ -330,5 +402,10 @@ export const validateConfigTypes = (config: ReactDoctorConfig): ReactDoctorConfi
   applyFieldValidator(config, validated, "plugins", (value) =>
     validateStringArrayField("plugins", value),
   );
+  for (const ruleKey of getUnknownBundledRuleKeys(validated.rules)) {
+    warnConfigIssue(
+      `config field "rules.${ruleKey}" is not a known bundled rule; this override has no effect. Run "react-doctor rules list" to find its rule ID.`,
+    );
+  }
   return validated;
 };

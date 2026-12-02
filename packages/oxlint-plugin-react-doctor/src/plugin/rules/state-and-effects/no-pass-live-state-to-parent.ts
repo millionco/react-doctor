@@ -1,12 +1,18 @@
+import { hasVerifiedViteKeyboardRegistration } from "../../utils/has-verified-vite-keyboard-registration.js";
+import { readTerminalKeyboardRegistration } from "./read-terminal-keyboard-registration.js";
+import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { isClosedHookRefWriterParameter } from "../../utils/is-closed-hook-ref-writer-parameter.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { isNamespacedApiCallee } from "../../utils/is-namespaced-api-call.js";
 import { isCallResultConsumedAsArgument } from "../../utils/is-call-result-consumed-as-argument.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
+import { isReactForwardedRefParameter } from "../../utils/is-react-forwarded-ref-parameter.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
+import { isInsideStaticallyUnreachableBranch } from "../../utils/is-node-reachable-within-function.js";
 import {
   DATA_SINK_METHOD_NAMES,
   STRING_READ_METHOD_NAMES,
@@ -18,6 +24,13 @@ import type { Reference } from "eslint-scope";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getNativeTimerCallee } from "../../utils/get-native-timer-callee.js";
+import { TIMER_CALLEE_NAMES_REQUIRING_CLEANUP } from "../../constants/dom.js";
+import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
+import { getSymbolMutationInspector } from "../../utils/get-symbol-mutation-inspector.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
+import { walkAst } from "../../utils/walk-ast.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import {
@@ -46,6 +59,8 @@ import {
 import { isCustomHookStateResultReference } from "./utils/is-custom-hook-state-result-reference.js";
 import { getStaticMemberPropertyName } from "./utils/static-member-property-name.js";
 
+import { isTemplateGetterResultConsumedByLocalStateSetter } from "./utils/is-template-getter-result-consumed-by-local-state-setter.js";
+
 const SETTER_NAMED_CALLBACK_PATTERN = /^set[A-Z]/;
 const DATA_FETCHING_CALLBACK_PATTERN = /^(fetch|refetch|load|query|request)([A-Z_]|$)/;
 
@@ -55,6 +70,80 @@ const hasMutableBindingWrite = (reference: Reference): boolean =>
       (candidateReference) => candidateReference.isWrite() && !candidateReference.init,
     ),
   );
+
+const hasDynamicTimerScope = new WeakMap<RuleContext["scopes"], boolean>();
+
+const allowsNativeTimerProof = (scopes: RuleContext["scopes"]): boolean => {
+  const cached = hasDynamicTimerScope.get(scopes);
+  if (cached !== undefined) return !cached;
+  const mutations = getSymbolMutationInspector(scopes);
+  let dynamic = false;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (dynamic) return false;
+    if (
+      isNodeOfType(node, "WithStatement") ||
+      (isNodeOfType(node, "Identifier") && node.name === "eval" && scopes.isGlobalReference(node))
+    ) {
+      dynamic = true;
+      return false;
+    }
+    if (isNodeOfType(node, "MemberExpression") && isWithinAssignmentTarget(node)) {
+      const property = getResolvedStaticPropertyName(node, scopes, {
+        allowConstTemplateLiteral: true,
+      });
+      if (property === null || TIMER_CALLEE_NAMES_REQUIRING_CLEANUP.has(property)) {
+        dynamic = true;
+        return false;
+      }
+    }
+    if (isNodeOfType(node, "CallExpression") && node.arguments[0]) {
+      const properties = mutations.getMutationPropertyNames(node.arguments[0]);
+      if (
+        properties === null ||
+        (properties &&
+          [...properties].some((property) => TIMER_CALLEE_NAMES_REQUIRING_CLEANUP.has(property)))
+      ) {
+        dynamic = true;
+        return false;
+      }
+    }
+  });
+  hasDynamicTimerScope.set(scopes, dynamic);
+  return !dynamic;
+};
+
+const isInsideNativeTimerCallback = (
+  reference: Reference,
+  scopes: RuleContext["scopes"],
+): boolean => {
+  const callback = findEnclosingFunction(reference.identifier as unknown as EsTreeNode);
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") &&
+    !isNodeOfType(callback, "FunctionExpression")
+  ) {
+    return false;
+  }
+  const callbackExpression = findTransparentExpressionRoot(callback);
+  const call = callbackExpression.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments[0] !== callbackExpression
+  )
+    return false;
+  const nativeTimer = getNativeTimerCallee(call.callee, scopes);
+  return (
+    nativeTimer?.provider === "global" &&
+    isProvenUnmodifiedGlobalNamespaceReference(
+      call.callee,
+      nativeTimer.name,
+      scopes,
+      undefined,
+      true,
+    ) &&
+    allowsNativeTimerProof(scopes)
+  );
+};
 
 const getCallCalleeName = (callExpr: EsTreeNode): string | null => {
   if (!isNodeOfType(callExpr, "CallExpression")) return null;
@@ -119,6 +208,8 @@ const isParentNotificationCallbackRef = (
   if (!isPropCallbackInvocationRef(analysis, ref)) return false;
   const callExpr = getCallExpr(ref);
   if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) return false;
+  if (isReactForwardedRefParameter(callExpr.callee, context.scopes)) return false;
+  if (isInsideStaticallyUnreachableBranch(callExpr)) return false;
   const hasUnresolvedCurrentSnapshot = Boolean(
     ref.resolved?.defs.some((definition) => {
       const definitionNode = definition.node as unknown as EsTreeNode;
@@ -206,7 +297,7 @@ const collectUpstreamStateRefs = (
   visited: Set<Reference>,
   scopes: RuleContext["scopes"],
 ): void => {
-  if (visited.has(ref)) return;
+  if (visited.has(ref) || isInsideStaticallyUnreachableBranch(ref.identifier as EsTreeNode)) return;
   visited.add(ref);
   if (isState(analysis, ref)) {
     stateRefs.push(ref);
@@ -248,18 +339,36 @@ const collectUpstreamStateRefs = (
 // without passing it anywhere at runtime) and unrelated local setter calls
 // in the same helper. Function-valued arguments are callbacks the callee
 // may run later, not data handed to it.
+const isReadInCallbackDependencies = (
+  reference: Reference,
+  scopes: RuleContext["scopes"],
+): boolean => {
+  const expression = findTransparentExpressionRoot(reference.identifier as unknown as EsTreeNode);
+  const array = expression.parent;
+  const call = array?.parent;
+  return (
+    isNodeOfType(array, "ArrayExpression") &&
+    isNodeOfType(call, "CallExpression") &&
+    call.arguments[1] === array &&
+    isReactHookCall(call, "useCallback", scopes)
+  );
+};
+
 const collectPropCallbackBoundStateRefs = (
   analysis: ProgramAnalysis,
   ref: Reference,
   isPropCallbackRef: (innerRef: Reference) => boolean,
   scopes: RuleContext["scopes"],
+  canTraverse: (reference: Reference) => boolean,
 ): Reference[] => {
   const stateRefs: Reference[] = [];
-  for (const upRef of getUpstreamRefs(analysis, ref)) {
+  const canReachStateArgument = (reference: Reference): boolean =>
+    canTraverse(reference) && !isReadInCallbackDependencies(reference, scopes);
+  for (const upRef of getUpstreamRefs(analysis, ref, canReachStateArgument)) {
     const callExpr = getCallExpr(upRef);
     if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) continue;
     const reachesPropCallback =
-      getEventualCallRefsTo(analysis, upRef, isPropCallbackRef).length > 0;
+      getEventualCallRefsTo(analysis, upRef, isPropCallbackRef, canTraverse).length > 0;
     if (!reachesPropCallback) continue;
     for (const argument of callExpr.arguments ?? []) {
       if (isFunctionLike(argument as EsTreeNode)) continue;
@@ -292,7 +401,8 @@ const getTransparentWrapperPropReference = (
   analysis: ProgramAnalysis,
   reference: Reference,
   context: RuleContext,
-  discardedHelperFunction: EsTreeNode | null,
+  isSetupNotification: (reference: Reference) => boolean,
+  canTraverse: (reference: Reference) => boolean,
 ): Reference | null => {
   for (const definition of reference.resolved?.defs ?? []) {
     const declarator = definition.node as unknown as EsTreeNode;
@@ -310,15 +420,8 @@ const getTransparentWrapperPropReference = (
       context.scopes,
     );
     if (!callbackArgument) continue;
-    const callbackReferences = getDownstreamRefs(analysis, callbackArgument);
-    const callbackReference = callbackReferences.find((candidateReference) =>
-      isParentNotificationCallbackRef(
-        analysis,
-        candidateReference,
-        context,
-        discardedHelperFunction,
-      ),
-    );
+    const callbackReferences = getDownstreamRefs(analysis, callbackArgument).filter(canTraverse);
+    const callbackReference = callbackReferences.find(isSetupNotification);
     if (callbackReference) return callbackReference;
     if (isFunctionLike(stripParenExpression(callbackArgument))) continue;
     const propReference = callbackReferences.find(
@@ -346,6 +449,7 @@ const getTransparentWrapperPropReference = (
 const isSetterNamedCallbackReceivingData = (callbackRef: Reference): boolean => {
   const callExpr = getCallExpr(callbackRef);
   if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) return false;
+  if (!isNodeOfType(stripParenExpression(callExpr.callee), "Identifier")) return false;
   const calleeName = getCallCalleeName(callExpr);
   if (!calleeName || !SETTER_NAMED_CALLBACK_PATTERN.test(calleeName)) return false;
   if (!isCustomHookParameter(callbackRef)) return false;
@@ -451,13 +555,30 @@ const getDirectLocalEffectHelper = (
   return ancestor === effectFunction ? helperFunction : null;
 };
 
+const hasSynchronousParentCallbackArgument = (
+  analysis: ProgramAnalysis,
+  call: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean =>
+  call.arguments.some((argument) => {
+    const expression = stripParenExpression(argument);
+    return (
+      !isFunctionLike(expression) &&
+      getDownstreamRefs(analysis, expression).some(
+        (reference) =>
+          isSynchronous(reference.identifier as unknown as EsTreeNode, expression) &&
+          isParentNotificationCallbackRef(analysis, reference, context, null),
+      )
+    );
+  });
+
 export const noPassLiveStateToParent = defineRule({
   id: "no-pass-live-state-to-parent",
   title: "Live state pushed to parent via effect",
   severity: "warn",
   tags: ["test-noise"],
   recommendation:
-    "Move the state up to the parent (or return it from the hook), instead of handing it back up through a prop callback in a useEffect. See https://react.dev/learn/you-might-not-need-an-effect#notifying-parent-components-about-state-changes",
+    "Mirroring local state in the caller can add a render. If the caller should own the value, lift it to the nearest owner. Keep child-owned draft or interaction state, and move the notification to the event only when that preserves the required timing. If a custom hook computes the value, return it to the caller. See https://react.dev/learn/you-might-not-need-an-effect#notifying-parent-components-about-state-changes",
   create: (context: RuleContext) => ({
     CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
       if (!isReactHookCall(node, "useEffect", context.scopes)) return;
@@ -474,16 +595,51 @@ export const noPassLiveStateToParent = defineRule({
           ? effectFn.body
           : null;
 
+      const canTraverseOutsideTimer = (reference: Reference): boolean =>
+        !isInsideNativeTimerCallback(reference, context.scopes);
       for (const ref of effectFnRefs) {
         const callExpr = getCallExpr(ref);
         if (!callExpr || !isNodeOfType(callExpr, "CallExpression")) continue;
+        if (isReactForwardedRefParameter(callExpr.callee, context.scopes)) continue;
+        if (isInsideStaticallyUnreachableBranch(callExpr)) continue;
+        const hasSynchronousArgument = hasSynchronousParentCallbackArgument(
+          analysis,
+          callExpr,
+          context,
+        );
+        const canTraverse = hasSynchronousArgument ? () => true : canTraverseOutsideTimer;
         const directLocalEffectHelper = getDirectLocalEffectHelper(callExpr, effectFn, context);
         const discardedDirectLocalEffectHelper =
           directLocalEffectHelper && !isCallResultCapturedToLocal(callExpr)
             ? directLocalEffectHelper
             : null;
+        const registration = directLocalEffectHelper
+          ? readTerminalKeyboardRegistration(
+              effectFn,
+              callExpr,
+              directLocalEffectHelper,
+              context.scopes,
+            )
+          : null;
+        const deferredCallbacks =
+          registration && hasVerifiedViteKeyboardRegistration(registration, context)
+            ? registration.callbacks
+            : [];
+        const canTraverseSetup = (candidate: Reference): boolean =>
+          canTraverse(candidate) &&
+          !deferredCallbacks.some((callback) =>
+            isAstDescendant(candidate.identifier as unknown as EsTreeNode, callback),
+          );
+        const isSetupNotification = (candidate: Reference): boolean =>
+          canTraverseSetup(candidate) &&
+          isParentNotificationCallbackRef(
+            analysis,
+            candidate,
+            context,
+            discardedDirectLocalEffectHelper,
+          );
         const callGraphReferences = directLocalEffectHelper
-          ? [ref, ...getDownstreamRefs(analysis, directLocalEffectHelper)]
+          ? [ref, ...getDownstreamRefs(analysis, directLocalEffectHelper).filter(canTraverseSetup)]
           : [ref];
         const resolvedCallbackPropNames = getParentCallbackPropNames({
           analysis,
@@ -523,13 +679,11 @@ export const noPassLiveStateToParent = defineRule({
         // and a fetch-named callback pulls data in rather than mirroring
         // state up.
         const propCallbackRefs = callGraphReferences.flatMap((callGraphReference) =>
-          getEventualCallRefsTo(analysis, callGraphReference, (innerRef) =>
-            isParentNotificationCallbackRef(
-              analysis,
-              innerRef,
-              context,
-              discardedDirectLocalEffectHelper,
-            ),
+          getEventualCallRefsTo(
+            analysis,
+            callGraphReference,
+            isSetupNotification,
+            canTraverseSetup,
           ),
         );
         const transparentPropReference =
@@ -538,7 +692,8 @@ export const noPassLiveStateToParent = defineRule({
                 analysis,
                 ref,
                 context,
-                discardedDirectLocalEffectHelper,
+                isSetupNotification,
+                canTraverseSetup,
               )
             : null;
         if (
@@ -562,6 +717,8 @@ export const noPassLiveStateToParent = defineRule({
         // chain receiver (`load().catch(...)`), an initializer — still hands
         // live state up to the parent.
         if (isCallResultConsumedAsArgument(callExpr)) continue;
+        if (isTemplateGetterResultConsumedByLocalStateSetter(callExpr, analysis, context.scopes))
+          continue;
 
         // Skip JS prototype / observer / promise methods — see
         // `no-pass-data-to-parent` for the full rationale — except when
@@ -597,25 +754,25 @@ export const noPassLiveStateToParent = defineRule({
                 collectPropCallbackBoundStateRefs(
                   analysis,
                   callGraphReference,
-                  (innerRef) =>
-                    isParentNotificationCallbackRef(
-                      analysis,
-                      innerRef,
-                      context,
-                      discardedDirectLocalEffectHelper,
-                    ),
+                  isSetupNotification,
                   context.scopes,
+                  canTraverse,
                 ),
               );
         const handsSetterNamedCallbackData = propCallbackRefs.some(
           isSetterNamedCallbackReceivingData,
         );
-        if (stateArgRefs.length === 0 && !handsSetterNamedCallbackData) continue;
+        if (
+          stateArgRefs.length === 0 &&
+          (!handsSetterNamedCallbackData ||
+            isClosedHookRefWriterParameter(callExpr.callee, context.scopes))
+        ) {
+          continue;
+        }
 
         context.report({
           node: callExpr,
-          message:
-            "Pushing state up to a parent from a useEffect costs your users an extra render.",
+          message: "This effect passes a value to a callback provided by the caller.",
         });
       }
     },

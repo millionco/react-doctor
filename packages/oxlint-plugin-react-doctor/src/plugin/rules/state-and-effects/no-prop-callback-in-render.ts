@@ -14,6 +14,7 @@ import { getDestructuredBindingPropertyName } from "../../utils/get-destructured
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { hasSymbolWriteBefore } from "../../utils/has-symbol-write-before.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
+import { isInsideStaticallyUnreachableBranch } from "../../utils/is-node-reachable-within-function.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
@@ -21,7 +22,9 @@ import { isResultDiscardedCall } from "../../utils/is-result-discarded-call.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { getDownstreamRefs, getUpstreamRefs } from "./utils/effect/ast.js";
+import { isOpaqueImportedObjectResultReference } from "./utils/is-opaque-imported-object-result-reference.js";
 import { getProgramAnalysis, type ProgramAnalysis } from "./utils/effect/get-program-analysis.js";
+import { hasFreshLocalDestructuredCallback } from "./utils/effect/has-fresh-local-destructured-callback.js";
 import {
   isCustomHookParameter,
   isProp,
@@ -280,6 +283,11 @@ const hasProvenComponentPropOrigin = (
   reference: Reference,
   scopes: ScopeAnalysis,
 ): boolean => {
+  if (
+    isOpaqueImportedObjectResultReference(reference.identifier as unknown as EsTreeNode, scopes)
+  ) {
+    return false;
+  }
   const customHookParameterReferences = getUpstreamRefs(analysis, reference).filter(
     isCustomHookParameter,
   );
@@ -393,6 +401,7 @@ export const noPropCallbackInRender = defineRule({
       const callee = stripParenExpression(node.callee);
       if (isFunctionLike(callee)) return;
       if (!calleeMayReferenceProp(callee, context.scopes)) return;
+      if (isInsideStaticallyUnreachableBranch(node)) return;
       const analysis = getProgramAnalysis(node);
       if (!analysis) return;
       if (
@@ -400,7 +409,9 @@ export const noPropCallbackInRender = defineRule({
           (reference) =>
             isPropCallbackInvocationRef(analysis, reference, {
               nativeMethodScopes: context.scopes,
-            }) && hasProvenComponentPropOrigin(analysis, reference, context.scopes),
+            }) &&
+            hasProvenComponentPropOrigin(analysis, reference, context.scopes) &&
+            !hasFreshLocalDestructuredCallback(analysis, reference),
         )
       ) {
         return;

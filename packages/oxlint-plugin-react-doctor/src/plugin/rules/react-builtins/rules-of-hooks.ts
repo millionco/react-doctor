@@ -1,9 +1,21 @@
+import { collectTanstackFormRenderFunctions } from "../../utils/collect-tanstack-form-render-functions.js";
+import { collectReactStaticPluginRenderFunctions } from "../../utils/collect-react-static-plugin-render-functions.js";
+import {
+  getServiceHookFieldName,
+  resolveServiceHookInvocation,
+} from "./utils/service-hook-field.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
+import { findNextPagesDefaultComponent } from "../../utils/find-next-pages-default-component.js";
 import { isAngularComponentClass } from "../../utils/is-angular-component-class.js";
 import { defineRule } from "../../utils/define-rule.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { isNitroRuntimeAppGetter } from "../../utils/is-nitro-runtime-app-getter.js";
+import { hasReadonlySymbolReferences } from "../../utils/has-readonly-symbol-references.js";
+import { resolveRuntimeValueBinding } from "../../utils/resolve-runtime-value-binding.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { isReactComponentOrHookName } from "../../utils/is-react-component-or-hook-name.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import {
@@ -16,16 +28,25 @@ import {
   getImportBindingForName,
   getImportSourceForName,
 } from "../../utils/find-import-source-for-name.js";
+import { isAliasedHookFreeDataFunction } from "../../utils/is-aliased-hook-free-data-function.js";
 import { isImportedStaticDataGetter } from "../../utils/is-imported-static-data-getter.js";
+import { isImportedSupabaseServerClientFactory } from "../../utils/is-imported-supabase-server-client-factory.js";
+import { isCommonJsStringUtilityCall } from "../../utils/is-common-js-string-utility-call.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNonReactEffectEventCallee } from "../../utils/is-non-react-effect-event-callee.js";
 import { isNodeConditionallyExecuted } from "../../utils/is-node-conditionally-executed.js";
 import { symbolHasReactUseEffectEventOrigin } from "../../utils/symbol-has-react-use-effect-event-origin.js";
 import { isReactHocCallbackArgument } from "../../utils/is-react-hoc-callback-argument.js";
+import { isReactMarkdownComponentFunction } from "../../utils/is-react-markdown-component-function.js";
+import { isTanstackFileRouteComponent } from "../../utils/is-tanstack-file-route-component.js";
 import { getGlobalRequireModuleSource } from "../../utils/get-global-require-module-source.js";
 import { getImportedName } from "../../utils/get-imported-name.js";
+import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
 import { getDestructuredBindingPropertyName } from "../../utils/get-destructured-binding-property-name.js";
+import { getStaticFacadeComponentName } from "../../utils/get-static-facade-component-name.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getPlainClassHookFieldName } from "../../utils/get-plain-class-hook-field-name.js";
+import type { RuleContext } from "../../utils/rule-context.js";
 import {
   hasPossibleStaticPropertyMutationOrEscape,
   hasPossibleStaticPropertyWriteBefore,
@@ -38,6 +59,7 @@ import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { getModuleNamespaceSource } from "../r3f/utils/get-module-namespace-source.js";
 import { isRulesOfHooksSuppressedAt } from "./rules-of-hooks-suppression.js";
+import { isImportedHttpMiddlewareAdapter } from "./utils/is-imported-http-middleware-adapter.js";
 import { isLocalNonHookMemberCallee } from "./utils/is-local-non-hook-member-callee.js";
 
 // Port of `oxc_linter::rules::react::rules_of_hooks`. Enforces React's
@@ -57,6 +79,8 @@ const buildTopLevelMessage = (hookName: string): string =>
   `\`${hookName}\` can only run inside a React component or custom Hook because React needs that render scope to track Hook state.`;
 const buildNonComponentMessage = (hookName: string, functionName: string): string =>
   `\`${hookName}\` runs inside \`${functionName}\`, which is not a component or Hook, so React cannot attach Hook state to a render.`;
+const buildNestedCallbackMessage = (hookName: string): string =>
+  `\`${hookName}\` runs inside a nested callback. Call Hooks at the top level of a React component or custom Hook.`;
 const buildConditionalMessage = (hookName: string): string =>
   `\`${hookName}\` changes Hook order between renders when called conditionally, so React can attach state to the wrong Hook.`;
 const buildLoopMessage = (hookName: string): string =>
@@ -168,6 +192,8 @@ const resolveSettings = (
   };
 };
 
+const readonlyVidstackLayoutUtilityImports = new WeakMap<SymbolDescriptor, boolean>();
+
 // Mirrors OXC's `is_react_hook` — matches:
 //   useFoo(...)                 (bare identifier with use prefix)
 //   React.useFoo(...)           (the React namespace)
@@ -200,6 +226,58 @@ const isHookCall = (
     //     stance on `useBasename` from `history` etc.
     const symbol = scopes.symbolFor(callee);
     if (symbol) {
+      if (
+        symbol.kind === "import" ||
+        symbol.kind === "ts-interface" ||
+        symbol.kind === "ts-type-alias"
+      ) {
+        const runtimeBinding = resolveRuntimeValueBinding(scopes.scopeFor(callee), callee.name);
+        const importDeclaration = runtimeBinding && getImportDeclarationForSymbol(runtimeBinding);
+        if (
+          runtimeBinding &&
+          importDeclaration &&
+          importDeclaration.importKind !== "type" &&
+          isNodeOfType(runtimeBinding.declarationNode, "ImportSpecifier") &&
+          runtimeBinding.declarationNode.importKind !== "type" &&
+          getImportedName(runtimeBinding.declarationNode) === "useDeviceLanguage" &&
+          (importDeclaration.source.value === "firebase/auth" ||
+            importDeclaration.source.value ===
+              "@react-native-firebase/app/dist/module/internal/web/firebaseAuth") &&
+          hasReadonlySymbolReferences(runtimeBinding) &&
+          hasReadonlySymbolReferences(symbol)
+        )
+          return null;
+      }
+      if (
+        symbol.kind === "const" ||
+        symbol.kind === "ts-interface" ||
+        symbol.kind === "ts-type-alias"
+      ) {
+        const runtimeBinding = resolveRuntimeValueBinding(scopes.scopeFor(callee), callee.name);
+        if (
+          runtimeBinding &&
+          isNitroRuntimeAppGetter(runtimeBinding) &&
+          hasReadonlySymbolReferences(symbol)
+        )
+          return null;
+      }
+      if (symbol.kind === "import") {
+        const importedApi = resolveImportedApiReference(callee, scopes);
+        if (
+          importedApi?.source === "vidstack" &&
+          importedApi.importedName === "usePlyrLayoutClasses"
+        ) {
+          let isReadOnlyImport = readonlyVidstackLayoutUtilityImports.get(symbol);
+          if (isReadOnlyImport === undefined) {
+            isReadOnlyImport = symbol.references.every(
+              (reference) =>
+                reference.flag === "read" && !isWithinAssignmentTarget(reference.identifier),
+            );
+            readonlyVidstackLayoutUtilityImports.set(symbol, isReadOnlyImport);
+          }
+          if (isReadOnlyImport) return null;
+        }
+      }
       if (symbol.kind === "parameter" || symbol.kind === "catch-clause-parameter") {
         return null;
       }
@@ -582,6 +660,7 @@ interface FunctionInfo {
   hasResolvedName: boolean;
   isAsync: boolean;
   isComponentOrHook: boolean;
+  isStaticFacadeComponent: boolean;
 }
 
 const getCallExpressionCalleeName = (
@@ -603,7 +682,15 @@ const getCallExpressionCalleeName = (
 // Best-effort name inference: looks at the function's parent for a
 // VariableDeclarator / AssignmentExpression / Property / CallExpression
 // that gives the function a usable name.
-const inferFunctionName = (functionNode: EsTreeNode): string | null => {
+const inferFunctionName = (
+  functionNode: EsTreeNode,
+  scopes: ScopeAnalysis,
+  filename?: string,
+): string | null => {
+  const classHookFieldName = getPlainClassHookFieldName(functionNode, scopes, () =>
+    getServiceHookFieldName(functionNode, scopes, filename),
+  );
+  if (classHookFieldName !== null) return classHookFieldName;
   if (
     (isNodeOfType(functionNode, "FunctionDeclaration") ||
       isNodeOfType(functionNode, "FunctionExpression")) &&
@@ -727,8 +814,9 @@ const isLocalNonHookFunctionCallee = (
   if (!symbol) return false;
   const localFunction =
     symbol.initializer && isFunctionLike(symbol.initializer) ? symbol.initializer : null;
-  if (!localFunction) return false;
-  return countOwnScopeHookCalls(localFunction, scopes, settings, countedFunctionNodes) === 0;
+  return localFunction
+    ? countOwnScopeHookCalls(localFunction, scopes, settings, countedFunctionNodes) === 0
+    : isAliasedHookFreeDataFunction(call, scopes);
 };
 
 // Path-alias prefixes (`@/`, `~/`) resolve to project-local files, which
@@ -830,8 +918,12 @@ const isProjectOwnedMdxComponentsGetter = (call: EsTreeNodeOfType<"CallExpressio
 
 const findEnclosingFunctionInfo = (
   node: EsTreeNode,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
+  pageComponent: EsTreeNode | null,
+  isPluginRenderFunction: (node: EsTreeNode) => boolean,
+  formRenderFunctions: ReadonlySet<EsTreeNode>,
 ): FunctionInfo | null => {
+  const { scopes } = context;
   let current: EsTreeNode | null | undefined = node.parent;
   while (current) {
     if (
@@ -839,15 +931,23 @@ const findEnclosingFunctionInfo = (
       isNodeOfType(current, "FunctionExpression") ||
       isNodeOfType(current, "ArrowFunctionExpression")
     ) {
-      const resolvedName = inferFunctionName(current);
+      const facadeName = getStaticFacadeComponentName(current, context);
+      const resolvedName = facadeName ?? inferFunctionName(current, scopes, context.filename);
       const displayName = resolvedName ?? "anonymous";
       return {
         node: current,
         name: displayName,
         hasResolvedName: resolvedName !== null,
         isAsync: Boolean(current.async),
+        isStaticFacadeComponent: facadeName !== null,
         isComponentOrHook:
+          facadeName !== null ||
+          current === pageComponent ||
+          isPluginRenderFunction(current) ||
+          formRenderFunctions.has(current) ||
           isReactHocCallbackArgument(current, scopes) ||
+          isReactMarkdownComponentFunction(current, scopes) ||
+          isTanstackFileRouteComponent(current, scopes) ||
           (resolvedName === null ? false : isComponentOrHookDisplayName(displayName, current)),
       };
     }
@@ -912,13 +1012,25 @@ const isInsideLoop = (descendant: EsTreeNode, ancestor: EsTreeNode): boolean => 
 
 const findEnclosingComponentOrHookFunction = (
   node: EsTreeNode,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
+  pageComponent: EsTreeNode | null,
+  isPluginRenderFunction: (node: EsTreeNode) => boolean,
+  formRenderFunctions: ReadonlySet<EsTreeNode>,
 ): EsTreeNode | null => {
   let current: EsTreeNode | null | undefined = node.parent;
   while (current) {
     if (isFunctionLike(current)) {
-      if (isReactHocCallbackArgument(current, scopes)) return current;
-      const resolvedName = inferFunctionName(current);
+      if (
+        getStaticFacadeComponentName(current, context) !== null ||
+        current === pageComponent ||
+        isPluginRenderFunction(current) ||
+        formRenderFunctions.has(current) ||
+        isReactHocCallbackArgument(current, context.scopes) ||
+        isReactMarkdownComponentFunction(current, context.scopes) ||
+        isTanstackFileRouteComponent(current, context.scopes)
+      )
+        return current;
+      const resolvedName = inferFunctionName(current, context.scopes);
       if (resolvedName !== null && isComponentOrHookDisplayName(resolvedName, current)) {
         return current;
       }
@@ -931,10 +1043,25 @@ const findEnclosingComponentOrHookFunction = (
 const isSameComponentOrHookScope = (
   symbol: SymbolDescriptor,
   referenceNode: EsTreeNode,
-  scopes: ScopeAnalysis,
+  context: RuleContext,
+  pageComponent: EsTreeNode | null,
+  isPluginRenderFunction: (node: EsTreeNode) => boolean,
+  formRenderFunctions: ReadonlySet<EsTreeNode>,
 ): boolean =>
-  findEnclosingComponentOrHookFunction(symbol.declarationNode, scopes) ===
-  findEnclosingComponentOrHookFunction(referenceNode, scopes);
+  findEnclosingComponentOrHookFunction(
+    symbol.declarationNode,
+    context,
+    pageComponent,
+    isPluginRenderFunction,
+    formRenderFunctions,
+  ) ===
+  findEnclosingComponentOrHookFunction(
+    referenceNode,
+    context,
+    pageComponent,
+    isPluginRenderFunction,
+    formRenderFunctions,
+  );
 
 const isAllowedEffectEventHook = (
   hookName: string,
@@ -997,7 +1124,7 @@ const isUseEffectEventInitializer = (node: EsTreeNodeOfType<"CallExpression">): 
 export const rulesOfHooks = defineRule({
   id: "rules-of-hooks",
   diffScope: "function",
-  title: "Hook called conditionally",
+  title: "Invalid Hook placement",
   severity: "error",
   tags: ["test-noise", "react-jsx-only"],
   recommendation:
@@ -1030,13 +1157,36 @@ export const rulesOfHooks = defineRule({
         hostContext.report(descriptor);
       },
     };
+    let formRenderFunctions: ReadonlySet<EsTreeNode> = new Set();
+    let pluginRenderFunctions: ReadonlySet<EsTreeNode> | undefined;
+    const isPluginRenderFunction = (node: EsTreeNode): boolean => {
+      pluginRenderFunctions ??= collectReactStaticPluginRenderFunctions(node, context);
+      return pluginRenderFunctions.has(node);
+    };
     const settings = resolveSettings(context.settings);
     const additionalEffectHooksRegex = buildAdditionalEffectHooksRegex(
       settings.additionalEffectHooks,
     );
+    let pageComponent: EsTreeNode | null = null;
     return {
+      Program(program: EsTreeNodeOfType<"Program">) {
+        pageComponent = findNextPagesDefaultComponent({
+          program,
+          filename: context.filename,
+          getScopes: () => context.scopes,
+        });
+        formRenderFunctions = collectTanstackFormRenderFunctions(
+          program,
+          context.scopes,
+          context.filename,
+        );
+      },
       CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
-        const hookContext = isHookCall(node, context.scopes, settings);
+        const standardHook = isHookCall(node, context.scopes, settings);
+        const serviceHook = standardHook
+          ? null
+          : resolveServiceHookInvocation(node, context.filename, context.scopes);
+        const hookContext = standardHook ?? (serviceHook ? { hookName: serviceHook } : null);
         if (!hookContext) return;
         const { hookName } = hookContext;
 
@@ -1055,6 +1205,8 @@ export const rulesOfHooks = defineRule({
         // the ordering rules apply to it.
         if (isLocalNonHookFunctionCallee(node, context.scopes, settings)) return;
         if (isImportedStaticDataGetter(node.callee, context)) return;
+        if (isImportedSupabaseServerClientFactory(node, context)) return;
+        if (isCommonJsStringUtilityCall(context.filename, node, context.scopes)) return;
 
         if (isProjectOwnedMdxComponentsGetter(node)) return;
 
@@ -1064,7 +1216,13 @@ export const rulesOfHooks = defineRule({
             return;
         }
 
-        const enclosing = findEnclosingFunctionInfo(node, context.scopes);
+        const enclosing = findEnclosingFunctionInfo(
+          node,
+          context,
+          pageComponent,
+          isPluginRenderFunction,
+          formRenderFunctions,
+        );
 
         if (!enclosing) {
           if (isPackageImportedNonReactHookCallee(node)) return;
@@ -1072,7 +1230,13 @@ export const rulesOfHooks = defineRule({
           return;
         }
 
-        if (isInsideClassComponent(node)) {
+        if (
+          !enclosing.isStaticFacadeComponent &&
+          isInsideClassComponent(node) &&
+          getPlainClassHookFieldName(enclosing.node, context.scopes, () =>
+            getServiceHookFieldName(enclosing.node, context.scopes, context.filename),
+          ) === null
+        ) {
           if (
             isPackageImportedNonReactHookCallee(node) ||
             isDefaultImportedClassApiMemberCallee(node)
@@ -1084,6 +1248,11 @@ export const rulesOfHooks = defineRule({
         }
 
         if (enclosing.isAsync) {
+          if (
+            !enclosing.isComponentOrHook &&
+            isImportedHttpMiddlewareAdapter(node, enclosing.node, context)
+          )
+            return;
           context.report({ node: node.callee, message: buildAsyncMessage(hookName) });
           return;
         }
@@ -1101,7 +1270,13 @@ export const rulesOfHooks = defineRule({
           !enclosing.isComponentOrHook &&
           enclosing.hasResolvedName &&
           RENDER_SCOPE_FACTORY_NAME_PATTERN.test(enclosing.name) &&
-          findEnclosingComponentOrHookFunction(enclosing.node, context.scopes) === null &&
+          findEnclosingComponentOrHookFunction(
+            enclosing.node,
+            context,
+            pageComponent,
+            isPluginRenderFunction,
+            formRenderFunctions,
+          ) === null &&
           countOwnScopeHookCalls(enclosing.node, context.scopes, settings) >=
             MIN_HOOK_CALLS_FOR_RENDER_SCOPE;
 
@@ -1110,11 +1285,19 @@ export const rulesOfHooks = defineRule({
         // conditionals) BUT still must be inside a component / custom
         // hook scope — the render-scope escape counts as one — and NOT
         // inside try / catch / finally.
-        if (isReactUseHook(hookName)) {
+        const isDirectReactUseAlias =
+          enclosing.isComponentOrHook && isDirectNamedReactHookCall(node, "use", context.scopes);
+        if (isReactUseHook(hookName) || isDirectReactUseAlias) {
           let outerWalker: EsTreeNode | null = enclosing.node;
           let isInsideComponentOrHook = enclosing.isComponentOrHook || isLikelyRenderScope;
           while (!isInsideComponentOrHook && outerWalker) {
-            const parentInfo = findEnclosingFunctionInfo(outerWalker, context.scopes);
+            const parentInfo = findEnclosingFunctionInfo(
+              outerWalker,
+              context,
+              pageComponent,
+              isPluginRenderFunction,
+              formRenderFunctions,
+            );
             if (!parentInfo) break;
             outerWalker = parentInfo.node;
             if (parentInfo.isComponentOrHook) isInsideComponentOrHook = true;
@@ -1147,7 +1330,13 @@ export const rulesOfHooks = defineRule({
             let outerWalker: EsTreeNode | null = enclosing.node;
             let outerIsComponentOrHook = false;
             while (outerWalker) {
-              const outerInfo = findEnclosingFunctionInfo(outerWalker, context.scopes);
+              const outerInfo = findEnclosingFunctionInfo(
+                outerWalker,
+                context,
+                pageComponent,
+                isPluginRenderFunction,
+                formRenderFunctions,
+              );
               if (!outerInfo) break;
               if (outerInfo.isComponentOrHook) {
                 outerIsComponentOrHook = true;
@@ -1155,8 +1344,13 @@ export const rulesOfHooks = defineRule({
               }
               outerWalker = outerInfo.node;
             }
-            if (!outerIsComponentOrHook) return;
-            context.report({ node: node.callee, message: buildConditionalMessage(hookName) });
+            if (!outerIsComponentOrHook && !serviceHook) return;
+            context.report({
+              node: node.callee,
+              message: serviceHook
+                ? buildConditionalMessage(hookName)
+                : buildNestedCallbackMessage(hookName),
+            });
             return;
           }
 
@@ -1197,7 +1391,17 @@ export const rulesOfHooks = defineRule({
         const reference = context.scopes.referenceFor(node);
         const symbol = reference?.resolvedSymbol;
         if (!symbol || !symbolHasReactUseEffectEventOrigin(symbol, context.scopes)) return;
-        if (!isSameComponentOrHookScope(symbol, node, context.scopes)) return;
+        if (
+          !isSameComponentOrHookScope(
+            symbol,
+            node,
+            context,
+            pageComponent,
+            isPluginRenderFunction,
+            formRenderFunctions,
+          )
+        )
+          return;
         if (isInsideAllowedEffectEventCallback(node, additionalEffectHooksRegex)) return;
 
         context.report({

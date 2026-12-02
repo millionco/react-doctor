@@ -43,6 +43,8 @@ Scan each pull request and report the issues it introduces:
 npx react-doctor@latest ci install
 ```
 
+When a Git comparison cannot verify Stencil JSX compiler settings, it skips baseline attribution for uncertain `class` findings. The CLI names the affected paths on stderr in JSON mode. Other findings still count toward the CI gate.
+
 [CI docs →](https://react.doctor/ci)
 
 ### 4. Configure rules
@@ -52,6 +54,22 @@ Choose rules and scan settings in `doctor.config.ts`.
 With `customRulesOnly: true`, explicit `rules` settings of `"warn"` or `"error"`
 enable selected ported rules. Legacy rule names also work. Other ported rules and
 the React Compiler plugin stay off.
+
+Mixed classic and automatic JSX projects can use
+`automaticJsxRuntimeFiles` to tell the opt-in JSX scope rule which exact
+project-relative paths use the automatic transform.
+
+For a component that renders a fixed list supplied by its caller, you can declare a specific prop path in `fixedIndexKeyLists`. React Doctor checks the exact file, component export, and prop path and still reports index keys on other lists. Use this only when the length and the item at each position stay fixed for each mounted component instance.
+
+```json
+{
+  "fixedIndexKeyLists": [
+    { "file": "src/Banner.tsx", "componentExport": "default", "propPath": ["banner", "labels"] }
+  ]
+}
+```
+
+The rule recognizes direct maps to text-only `span` elements whose position depends on the index.
 
 [Configuration docs →](https://react.doctor/docs/configuration/config-files)
 

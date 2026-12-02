@@ -4,7 +4,11 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS } from "../constants/thresholds.js";
 import { collectCrossFileProbes } from "./cross-file-probe-recorder.js";
-import { resetTsconfigAliasCaches, resolveTsconfigAliasPath } from "./resolve-tsconfig-alias.js";
+import {
+  parseTsconfigJson,
+  resetTsconfigAliasCaches,
+  resolveTsconfigAliasPath,
+} from "./resolve-tsconfig-alias.js";
 
 let temporaryDirectory: string;
 
@@ -45,6 +49,40 @@ describe("resolveTsconfigAliasPath", () => {
     expect(resolveTsconfigAliasPath(fromFile, "~/widgets/Bar")).toBe(target);
   });
 
+  it("selects an exact alias even after an equally long wildcard prefix", () => {
+    const config = writeFile(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          paths: { "@field*": ["./wildcard*"], "@field": ["./missing", "./exact"] },
+        },
+      }),
+    );
+    const wildcard = writeFile("wildcard.ts", "export const field = 'wildcard';");
+    const exact = writeFile("exact.ts", "export const field = 'exact';");
+    const fromFile = path.join(temporaryDirectory, "page.tsx");
+    const trace = collectCrossFileProbes(() => {
+      expect(resolveTsconfigAliasPath(fromFile, "@field")).toBe(exact);
+    });
+
+    expect(trace.contentPaths.has(config)).toBe(true);
+    expect(trace.existencePaths.has(path.join(temporaryDirectory, "missing.ts"))).toBe(true);
+    expect(trace.existencePaths.has(exact)).toBe(true);
+    expect(trace.existencePaths.has(wildcard)).toBe(false);
+  });
+
+  it("does not fall back to the wildcard when the exact alias has no existing target", () => {
+    writeFile(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { paths: { "@field*": ["./wildcard*"], "@field": ["./missing"] } },
+      }),
+    );
+    writeFile("wildcard.ts", "export const field = 'wildcard';");
+    const fromFile = path.join(temporaryDirectory, "page.tsx");
+    expect(resolveTsconfigAliasPath(fromFile, "@field")).toBeNull();
+  });
+
   it("parses JSONC tsconfig with comments and trailing commas", () => {
     writeFile(
       "tsconfig.json",
@@ -61,6 +99,11 @@ describe("resolveTsconfigAliasPath", () => {
     const target = writeFile("src/Thing.tsx", "export const Thing = () => null;");
     const fromFile = path.join(temporaryDirectory, "src/page.tsx");
     expect(resolveTsconfigAliasPath(fromFile, "@/Thing")).toBe(target);
+  });
+
+  it("keeps commas in string values when removing structural trailing commas", () => {
+    const source = '{"closing": ",}", "array": [",]", /* trailing */],}';
+    expect(parseTsconfigJson(source)).toEqual({ closing: ",}", array: [",]"] });
   });
 
   it("follows `extends` to inherit paths from a base config", () => {

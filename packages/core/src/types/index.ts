@@ -1,6 +1,8 @@
 export type {
   BlockingLevel,
   DiagnosticSurface,
+  FixedIndexKeyListConfig,
+  OnlyExportComponentsConfig,
   ReactDoctorConfig,
   ReactDoctorIgnoreOverride,
   RuleSeverityControls,

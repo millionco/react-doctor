@@ -1,3 +1,8 @@
+import { collectProvenRefReadSequenceSnapshots } from "../../utils/collect-proven-ref-read-sequence-snapshots.js";
+import { isStableViteEnvironmentDependency } from "./utils/is-stable-vite-environment-dependency.js";
+import { getOwnedCancellationConjunctionPrefix } from "./utils/get-owned-cancellation-conjunction-prefix.js";
+import { isEffectLocalCancellationGuard } from "../../utils/is-effect-local-cancellation-guard.js";
+import { hasClosedCancelledNativeSleepLoop } from "../../utils/has-closed-cancelled-native-sleep-loop.js";
 import { getUninterruptedConstInitializer } from "../../utils/get-uninterrupted-const-initializer.js";
 import { EFFECT_HOOK_NAMES } from "../../constants/react.js";
 import { areNodesOnExclusiveConditionalBranches } from "../../utils/are-nodes-on-exclusive-conditional-branches.js";
@@ -6,21 +11,30 @@ import { canNodeReachLaterNodeWithinFunction } from "../../utils/can-node-reach-
 import { getPromiseChainCallForCallback } from "../../utils/collect-effect-invoked-functions.js";
 import { collectFunctionReturnStatements } from "../../utils/collect-function-return-statements.js";
 import { resolveCleanupFunctions } from "../../utils/collect-returned-cleanup-functions.js";
+import { hasUnguardedOwnedAbortContinuation } from "./utils/has-unguarded-owned-abort-continuation.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { doNodesCoverEveryPathAfterNode } from "../../utils/do-nodes-cover-every-path-after-node.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getEffectCallback } from "../../utils/get-effect-callback.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
 import { getDeferredEffectCallbackCall } from "../../utils/get-deferred-effect-callback-call.js";
 import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { getSymbolMutationInspector } from "../../utils/get-symbol-mutation-inspector.js";
 import { resolveStaticLocalCallFunction } from "../../utils/get-order-independent-local-function.js";
 import { canNodeExecuteBefore } from "../../utils/has-static-property-write-before.js";
 import { isEarlyExitStatement } from "../../utils/is-early-exit-statement.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
+import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { isReactHookResultReference } from "../../utils/is-react-hook-result-reference.js";
+import { isSideEffectFreeRecordGuard } from "../../utils/is-side-effect-free-record-guard.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { resolveConstIdentifierAlias } from "../../utils/resolve-const-identifier-alias.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
@@ -138,6 +152,7 @@ const hasOnlyStableIdentityDependencies = ({
       isReactHookResultReference(dependencyElement, STATE_DISPATCHER_HOOKS, 1, context.scopes) ||
       isReactHookResultReference(dependencyElement, REF_HOOKS, null, context.scopes) ||
       isModuleScopeConstBinding(dependencyArray, dependencyElement.name) ||
+      isStableViteEnvironmentDependency(dependencyElement, context) ||
       (isNodeOfType(useCallbackDependencies, "ArrayExpression") &&
         useCallbackDependencies.elements.length === 0)
     );
@@ -402,8 +417,9 @@ const collectCleanupFunctionsAfterInvocations = (
       canNodeReachLaterNodeWithinFunction(anchor, returnStatement, effectCallback, context),
     );
     if (!doNodesCoverEveryPathAfterNode(anchor, returnsAfterInvocation, context)) return [];
+    const reachableReturnStatements = new Set(returnsAfterInvocation);
     const cleanupReturnsAfterInvocation = cleanupReturns.filter(({ returnStatement }) =>
-      returnsAfterInvocation.includes(returnStatement),
+      reachableReturnStatements.has(returnStatement),
     );
     const cleanupReturnStatements = new Set(
       cleanupReturnsAfterInvocation.map(({ returnStatement }) => returnStatement),
@@ -652,6 +668,13 @@ const isSideEffectFreeGuardExpression = (
   if (isNodeOfType(candidate, "Identifier") || isNodeOfType(candidate, "Literal")) {
     return true;
   }
+  if (
+    (isNodeOfType(candidate, "CallExpression") || isNodeOfType(candidate, "LogicalExpression")) &&
+    isSideEffectFreeRecordGuard(candidate, context, (prefix) =>
+      isSideEffectFreeGuardExpression(prefix, context, visitedPredicates),
+    )
+  )
+    return true;
   if (isNodeOfType(candidate, "MemberExpression")) {
     return (
       getStaticPropertyName(candidate) === "current" &&
@@ -700,6 +723,7 @@ const doesBooleanExpressionForceValue = (
   resolveAtomicValue: (candidate: EsTreeNode, expectedAtomicValue: boolean) => boolean,
   context: RuleContext,
   visitedPredicates = new Set<EsTreeNode>(),
+  canShortCircuitLeft?: (candidate: EsTreeNode) => boolean,
 ): boolean => {
   const candidate = stripParenExpression(expression);
   const aliasInitializer = getUninterruptedConstInitializer(candidate, context);
@@ -720,6 +744,7 @@ const doesBooleanExpressionForceValue = (
       resolveAtomicValue,
       context,
       visitedPredicates,
+      undefined,
     );
     visitedPredicates.delete(transparentExpression);
     return doesValueForceGuard;
@@ -731,23 +756,34 @@ const doesBooleanExpressionForceValue = (
       resolveAtomicValue,
       context,
       visitedPredicates,
+      canShortCircuitLeft,
     );
   }
   if (isNodeOfType(candidate, "LogicalExpression")) {
-    if (!isSideEffectFreeGuardExpression(candidate, context)) return false;
     const leftForcesValue = doesBooleanExpressionForceValue(
       candidate.left,
       expectedValue,
       resolveAtomicValue,
       context,
       visitedPredicates,
+      canShortCircuitLeft,
     );
+    if (
+      leftForcesValue &&
+      canShortCircuitLeft?.(candidate.left) &&
+      isSideEffectFreeGuardExpression(candidate.left, context) &&
+      ((candidate.operator === "&&" && !expectedValue) ||
+        (candidate.operator === "||" && expectedValue))
+    )
+      return true;
+    if (!isSideEffectFreeGuardExpression(candidate, context)) return false;
     const rightForcesValue = doesBooleanExpressionForceValue(
       candidate.right,
       expectedValue,
       resolveAtomicValue,
       context,
       visitedPredicates,
+      canShortCircuitLeft,
     );
     if (candidate.operator === "&&") {
       return expectedValue
@@ -769,6 +805,7 @@ const doesBooleanExpressionForceValue = (
       resolveAtomicValue,
       context,
       visitedPredicates,
+      undefined,
     );
     visitedPredicates.delete(localPredicate.predicate);
     return doesPredicateForceValue;
@@ -781,8 +818,28 @@ const doesCleanupForceGuardValue = (
   expectedValue: boolean,
   cleanupWrites: ReadonlyMap<string, boolean>,
   context: RuleContext,
-): boolean =>
-  doesBooleanExpressionForceValue(
+): boolean => {
+  if (!expectedValue) {
+    const containingFunction = findEnclosingFunction(test);
+    const effectCallback =
+      containingFunction && findContainingEffectCallback(containingFunction, context);
+    const prefix =
+      effectCallback && getOwnedCancellationConjunctionPrefix(test, effectCallback, context);
+    if (
+      prefix &&
+      doesBooleanExpressionForceValue(
+        prefix,
+        false,
+        (candidate, expectedAtomicValue) => {
+          const targetKey = serializeReferenceKey({ node: candidate, scopes: context.scopes });
+          return targetKey !== null && cleanupWrites.get(targetKey) === expectedAtomicValue;
+        },
+        context,
+      )
+    )
+      return true;
+  }
+  return doesBooleanExpressionForceValue(
     test,
     expectedValue,
     (candidate, expectedAtomicValue) => {
@@ -791,7 +848,17 @@ const doesCleanupForceGuardValue = (
       return cleanupValue === expectedAtomicValue;
     },
     context,
+    new Set(),
+    (candidate) => {
+      const containingFunction = findEnclosingFunction(test);
+      const effectCallback =
+        containingFunction && findContainingEffectCallback(containingFunction, context);
+      return Boolean(
+        effectCallback && isEffectLocalCancellationGuard(candidate, effectCallback, context),
+      );
+    },
   );
+};
 
 interface SequenceSnapshot {
   counterKey: string;
@@ -1061,23 +1128,366 @@ const collectOrderedAsyncEvents = (root: EsTreeNode, context: RuleContext): EsTr
       events.push(child);
     }
   });
-  return events.sort(
-    (left, right) => ((left as { end?: number }).end ?? 0) - ((right as { end?: number }).end ?? 0),
+  return events.sort((left, right) => {
+    const endDifference =
+      ((left as { end?: number }).end ?? 0) - ((right as { end?: number }).end ?? 0);
+    if (endDifference !== 0) return endDifference;
+    if (isNodeOfType(left, "AwaitExpression") && isAstDescendant(right, left.argument)) return 1;
+    if (isNodeOfType(right, "AwaitExpression") && isAstDescendant(left, right.argument)) return -1;
+    return 0;
+  });
+};
+
+interface AsyncAbortProtection {
+  controllers: ReadonlySet<string>;
+  guardedSetters: ReadonlySet<EsTreeNode>;
+}
+
+const getDirectActionCall = (
+  node: EsTreeNode | undefined,
+): EsTreeNodeOfType<"CallExpression"> | null => {
+  if (!node) return null;
+  const expression = stripParenExpression(
+    isNodeOfType(node, "ExpressionStatement") ? node.expression : node,
   );
+  const call =
+    isNodeOfType(expression, "UnaryExpression") && expression.operator === "void"
+      ? stripParenExpression(expression.argument)
+      : expression;
+  return isNodeOfType(call, "CallExpression") && !call.optional ? call : null;
+};
+
+const getExactAbortedReceiver = (node: EsTreeNode): EsTreeNodeOfType<"Identifier"> | null => {
+  const aborted = stripParenExpression(node);
+  if (
+    !isNodeOfType(aborted, "MemberExpression") ||
+    aborted.optional ||
+    getStaticPropertyName(aborted) !== "aborted"
+  ) {
+    return null;
+  }
+  const signal = stripParenExpression(aborted.object);
+  if (
+    !isNodeOfType(signal, "MemberExpression") ||
+    signal.optional ||
+    getStaticPropertyName(signal) !== "signal"
+  ) {
+    return null;
+  }
+  const controller = stripParenExpression(signal.object);
+  return isNodeOfType(controller, "Identifier") ? controller : null;
+};
+
+const getOnlyBlockStatement = (node: EsTreeNode): EsTreeNode | undefined =>
+  isNodeOfType(node, "BlockStatement") ? (node.body.length === 1 ? node.body[0] : undefined) : node;
+
+const isOwnedNativeAbortController = (
+  checked: EsTreeNodeOfType<"Identifier">,
+  aborted: EsTreeNodeOfType<"Identifier">,
+  effectCallback: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  const symbol = scopes.symbolFor(checked);
+  if (
+    !symbol ||
+    scopes.symbolFor(aborted) !== symbol ||
+    symbol.references.length !== 2 ||
+    !symbol.references.every(
+      ({ identifier }) => identifier === checked || identifier === aborted,
+    ) ||
+    findEnclosingFunction(symbol.declarationNode) !== effectCallback
+  ) {
+    return false;
+  }
+  const initializer = getDirectConstInitializer(symbol);
+  const constructor = initializer && stripParenExpression(initializer);
+  if (
+    !isNodeOfType(constructor, "NewExpression") ||
+    constructor.arguments.length !== 0 ||
+    !isNodeOfType(constructor.callee, "Identifier") ||
+    constructor.callee.name !== "AbortController" ||
+    !scopes.isGlobalReference(constructor.callee)
+  ) {
+    return false;
+  }
+
+  const ambientObjects = new Set(["globalThis", "global", "self", "window"]);
+  const mutableConstructors = new Set(["AbortController", "AbortSignal", "eval", "Function"]);
+  const signalProperties = new Set(["abort", "aborted", "signal"]);
+  const mutations = getSymbolMutationInspector(scopes);
+  let hasUncertainSignal = false;
+  walkAst(scopes.rootScope.node, (node) => {
+    if (hasUncertainSignal) return false;
+    if (isNodeOfType(node, "MemberExpression")) {
+      const property = getStaticPropertyName(node);
+      if (
+        property === "getPrototypeOf" ||
+        property === "setPrototypeOf" ||
+        property === "__proto__" ||
+        ((property === null || signalProperties.has(property)) && isWithinAssignmentTarget(node))
+      ) {
+        hasUncertainSignal = true;
+        return false;
+      }
+    }
+    if (isNodeOfType(node, "CallExpression")) {
+      const [target] = node.arguments;
+      const properties = target && mutations.getMutationPropertyNames(target);
+      if (
+        properties === null ||
+        (properties && [...properties].some((property) => signalProperties.has(property)))
+      ) {
+        hasUncertainSignal = true;
+        return false;
+      }
+    }
+    if (
+      !isNodeOfType(node, "Identifier") ||
+      node === constructor.callee ||
+      !scopes.isGlobalReference(node)
+    )
+      return;
+    if (mutableConstructors.has(node.name)) {
+      hasUncertainSignal = true;
+      return false;
+    }
+    if (!ambientObjects.has(node.name)) return;
+    const root = findTransparentExpressionRoot(node);
+    const member = root.parent;
+    if (
+      !isNodeOfType(member, "MemberExpression") ||
+      member.object !== root ||
+      isWithinAssignmentTarget(member)
+    ) {
+      hasUncertainSignal = true;
+      return false;
+    }
+    const name = getStaticPropertyName(member);
+    hasUncertainSignal = name === null || ambientObjects.has(name) || mutableConstructors.has(name);
+  });
+  return !hasUncertainSignal;
+};
+
+const collectDirectAbortGuardedSetters = (
+  asyncFunction: EsTreeNode,
+  effectCallback: EsTreeNode,
+  context: RuleContext,
+): ReadonlySet<EsTreeNode> => {
+  const guardedSetters = new Set<EsTreeNode>();
+  if (
+    !isFunctionLike(asyncFunction) ||
+    !asyncFunction.async ||
+    asyncFunction.generator ||
+    !isNodeOfType(asyncFunction.body, "BlockStatement") ||
+    !isFunctionLike(effectCallback) ||
+    !isNodeOfType(effectCallback.body, "BlockStatement") ||
+    findEnclosingFunction(asyncFunction) !== effectCallback
+  ) {
+    return guardedSetters;
+  }
+  const [launchStatement, cleanupReturn] = effectCallback.body.body.slice(-2);
+  if (
+    !isNodeOfType(launchStatement, "ExpressionStatement") ||
+    !isNodeOfType(cleanupReturn, "ReturnStatement") ||
+    !cleanupReturn.argument
+  ) {
+    return guardedSetters;
+  }
+  const launch = getDirectActionCall(launchStatement);
+  if (!launch || launch.arguments.length !== 0 || !isNodeOfType(launch.callee, "Identifier"))
+    return guardedSetters;
+  const runner = context.scopes.symbolFor(launch.callee);
+  if (
+    !runner ||
+    runner.references.length !== 1 ||
+    runner.references[0]?.identifier !== launch.callee ||
+    resolveExactLocalFunction(launch.callee, context.scopes) !== asyncFunction
+  ) {
+    return guardedSetters;
+  }
+
+  const cleanup = stripParenExpression(cleanupReturn.argument);
+  if (
+    !isFunctionLike(cleanup) ||
+    cleanup.async ||
+    cleanup.generator ||
+    cleanup.params.length !== 0
+  ) {
+    return guardedSetters;
+  }
+  const abort = getDirectActionCall(getOnlyBlockStatement(cleanup.body));
+  if (!abort || abort.arguments.length !== 0) return guardedSetters;
+  const abortMethod = stripParenExpression(abort.callee);
+  if (
+    !isNodeOfType(abortMethod, "MemberExpression") ||
+    abortMethod.optional ||
+    getStaticPropertyName(abortMethod) !== "abort"
+  )
+    return guardedSetters;
+  const aborted = stripParenExpression(abortMethod.object);
+  if (!isNodeOfType(aborted, "Identifier")) return guardedSetters;
+
+  const statements = asyncFunction.body.body;
+  for (let index = 0; index < statements.length; index += 1) {
+    const guard = statements[index];
+    if (!isNodeOfType(guard, "IfStatement") || guard.alternate) continue;
+    const branch = getOnlyBlockStatement(guard.consequent);
+    const test = stripParenExpression(guard.test);
+    const takesSetter = isNodeOfType(test, "UnaryExpression") && test.operator === "!";
+    const checked = getExactAbortedReceiver(takesSetter ? test.argument : test);
+    if (!checked) continue;
+    if (!takesSetter && (!isNodeOfType(branch, "ReturnStatement") || branch.argument)) continue;
+    const action = takesSetter ? branch : statements[index + 1];
+    if (!isNodeOfType(action, "ExpressionStatement")) continue;
+    const setter = getDirectActionCall(action);
+    if (
+      !setter ||
+      !isNodeOfType(setter.callee, "Identifier") ||
+      !isStateDispatcherReference(setter.callee, context)
+    )
+      continue;
+    if (
+      !setter.arguments.every(
+        (argument) =>
+          isNodeOfType(argument, "Literal") ||
+          (isNodeOfType(argument, "Identifier") && context.scopes.symbolFor(argument)),
+      )
+    ) {
+      continue;
+    }
+    if (isOwnedNativeAbortController(checked, aborted, effectCallback, context))
+      guardedSetters.add(setter);
+  }
+  return guardedSetters;
+};
+
+const isGuardedLoopSetter = (
+  setter: EsTreeNodeOfType<"CallExpression">,
+  cleanupWrites: ReadonlyMap<string, boolean>,
+  context: RuleContext,
+): boolean => {
+  if (setter.optional || !isStateDispatcherReference(setter.callee, context)) return false;
+  const [argument] = setter.arguments;
+  if (
+    setter.arguments.length !== 1 ||
+    (!isNodeOfType(argument, "Identifier") && !isNodeOfType(argument, "Literal"))
+  ) {
+    return false;
+  }
+  const setterBinding = context.scopes.symbolFor(setter.callee);
+  if (
+    setterBinding?.kind !== "const" ||
+    setterBinding.references.length !== 1 ||
+    !hasCompleteSymbolReferences(setterBinding, context.scopes.rootScope.node, context.scopes)
+  ) {
+    return false;
+  }
+  const statement = setter.parent;
+  const body = statement?.parent;
+  const loop = body?.parent;
+  if (
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.expression !== setter ||
+    !isNodeOfType(body, "BlockStatement") ||
+    body.body.length !== 3 ||
+    !isNodeOfType(loop, "ForOfStatement") ||
+    loop.await ||
+    loop.body !== body
+  ) {
+    return false;
+  }
+  const [precedingAwait, guard, guardedStatement] = body.body;
+  if (guardedStatement !== statement) return false;
+  if (
+    !isNodeOfType(precedingAwait, "ExpressionStatement") ||
+    !isNodeOfType(precedingAwait.expression, "AwaitExpression") ||
+    !isNodeOfType(guard, "IfStatement") ||
+    guard.alternate ||
+    !isNodeOfType(guard.test, "Identifier")
+  ) {
+    return false;
+  }
+  const awaited = precedingAwait.expression.argument;
+  const loopDeclarations = loop.left;
+  if (
+    !isNodeOfType(loopDeclarations, "VariableDeclaration") ||
+    loopDeclarations.kind !== "const" ||
+    loopDeclarations.declarations.length !== 1 ||
+    !isNodeOfType(loopDeclarations.declarations[0]?.id, "Identifier") ||
+    (!isNodeOfType(loop.right, "Identifier") &&
+      (!isNodeOfType(loop.right, "ArrayExpression") ||
+        !loop.right.elements.every(
+          (item) => isNodeOfType(item, "Identifier") || isNodeOfType(item, "Literal"),
+        ))) ||
+    !isNodeOfType(awaited, "CallExpression") ||
+    awaited.optional ||
+    !isNodeOfType(awaited.callee, "MemberExpression") ||
+    awaited.callee.optional ||
+    getStaticPropertyName(awaited.callee) !== "resolve" ||
+    awaited.arguments.length !== 1 ||
+    !isNodeOfType(awaited.arguments[0], "Identifier")
+  ) {
+    return false;
+  }
+  const iterationValue = context.scopes.symbolFor(loopDeclarations.declarations[0].id);
+  if (
+    !iterationValue ||
+    context.scopes.symbolFor(awaited.arguments[0]) !== iterationValue ||
+    (isNodeOfType(argument, "Identifier") &&
+      context.scopes.symbolFor(argument) !== iterationValue) ||
+    !isProvenUnmodifiedGlobalNamespaceReference(
+      awaited.callee.object,
+      "Promise",
+      context.scopes,
+      "resolve",
+      true,
+    )
+  ) {
+    return false;
+  }
+  const exit = isNodeOfType(guard.consequent, "BlockStatement")
+    ? guard.consequent.body.length === 1 && guard.consequent.body[0]
+    : guard.consequent;
+  if (
+    !(isNodeOfType(exit, "ContinueStatement") && !exit.label) &&
+    !(isNodeOfType(exit, "ReturnStatement") && !exit.argument)
+  ) {
+    return false;
+  }
+  const flag = context.scopes.symbolFor(guard.test);
+  if (
+    flag?.kind !== "let" ||
+    !isNodeOfType(flag.declarationNode, "VariableDeclarator") ||
+    flag.declarationNode.id !== flag.bindingIdentifier ||
+    !isNodeOfType(flag.initializer, "Literal") ||
+    flag.initializer.value !== false ||
+    !doesCleanupForceGuardValue(guard.test, true, cleanupWrites, context)
+  ) {
+    return false;
+  }
+  const writes = flag.references.filter((reference) => reference.flag !== "read");
+  const owner = findEnclosingFunction(flag.declarationNode);
+  if (writes.length !== 1 || !owner || !hasCompleteSymbolReferences(flag, owner, context.scopes)) {
+    return false;
+  }
+
+  return !hasDynamicScope(context.scopes);
 };
 
 const analyzeAsyncEvents = (
   root: EsTreeNode,
   initialStates: AsyncPathState[],
   context: RuleContext,
-  abortProtectedControllers: ReadonlySet<string>,
+  cleanupWrites: ReadonlyMap<string, boolean>,
+  abortProtection: AsyncAbortProtection,
 ): { states: AsyncPathState[]; hasUnsafeSetter: boolean } => {
   let states = initialStates;
   for (const event of collectOrderedAsyncEvents(root, context)) {
     if (isNodeOfType(event, "AwaitExpression")) {
       const isAbortProtected = awaitUsesAbortedControllerSignal(
         event,
-        abortProtectedControllers,
+        abortProtection.controllers,
         context,
       );
       states = states.map((state) => ({
@@ -1101,6 +1511,7 @@ const analyzeAsyncEvents = (
     }
     if (
       isNodeOfType(event, "CallExpression") &&
+      !abortProtection.guardedSetters.has(event) &&
       states.some(
         (state) =>
           state.didSuspend &&
@@ -1109,7 +1520,8 @@ const analyzeAsyncEvents = (
           (!state.suspensionNode ||
             (!areNodesOnExclusiveConditionalBranches(state.suspensionNode, event, root) &&
               !areNodesOnContradictoryGuardBranches(state.suspensionNode, event, context.scopes))),
-      )
+      ) &&
+      !isGuardedLoopSetter(event, cleanupWrites, context)
     ) {
       return { states, hasUnsafeSetter: true };
     }
@@ -1122,7 +1534,7 @@ const analyzeAsyncStatements = (
   initialStates: AsyncPathState[],
   context: RuleContext,
   cleanupWrites: ReadonlyMap<string, boolean>,
-  abortProtectedControllers: ReadonlySet<string>,
+  abortProtection: AsyncAbortProtection,
   sequenceSnapshots: ReadonlyMap<string, SequenceSnapshot>,
 ): { states: AsyncPathState[]; hasUnsafeSetter: boolean } => {
   let states = initialStates;
@@ -1134,7 +1546,8 @@ const analyzeAsyncStatements = (
           statement.argument,
           states,
           context,
-          abortProtectedControllers,
+          cleanupWrites,
+          abortProtection,
         );
         if (returned.hasUnsafeSetter) return returned;
       }
@@ -1147,7 +1560,7 @@ const analyzeAsyncStatements = (
         states,
         context,
         cleanupWrites,
-        abortProtectedControllers,
+        abortProtection,
         sequenceSnapshots,
       );
       if (nested.hasUnsafeSetter) return nested;
@@ -1155,7 +1568,13 @@ const analyzeAsyncStatements = (
       continue;
     }
     if (isNodeOfType(statement, "IfStatement")) {
-      const tested = analyzeAsyncEvents(statement.test, states, context, abortProtectedControllers);
+      const tested = analyzeAsyncEvents(
+        statement.test,
+        states,
+        context,
+        cleanupWrites,
+        abortProtection,
+      );
       if (tested.hasUnsafeSetter) return tested;
       states = tested.states;
       if (!statement.alternate && isEarlyExitStatement(statement.consequent)) {
@@ -1205,7 +1624,7 @@ const analyzeAsyncStatements = (
         })),
         context,
         cleanupWrites,
-        abortProtectedControllers,
+        abortProtection,
         sequenceSnapshots,
       );
       if (consequent.hasUnsafeSetter) return consequent;
@@ -1217,7 +1636,7 @@ const analyzeAsyncStatements = (
             states.map((state) => ({ ...state })),
             context,
             cleanupWrites,
-            abortProtectedControllers,
+            abortProtection,
             sequenceSnapshots,
           )
         : { states: states.map((state) => ({ ...state })), hasUnsafeSetter: false };
@@ -1231,7 +1650,8 @@ const analyzeAsyncStatements = (
         statement.discriminant,
         states,
         context,
-        abortProtectedControllers,
+        cleanupWrites,
+        abortProtection,
       );
       if (discriminated.hasUnsafeSetter) return discriminated;
       const switchStates: AsyncPathState[] = [];
@@ -1241,7 +1661,7 @@ const analyzeAsyncStatements = (
           discriminated.states.map((state) => ({ ...state })),
           context,
           cleanupWrites,
-          abortProtectedControllers,
+          abortProtection,
           sequenceSnapshots,
         );
         if (switched.hasUnsafeSetter) return switched;
@@ -1268,7 +1688,7 @@ const analyzeAsyncStatements = (
         suspendedStates,
         context,
         cleanupWrites,
-        abortProtectedControllers,
+        abortProtection,
         sequenceSnapshots,
       );
       if (body.hasUnsafeSetter) return body;
@@ -1281,7 +1701,7 @@ const analyzeAsyncStatements = (
         states,
         context,
         cleanupWrites,
-        abortProtectedControllers,
+        abortProtection,
         sequenceSnapshots,
       );
       if (tried.hasUnsafeSetter) return tried;
@@ -1306,7 +1726,7 @@ const analyzeAsyncStatements = (
             ),
             context,
             cleanupWrites,
-            abortProtectedControllers,
+            abortProtection,
             sequenceSnapshots,
           )
         : { states: [], hasUnsafeSetter: false };
@@ -1319,7 +1739,7 @@ const analyzeAsyncStatements = (
           states,
           context,
           cleanupWrites,
-          abortProtectedControllers,
+          abortProtection,
           sequenceSnapshots,
         );
         if (finalized.hasUnsafeSetter) return finalized;
@@ -1331,7 +1751,8 @@ const analyzeAsyncStatements = (
       statement,
       states,
       context,
-      abortProtectedControllers,
+      cleanupWrites,
+      abortProtection,
     );
     if (analyzedEvents.hasUnsafeSetter) return analyzedEvents;
     states = analyzedEvents.states;
@@ -1357,6 +1778,17 @@ const hasUnsafePostAwaitSetter = (
     asyncFunction,
     context,
   );
+  if (
+    hasClosedCancelledNativeSleepLoop({
+      asyncFunction,
+      effectCallback,
+      cleanupFunctions,
+      context,
+      isStateDispatcherCall,
+    })
+  ) {
+    return false;
+  }
   const cleanupWrites = collectCleanupGuardWrites(cleanupFunctions, context);
   const postSuspensionWrites = collectPostSuspensionWrittenReferenceKeys(
     asyncFunction,
@@ -1377,10 +1809,28 @@ const hasUnsafePostAwaitSetter = (
     ...collectSequenceSnapshots(effectCallback, firstSuspensionStart, context),
     ...collectSequenceSnapshots(asyncFunction, firstSuspensionStart, context),
   ]);
+  for (const [snapshotKey, counterKey] of collectProvenRefReadSequenceSnapshots({
+    asyncFunction,
+    effectCallback,
+    context,
+  })) {
+    sequenceSnapshots.set(snapshotKey, { counterKey });
+  }
   for (const [snapshotKey, snapshot] of sequenceSnapshots) {
     if (doesPostSuspensionWriteReference(snapshot.counterKey, postSuspensionWrites)) {
       sequenceSnapshots.delete(snapshotKey);
     }
+  }
+  if (
+    hasUnguardedOwnedAbortContinuation({
+      asyncFunction,
+      effectCallback,
+      cleanupFunctions,
+      context,
+      isStateDispatcherCall,
+    })
+  ) {
+    return true;
   }
   const body = asyncFunction.body;
   const statements = isNodeOfType(body, "BlockStatement")
@@ -1398,7 +1848,10 @@ const hasUnsafePostAwaitSetter = (
     ],
     context,
     cleanupWrites,
-    abortProtectedControllers,
+    {
+      controllers: abortProtectedControllers,
+      guardedSetters: collectDirectAbortGuardedSetters(asyncFunction, effectCallback, context),
+    },
     sequenceSnapshots,
   ).hasUnsafeSetter;
 };

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ProjectInfo, RuleSeverityOverride } from "../src/index.js";
-import { createOxlintConfig } from "../src/runners/oxlint/config.js";
+import {
+  createOxlintConfig,
+  isReactDoctorCrossFileRuleEnabled,
+} from "../src/runners/oxlint/config.js";
 
 const buildProject = (overrides: Partial<ProjectInfo> = {}): ProjectInfo => ({
   rootDirectory: "/tmp/project",
@@ -49,6 +52,18 @@ const tailwindViteWebProject = buildProject({
   tailwindVersion: "^4.0.0",
 });
 
+it("passes a fixed list declaration to oxlint's project settings when configured", () => {
+  const options = { pluginPath: "/tmp/plugin.js", project: viteWebProject };
+  const fixedIndexKeyLists = [
+    { file: "src/Banner.tsx", componentExport: "default", propPath: ["banner", "labels"] },
+  ];
+  const configured = createOxlintConfig({ ...options, fixedIndexKeyLists });
+  expect(configured.settings["react-doctor"].fixedIndexKeyLists).toEqual(fixedIndexKeyLists);
+  expect(createOxlintConfig(options).settings["react-doctor"]).not.toHaveProperty(
+    "fixedIndexKeyLists",
+  );
+});
+
 describe("createOxlintConfig customRulesOnly", () => {
   it.each<[RuleSeverityOverride]>([["warn"], ["error"]])(
     "enables only explicitly selected ported rules at %s severity",
@@ -75,6 +90,19 @@ describe("createOxlintConfig customRulesOnly", () => {
       expect(config.rules).not.toHaveProperty("react-doctor/no-chain-state-updates");
     },
   );
+
+  it("passes sorted automatic JSX paths without enabling the rule", () => {
+    const config = createOxlintConfig({
+      pluginPath: "/tmp/plugin.js",
+      project: viteWebProject,
+      automaticJsxRuntimeFiles: ["src/Z.tsx", "src/A.tsx", "src/Z.tsx"],
+    });
+    expect(config.settings["react-doctor"]).toHaveProperty("automaticJsxRuntimeFiles", [
+      "src/A.tsx",
+      "src/Z.tsx",
+    ]);
+    expect(config.rules).not.toHaveProperty("react-doctor/react-in-jsx-scope");
+  });
 
   it("keeps ported rules off without a rule override", () => {
     const config = createOxlintConfig({
@@ -171,7 +199,99 @@ describe("createOxlintConfig customRulesOnly", () => {
   });
 });
 
+describe("cross-file rule selection", () => {
+  it("matches the Stencil JSX rule opt-in and explicit disablement", () => {
+    const project = viteWebProject;
+    const ruleId = "no-unknown-property";
+    const ruleKey = "react-doctor/no-unknown-property";
+
+    expect(isReactDoctorCrossFileRuleEnabled(ruleId, { project, customRulesOnly: true })).toBe(
+      false,
+    );
+    expect(
+      isReactDoctorCrossFileRuleEnabled(ruleId, {
+        project,
+        customRulesOnly: true,
+        severityControls: { rules: { [ruleKey]: "warn" } },
+      }),
+    ).toBe(true);
+    expect(
+      isReactDoctorCrossFileRuleEnabled(ruleId, {
+        project,
+        severityControls: { rules: { [ruleKey]: "off" } },
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("createOxlintConfig settings", () => {
+  it.each<Partial<ProjectInfo>>([
+    { reactVersion: "17.0.1", reactMajorVersion: 17, styledComponentsVersion: "5.3.3" },
+    { reactVersion: "18.3.1", reactMajorVersion: 18 },
+    { reactVersion: "19.0.0", reactMajorVersion: 19 },
+    { hasReactCompiler: true },
+    { hasReactNativeWorkspace: true },
+    { preactVersion: "10.26.0", preactMajorVersion: 10 },
+    { reactVersion: null, reactMajorVersion: null, styledComponentsVersion: undefined },
+  ])("forwards discovered runtime profile facts for %j", (projectOverrides) => {
+    const project = buildProject({
+      framework: "vite",
+      hasReactNativeWorkspace: false,
+      ...projectOverrides,
+    });
+    const config = createOxlintConfig({ pluginPath: "/tmp/plugin.js", project });
+
+    expect(config.settings["react-doctor"]).toMatchObject({
+      framework: project.framework,
+      reactVersion: project.reactVersion,
+      reactMajorVersion: project.reactMajorVersion,
+      styledComponentsVersion: project.styledComponentsVersion ?? null,
+      preactVersion: project.preactVersion,
+      preactMajorVersion: project.preactMajorVersion,
+      hasReactCompiler: project.hasReactCompiler,
+      hasReactNativeWorkspace: project.hasReactNativeWorkspace,
+    });
+  });
+
+  it("keeps discovered profile facts authoritative over adopted settings", () => {
+    const project = buildProject({
+      framework: "vite",
+      reactVersion: "17.0.1",
+      reactMajorVersion: 17,
+      styledComponentsVersion: "5.3.3",
+      hasReactNativeWorkspace: false,
+    });
+    const config = createOxlintConfig({
+      pluginPath: "/tmp/plugin.js",
+      project,
+      adoptedSettings: {
+        "react-doctor": {
+          reactVersion: "19.0.0",
+          reactMajorVersion: 19,
+          styledComponentsVersion: "6.0.0",
+          preactVersion: "10.26.0",
+          preactMajorVersion: 10,
+          hasReactCompiler: true,
+          hasReactNativeWorkspace: true,
+        },
+        react: { version: "16.2.0" },
+      },
+    });
+
+    expect(config.settings["react-doctor"]).toMatchObject({
+      reactVersion: "17.0.1",
+      reactMajorVersion: 17,
+      styledComponentsVersion: "5.3.3",
+      preactVersion: null,
+      preactMajorVersion: null,
+      hasReactCompiler: false,
+      hasReactNativeWorkspace: false,
+    });
+    expect(config.settings.react).toEqual({ version: "16.2.0" });
+    expect(config.settings["react-doctor"]).not.toHaveProperty("displayName");
+    expect(config.settings["react-doctor"]).not.toHaveProperty("noUnsafe");
+  });
+
   it("uses curated behavior for faithfully ported rules", () => {
     const config = createOxlintConfig({
       pluginPath: "/tmp/plugin.js",
@@ -389,6 +509,25 @@ describe("createOxlintConfig settings", () => {
         { directory: "apps/storefront", names: ["Route", "Routes"] },
       ],
     });
+  });
+
+  it("forwards configured only-export-components options to plugin rules", () => {
+    const config = createOxlintConfig({
+      pluginPath: "/tmp/plugin.js",
+      project: viteWebProject,
+      onlyExportComponents: { customHOCs: ["withErrorBoundary"], allowExportNames: ["meta"] },
+    });
+
+    expect(config.settings["react-doctor"].onlyExportComponents).toEqual({
+      customHOCs: ["withErrorBoundary"],
+      allowExportNames: ["meta"],
+    });
+  });
+
+  it("omits only-export-components options when none are configured", () => {
+    const config = createOxlintConfig({ pluginPath: "/tmp/plugin.js", project: viteWebProject });
+
+    expect(config.settings["react-doctor"]).not.toHaveProperty("onlyExportComponents");
   });
 
   it("merges adopted settings without replacing react-doctor settings", () => {

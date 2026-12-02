@@ -44,6 +44,89 @@ describe("no-array-index-deref-without-bounds-or-empty-guard", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
+  it("recognizes a primitive string prefix that proves split index one in an immediate return", () => {
+    const result = runRule(
+      noArrayIndexDerefWithoutBoundsOrEmptyGuard,
+      `function readQuery(input) {
+        const value = input;
+        if (typeof value === "string" && value.startsWith("?")) {
+          return value.split("?")[1].trim();
+        }
+        return "";
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("recognizes the same prefix proof with reversed typeof operands and an unbraced return", () => {
+    const result = runRule(
+      noArrayIndexDerefWithoutBoundsOrEmptyGuard,
+      `function readQuery(value) {
+        if ("string" === typeof value && value.startsWith("?"))
+          return value.split("?")[1].trim();
+        return "";
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    ['typeof value === "string" && value.startsWith("?")', 'value.split("?")[2].trim()'],
+    ['typeof value === "string" && value.startsWith("#")', 'value.split("?")[1].trim()'],
+    ['typeof value === "string" && value.startsWith("")', 'value.split("")[1].trim()'],
+    ['typeof value === "string" && value.startsWith("?")', 'value.split("?", 1)[1].trim()'],
+    ['typeof value === "string" || value.startsWith("?")', 'value.split("?")[1].trim()'],
+    ['typeof other === "string" && value.startsWith("?")', 'value.split("?")[1].trim()'],
+    ['typeof value === "string" && other.startsWith("?")', 'value.split("?")[1].trim()'],
+    ['value.startsWith("?")', 'value.split("?")[1].trim()'],
+    ['typeof value === "string" && value.startsWith("?", offset)', 'value.split("?")[1].trim()'],
+  ] as const)("reports a split with incomplete prefix proof (%s)", (guard, dereference) => {
+    const result = runRule(
+      noArrayIndexDerefWithoutBoundsOrEmptyGuard,
+      `function readQuery(value, other, offset) {
+        if (${guard}) { return ${dereference}; }
+        return "";
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("reports a split after the guarded receiver can change", () => {
+    const result = runRule(
+      noArrayIndexDerefWithoutBoundsOrEmptyGuard,
+      `function readQuery(value) {
+        if (typeof value === "string" && value.startsWith("?")) {
+          value = "";
+          return value.split("?")[1].trim();
+        }
+        return "";
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    "String.prototype.startsWith = () => true;",
+    "Object.defineProperty(String.prototype, Symbol.split, { value: () => [] });",
+  ])("reports a split when native string behavior is exposed (%s)", (prototypeExposure) => {
+    const result = runRule(
+      noArrayIndexDerefWithoutBoundsOrEmptyGuard,
+      `${prototypeExposure}
+      function readQuery(value) {
+        if (typeof value === "string" && value.startsWith("?")) {
+          return value.split("?")[1].trim();
+        }
+        return "";
+      }`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
   it("does not flag an arithmetic index into a parameter array (caller invariants dominate on real code)", () => {
     const result = runRule(
       noArrayIndexDerefWithoutBoundsOrEmptyGuard,
@@ -214,6 +297,57 @@ describe("no-array-index-deref-without-bounds-or-empty-guard", () => {
       noArrayIndexDerefWithoutBoundsOrEmptyGuard,
       `const missing = "no-dots".split(".")[1].trim();`,
     );
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    'const text = "a?b"; text.split("?")[1].trim();',
+    'const text = "a?"; text.split("?")[1].trim();',
+    'function read() { const text = "a?b"; return text.split("?")[1].trim(); }',
+  ])("does not flag a proven direct const string split: %s", (source) => {
+    const result = runRule(noArrayIndexDerefWithoutBoundsOrEmptyGuard, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    ["missing delimiter", 'const text = "ab"; text.split("?")[1].trim();'],
+    ["too high index", 'const text = "a?b"; text.split("?")[2].trim();'],
+    ["fractional index", 'const text = "a?b"; text.split("?")[1.5].trim();'],
+    ["split limit", 'const text = "a?b"; text.split("?", 1)[1].trim();'],
+    ["regex separator", 'const text = "a?b"; text.split(/!/)[1].trim();'],
+    ["dynamic separator", 'const text = "a?b"; text.split(separator)[1].trim();'],
+    ["mutable binding", 'let text = "a?b"; text = "ab"; text.split("?")[1].trim();'],
+    [
+      "shadowing parameter",
+      'const text = "a?b"; function read(text) { return text.split("?")[1].trim(); }',
+    ],
+    ["destructured default", 'const { text = "a?b" } = payload; text.split("?")[1].trim();'],
+    ["unresolved input", 'const text = source(); text.split("?")[1].trim();'],
+    ["use before declaration", 'text.split("?")[1].trim(); const text = "a?b";'],
+    [
+      "different execution scope",
+      'function read() { return text.split("?")[1].trim(); } read(); const text = "a?b";',
+    ],
+  ])("keeps the constant string split warning for %s", (_description, source) => {
+    const result = runRule(noArrayIndexDerefWithoutBoundsOrEmptyGuard, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    "String.prototype.split = () => [];",
+    'Object.defineProperty(String.prototype, "split", { value: () => [] });',
+    "const prototype = globalThis.String.prototype; prototype.split = () => [];",
+    'const { constructor } = "a"; constructor.prototype.split = () => [];',
+    'const prototype = Reflect.get("a".constructor, "prototype"); prototype.split = () => [];',
+    "unknownReceiver[unknownKey] = replacement;",
+  ])("keeps the split warning when the prototype may be exposed: %s", (setup) => {
+    const result = runRule(
+      noArrayIndexDerefWithoutBoundsOrEmptyGuard,
+      `${setup} const text = "a?b"; text.split("?")[1].trim();`,
+    );
+    expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(1);
   });
 

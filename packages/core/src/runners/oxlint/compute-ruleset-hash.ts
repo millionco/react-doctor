@@ -7,8 +7,7 @@ interface RulesetHashInput {
   readonly config: ReturnType<typeof createOxlintConfig>;
   /** `resolveOxlintToolchainVersions()` — engine + plugin + Node versions. */
   readonly toolchainVersions: ReadonlyArray<string>;
-  /** Combined ignore patterns (`collectIgnorePatterns`) — they decide whether
-   * oxlint emits diagnostics for a file at all, so a change must bust the cache. */
+  /** Effective file ignores. Their order and scope determine which files are linted. */
   readonly ignorePatterns: ReadonlyArray<string>;
   /** Content of the `tsconfig` oxlint parses with (`--tsconfig`), or `null`
    * when not a TypeScript project. Folded in because it can change how oxlint
@@ -58,13 +57,14 @@ const normalizeConfigForHash = (config: RulesetHashInput["config"]): unknown => 
 export const computeRulesetHash = (input: RulesetHashInput): string =>
   crypto
     .createHash("sha1")
-    .update(JSON.stringify(normalizeConfigForHash(input.config)))
-    .update("\u0000")
-    .update([...input.toolchainVersions].join("\u0000"))
-    .update("\u0000")
-    .update([...input.ignorePatterns].join("\n"))
-    .update("\u0000")
-    .update(input.tsconfigContent ?? "")
-    .update("\u0000")
-    .update(input.respectInlineDisables ? "respect-inline-disables" : "audit-mode")
+    .update("project-bulk-suppressions-isolated\u0000")
+    .update(
+      JSON.stringify([
+        normalizeConfigForHash(input.config),
+        input.toolchainVersions,
+        input.ignorePatterns,
+        input.tsconfigContent,
+        input.respectInlineDisables,
+      ]),
+    )
     .digest("hex");

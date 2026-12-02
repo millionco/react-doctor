@@ -7,6 +7,7 @@ import type {
   SourceFileEntry,
 } from "@react-doctor/core";
 import type * as Layer from "effect/Layer";
+import type { ReactStateProviderScope } from "oxlint-plugin-react-doctor/core";
 
 export interface InspectUiLayers {
   readonly reporter: Layer.Layer<Reporter>;
@@ -16,6 +17,10 @@ export interface InspectUiLayers {
 export interface ReactDoctorInspectOptions extends InspectOptions {
   precomputedSourceFileCount?: number;
   precomputedSourceFiles?: ReadonlyArray<SourceFileEntry>;
+  /** @internal Root of a materialized Git tree whose temp-directory ancestors are unrelated. */
+  jsxRuntimeConfigRoot?: string;
+  /** @internal React state provider configuration for a selected Git snapshot. */
+  reactStateProviderScope?: ReactStateProviderScope;
   categoryFilters?: string[];
   includedTags?: ReadonlySet<string>;
   includeTagDefaults?: boolean;
@@ -68,4 +73,6 @@ export interface ResolvedInspectOptions {
   retainExcludedProjectDeadCodeDiagnostics: boolean;
   precomputedSourceFileCount: number | undefined;
   precomputedSourceFiles: ReadonlyArray<SourceFileEntry> | undefined;
+  jsxRuntimeConfigRoot?: string;
+  reactStateProviderScope?: ReactStateProviderScope;
 }

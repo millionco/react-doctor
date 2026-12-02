@@ -2,6 +2,7 @@ import {
   componentOrHookDisplayNameForFunction,
   findComponentHocExpressionRoot,
 } from "../../utils/component-or-hook-display-name.js";
+import { canExecuteBeforeAsyncSuspension } from "../../utils/can-execute-before-async-suspension.js";
 import { collectContextBindings } from "../../utils/collect-context-bindings.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
@@ -19,9 +20,14 @@ import { isNodeOnUnconditionalPath } from "../../utils/is-node-on-unconditional-
 import { getSymbolWriteExecutionPathsBefore } from "../../utils/has-symbol-write-before.js";
 import { isConstDeclaredBinding } from "../../utils/is-const-declared-binding.js";
 import { isContextProviderJsxName } from "../../utils/is-context-provider-jsx-name.js";
+import { isClosedSynchronousInertCallbackReplacement } from "../../utils/is-closed-synchronous-inert-callback-replacement.js";
+import { isDescendantWithoutFunctionBoundary } from "../../utils/is-descendant-without-function-boundary.js";
+import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeReachableWithinFunction } from "../../utils/is-node-reachable-within-function.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isParameterlessLiteralReturningFunction } from "../../utils/is-parameterless-literal-returning-function.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
 import type { RuleContext } from "../../utils/rule-context.js";
@@ -249,6 +255,194 @@ const isKnownJsxCallbackArgument = (
   );
 };
 
+const getReplacedParameterOutputCall = (
+  functionNode: EsTreeNode,
+  parameterName: string,
+  context: RuleContext,
+): EsTreeNodeOfType<"CallExpression"> | null => {
+  if (
+    !isFunctionLike(functionNode) ||
+    functionNode.params.length !== 1 ||
+    !isNodeOfType(functionNode.body, "BlockStatement")
+  ) {
+    return null;
+  }
+  const parameterSymbol = context.scopes
+    .ownScopeFor(functionNode)
+    ?.symbolsByName.get(parameterName);
+  if (!parameterSymbol) return null;
+  const isParameterCall = (
+    expression: EsTreeNode,
+  ): expression is EsTreeNodeOfType<"CallExpression"> => {
+    if (!isNodeOfType(expression, "CallExpression") || expression.arguments.length !== 0)
+      return false;
+    const callee = stripParenExpression(expression.callee);
+    return (
+      isNodeOfType(callee, "Identifier") && context.scopes.symbolFor(callee) === parameterSymbol
+    );
+  };
+  const [firstStatement, secondStatement] = functionNode.body.body;
+  if (firstStatement && secondStatement && functionNode.body.body.length === 2) {
+    const isReturnFirst = isNodeOfType(firstStatement, "ReturnStatement");
+    const returnStatement = isReturnFirst ? firstStatement : secondStatement;
+    const replacement = isReturnFirst ? secondStatement : firstStatement;
+    if (
+      isNodeOfType(returnStatement, "ReturnStatement") &&
+      returnStatement.argument &&
+      isNodeOfType(replacement, "FunctionDeclaration") &&
+      replacement.id?.name === parameterName &&
+      isParameterlessLiteralReturningFunction(replacement)
+    ) {
+      const returnedExpression = stripParenExpression(returnStatement.argument);
+      return isParameterCall(returnedExpression) ? returnedExpression : null;
+    }
+  }
+  const returnStatement = functionNode.body.body.at(-1);
+  if (!isNodeOfType(returnStatement, "ReturnStatement") || !returnStatement.argument) return null;
+  const aliasSymbolIds = new Set([parameterSymbol.id]);
+  let hasInertReplacement = false;
+  let outputCall: EsTreeNodeOfType<"CallExpression"> | null = null;
+  let resultSymbolId: number | null = null;
+  const pendingStatements = functionNode.body.body.slice(0, -1).toReversed();
+  while (pendingStatements.length > 0) {
+    const statement = pendingStatements.pop();
+    if (!statement) continue;
+    if (isNodeOfType(statement, "BlockStatement")) {
+      for (const blockStatement of statement.body.toReversed()) {
+        pendingStatements.push(blockStatement);
+      }
+      continue;
+    }
+    const isTopLevelStatement = statement.parent === functionNode.body;
+    if (isNodeOfType(statement, "FunctionDeclaration")) {
+      if (!isTopLevelStatement || statement.id?.name === parameterName) return null;
+      continue;
+    }
+    if (!isNodeOfType(statement, "VariableDeclaration")) return null;
+    if (statement.kind !== "var" && !(isTopLevelStatement && statement.kind === "const"))
+      return null;
+    for (const declaration of statement.declarations) {
+      if (!isNodeOfType(declaration.id, "Identifier")) return null;
+      const declarationScope = context.scopes.symbolFor(declaration.id)?.scope;
+      const declaredSymbol = declarationScope?.symbolsByName.get(declaration.id.name);
+      if (!declaredSymbol) return null;
+      const initializer = declaration.init && stripParenExpression(declaration.init);
+      if (!initializer) {
+        if (statement.kind !== "var") return null;
+        continue;
+      }
+      if (statement.kind === "const") {
+        if (!isNodeOfType(initializer, "Identifier")) return null;
+        const sourceSymbol = context.scopes.symbolFor(initializer);
+        if (!sourceSymbol || !aliasSymbolIds.has(sourceSymbol.id)) return null;
+        aliasSymbolIds.add(declaredSymbol.id);
+        continue;
+      }
+      if (declaredSymbol === parameterSymbol) {
+        if (!isParameterlessLiteralReturningFunction(initializer)) return null;
+        hasInertReplacement = true;
+        continue;
+      }
+      if (!hasInertReplacement || outputCall || !isParameterCall(initializer)) return null;
+      outputCall = initializer;
+      resultSymbolId = declaredSymbol.id;
+    }
+  }
+  const returnedExpression = stripParenExpression(returnStatement.argument);
+  if (isParameterCall(returnedExpression)) {
+    return hasInertReplacement && !outputCall ? returnedExpression : null;
+  }
+  return isNodeOfType(returnedExpression, "Identifier") &&
+    context.scopes.symbolFor(returnedExpression)?.id === resultSymbolId
+    ? outputCall
+    : null;
+};
+
+const returnsDefaultedCallbackResult = (
+  calledFunction: EsTreeNode,
+  call: EsTreeNodeOfType<"CallExpression">,
+): boolean => {
+  if (
+    call.optional ||
+    call.arguments.length !== 1 ||
+    !isFunctionLike(calledFunction) ||
+    calledFunction.params.length !== 2 ||
+    !isNodeOfType(calledFunction.body, "BlockStatement")
+  ) {
+    return false;
+  }
+  const [callback, fallback] = calledFunction.params;
+  if (
+    !isNodeOfType(callback, "Identifier") ||
+    !isNodeOfType(fallback, "AssignmentPattern") ||
+    !isNodeOfType(fallback.left, "Identifier") ||
+    fallback.left.name === callback.name
+  ) {
+    return false;
+  }
+  const initialFallback = stripParenExpression(fallback.right);
+  const usesOriginalCallback =
+    isNodeOfType(initialFallback, "Identifier") && initialFallback.name === callback.name;
+  if (!usesOriginalCallback && !isNodeOfType(initialFallback, "Literal")) return false;
+
+  const statements = calledFunction.body.body;
+  const output = statements.at(-1);
+  if (!isNodeOfType(output, "ReturnStatement") || !output.argument) return false;
+  const invocation = stripParenExpression(output.argument);
+  if (
+    !isNodeOfType(invocation, "CallExpression") ||
+    invocation.optional ||
+    invocation.arguments.length !== 0 ||
+    !isNodeOfType(invocation.callee, "Identifier") ||
+    invocation.callee.name !== callback.name
+  ) {
+    return false;
+  }
+
+  let replacement: EsTreeNode | undefined;
+  for (const statement of statements.slice(0, -1)) {
+    if (isNodeOfType(statement, "FunctionDeclaration") && statement.id?.name === callback.name) {
+      if (replacement) return false;
+      replacement = statement;
+      continue;
+    }
+    if (!isNodeOfType(statement, "VariableDeclaration") || statement.kind !== "var") return false;
+    const [declaration] = statement.declarations;
+    if (
+      statement.declarations.length !== 1 ||
+      !isNodeOfType(declaration.id, "Identifier") ||
+      declaration.id.name !== callback.name
+    ) {
+      return false;
+    }
+    if (declaration.init) {
+      if (replacement) return false;
+      replacement = stripParenExpression(declaration.init);
+    }
+  }
+  if (!replacement) return true;
+  if (
+    !usesOriginalCallback ||
+    !isFunctionLike(replacement) ||
+    replacement.async ||
+    replacement.generator ||
+    (isNodeOfType(replacement, "FunctionExpression") &&
+      replacement.id?.name === fallback.left.name) ||
+    replacement.params.length !== 0
+  ) {
+    return false;
+  }
+  const forwarded = getSingleReturnExpression(replacement);
+  const forwardedCall = forwarded && stripParenExpression(forwarded);
+  return (
+    isNodeOfType(forwardedCall, "CallExpression") &&
+    !forwardedCall.optional &&
+    forwardedCall.arguments.length === 0 &&
+    isNodeOfType(forwardedCall.callee, "Identifier") &&
+    forwardedCall.callee.name === fallback.left.name
+  );
+};
+
 const isArgumentRenderedSynchronously = (
   call: EsTreeNodeOfType<"CallExpression">,
   argument: EsTreeNode,
@@ -265,11 +459,17 @@ const isArgumentRenderedSynchronously = (
   ) {
     return false;
   }
+  if (argumentIndex === 0 && returnsDefaultedCallbackResult(calledFunction, call)) return true;
   const parameter = calledFunction.params[argumentIndex];
   if (!parameter || !isNodeOfType(parameter, "Identifier")) return false;
   const parameterSymbol = context.scopes
     .ownScopeFor(calledFunction)
     ?.symbolsByName.get(parameter.name);
+  const replacedParameterOutputCall = getReplacedParameterOutputCall(
+    calledFunction,
+    parameter.name,
+    context,
+  );
   const doesReturnSynchronousArgumentResult = Boolean(
     parameterSymbol?.references.some((reference) => {
       const callee = findTransparentExpressionRoot(reference.identifier);
@@ -281,7 +481,76 @@ const isArgumentRenderedSynchronously = (
         findEnclosingFunction(parameterCall) === calledFunction &&
         isNodeOnUnconditionalPath(parameterCall, calledFunction) &&
         context.cfg.isUnconditionalFromEntry(parameterCall) &&
-        doesCallResultReachFunctionOutput(parameterCall, calledFunction, context),
+        doesCallResultReachFunctionOutput(parameterCall, calledFunction, context) &&
+        parameterCall !== replacedParameterOutputCall &&
+        !parameterSymbol.references.some((writeReference) => {
+          const writeTarget = findTransparentExpressionRoot(writeReference.identifier);
+          const writeParent = writeTarget.parent;
+          const isBindingTarget =
+            isNodeOfType(writeParent, "ArrayPattern") ||
+            (isNodeOfType(writeParent, "Property") &&
+              writeParent.value === writeTarget &&
+              isNodeOfType(writeParent.parent, "ObjectPattern")) ||
+            ((isNodeOfType(writeParent, "AssignmentPattern") ||
+              isNodeOfType(writeParent, "AssignmentExpression")) &&
+              writeParent.left === writeTarget) ||
+            (isNodeOfType(writeParent, "RestElement") && writeParent.argument === writeTarget);
+          return (
+            (writeReference.flag !== "read" ||
+              (isBindingTarget && isWithinAssignmentTarget(writeTarget))) &&
+            getSymbolWriteExecutionPathsBefore(
+              writeReference.identifier,
+              parameterCall,
+              context.scopes,
+              {
+                isSynchronousNode: (executionNode) => {
+                  const executionOwner = findEnclosingFunction(executionNode);
+                  if (
+                    !executionOwner ||
+                    !isFunctionLike(executionOwner) ||
+                    !executionOwner.async ||
+                    !isDescendantWithoutFunctionBoundary(executionNode, executionOwner.body)
+                  ) {
+                    return true;
+                  }
+                  if (executionNode === writeReference.identifier) {
+                    let assignmentNode = executionNode.parent;
+                    while (assignmentNode && assignmentNode !== executionOwner) {
+                      if (
+                        isNodeOfType(assignmentNode, "AssignmentExpression") ||
+                        isNodeOfType(assignmentNode, "ForOfStatement") ||
+                        isNodeOfType(assignmentNode, "ForInStatement")
+                      ) {
+                        if (
+                          isNodeOfType(
+                            stripParenExpression(assignmentNode.right),
+                            "AwaitExpression",
+                          )
+                        ) {
+                          return false;
+                        }
+                        break;
+                      }
+                      assignmentNode = assignmentNode.parent;
+                    }
+                  }
+                  if (canExecuteBeforeAsyncSuspension(executionNode, executionOwner, context)) {
+                    return true;
+                  }
+                  return (
+                    executionNode === writeReference.identifier &&
+                    isClosedSynchronousInertCallbackReplacement({
+                      helperFunction: calledFunction,
+                      writeIdentifier: writeReference.identifier,
+                      callbackCall: parameterCall,
+                      context,
+                    })
+                  );
+                },
+              },
+            ).length > 0
+          );
+        }),
       );
     }),
   );

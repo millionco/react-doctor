@@ -10,6 +10,7 @@ import { getSingleReturnExpression } from "../../utils/get-single-return-express
 import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { hasEmailTemplateImport } from "../../utils/has-email-template-import.js";
 import { isAfterClientOnlyEarlyReturn } from "../../utils/is-after-client-only-early-return.js";
+import { isAfterMountGatedMemoEarlyReturn } from "../../utils/is-after-mount-gated-memo-early-return.js";
 import { isAfterFalsyServerSnapshotEarlyReturn } from "../../utils/is-after-falsy-server-snapshot-early-return.js";
 import { isEffectCallbackReference } from "../../utils/is-effect-callback-reference.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -17,9 +18,10 @@ import { isGatedByFalsyInitialState } from "../../utils/is-gated-by-falsy-initia
 import { isGatedByFalsyServerSnapshot } from "../../utils/is-gated-by-falsy-server-snapshot.js";
 import { isGeneratedImageRenderContext } from "../../utils/is-generated-image-render-context.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isSwitchCaseGuardedByBrowserAvailability } from "../../utils/is-switch-case-guarded-by-browser-availability.js";
 import { classifyReactNativeFileTarget } from "../../utils/is-react-native-file.js";
 import { isTestlikeFilename } from "../../utils/is-testlike-filename.js";
-import { readBrowserGlobalAvailability } from "../../utils/read-browser-global-availability.js";
+import { readRenderBrowserGlobalAvailability } from "../../utils/read-browser-global-availability.js";
 import { statementAlwaysExits } from "../../utils/statement-always-exits.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
@@ -27,6 +29,8 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import type { RuleVisitors } from "../../utils/rule-visitors.js";
 import type { SymbolDescriptor } from "../../semantic/scope-analysis.js";
+import { isClosedNativeClickHandler } from "./utils/is-closed-native-click-handler.js";
+import { isPrivateChildBehindMountGate } from "./utils/is-private-child-behind-mount-gate.js";
 
 const BROWSER_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "window",
@@ -50,7 +54,7 @@ const isInsideAvailabilityGuard = (
       isNodeOfType(parentNode, "LogicalExpression") &&
       (parentNode.operator === "&&" || parentNode.operator === "||") &&
       parentNode.right === currentNode &&
-      readBrowserGlobalAvailability(
+      readRenderBrowserGlobalAvailability(
         parentNode.left,
         browserGlobalName,
         context,
@@ -62,11 +66,15 @@ const isInsideAvailabilityGuard = (
     if (isNodeOfType(parentNode, "ConditionalExpression")) {
       if (
         (parentNode.consequent === currentNode &&
-          readBrowserGlobalAvailability(parentNode.test, browserGlobalName, context, true) ===
+          readRenderBrowserGlobalAvailability(parentNode.test, browserGlobalName, context, true) ===
             true) ||
         (parentNode.alternate === currentNode &&
-          readBrowserGlobalAvailability(parentNode.test, browserGlobalName, context, false) ===
-            true)
+          readRenderBrowserGlobalAvailability(
+            parentNode.test,
+            browserGlobalName,
+            context,
+            false,
+          ) === true)
       ) {
         return true;
       }
@@ -74,14 +82,24 @@ const isInsideAvailabilityGuard = (
     if (isNodeOfType(parentNode, "IfStatement")) {
       if (
         (parentNode.consequent === currentNode &&
-          readBrowserGlobalAvailability(parentNode.test, browserGlobalName, context, true) ===
+          readRenderBrowserGlobalAvailability(parentNode.test, browserGlobalName, context, true) ===
             true) ||
         (parentNode.alternate === currentNode &&
-          readBrowserGlobalAvailability(parentNode.test, browserGlobalName, context, false) ===
-            true)
+          readRenderBrowserGlobalAvailability(
+            parentNode.test,
+            browserGlobalName,
+            context,
+            false,
+          ) === true)
       ) {
         return true;
       }
+    }
+    if (
+      isNodeOfType(parentNode, "SwitchCase") &&
+      isSwitchCaseGuardedByBrowserAvailability(parentNode, currentNode, browserGlobalName, context)
+    ) {
+      return true;
     }
     currentNode = parentNode;
     parentNode = currentNode.parent;
@@ -115,14 +133,14 @@ const isAfterAvailabilityEarlyExit = (
         if (statement === currentNode) break;
         if (!isNodeOfType(statement, "IfStatement")) continue;
         if (
-          readBrowserGlobalAvailability(statement.test, browserGlobalName, context, false) ===
+          readRenderBrowserGlobalAvailability(statement.test, browserGlobalName, context, false) ===
             true &&
           statementAlwaysExits(statement.consequent)
         ) {
           return true;
         }
         if (
-          readBrowserGlobalAvailability(statement.test, browserGlobalName, context, true) ===
+          readRenderBrowserGlobalAvailability(statement.test, browserGlobalName, context, true) ===
             true &&
           statement.alternate &&
           statementAlwaysExits(statement.alternate)
@@ -257,14 +275,14 @@ const moduleTerminatesDuringServerEvaluation = (
   program.body.some((statement) => {
     if (!isNodeOfType(statement, "IfStatement")) return false;
     if (
-      readBrowserGlobalAvailability(statement.test, "window", context, true) === false &&
+      readRenderBrowserGlobalAvailability(statement.test, "window", context, true) === false &&
       statementAlwaysExits(statement.consequent)
     ) {
       return true;
     }
     return Boolean(
       statement.alternate &&
-      readBrowserGlobalAvailability(statement.test, "window", context, false) === false &&
+      readRenderBrowserGlobalAvailability(statement.test, "window", context, false) === false &&
       statementAlwaysExits(statement.alternate),
     );
   });
@@ -284,11 +302,19 @@ export const noUnguardedBrowserGlobalInRenderOrHookInit = defineRule({
     let moduleExitsOnServer = false;
     let clientOnlyDynamicTargets: ReadonlySet<EsTreeNode> = new Set();
     const reportedNodes = new Set<EsTreeNode>();
+    const nativeClickOwners = new WeakMap<EsTreeNode, boolean>();
+    const privateMountGateByComponent = new WeakMap<EsTreeNode, boolean>();
 
     const reportBrowserRead = (node: EsTreeNode, browserGlobalName: string): void => {
       if (reportedNodes.has(node) || isTypeofProbe(node)) return;
       const componentOrHookNode = findRenderPhaseComponentOrHook(node, context.scopes);
       if (!componentOrHookNode) return;
+      let isNativeClickOwner = nativeClickOwners.get(componentOrHookNode);
+      if (isNativeClickOwner === undefined) {
+        isNativeClickOwner = isClosedNativeClickHandler(componentOrHookNode, context);
+        nativeClickOwners.set(componentOrHookNode, isNativeClickOwner);
+      }
+      if (isNativeClickOwner) return;
       let enclosingFunction: EsTreeNode | null = componentOrHookNode;
       while (enclosingFunction) {
         if (isEffectCallbackReference(enclosingFunction, context.scopes)) return;
@@ -302,6 +328,7 @@ export const noUnguardedBrowserGlobalInRenderOrHookInit = defineRule({
       if (isGatedByFalsyInitialState(node, context.scopes)) return;
       if (isGatedByFalsyServerSnapshot(node, context.scopes, context.filename)) return;
       if (isAfterClientOnlyEarlyReturn(node, componentOrHookNode, context.scopes)) return;
+      if (isAfterMountGatedMemoEarlyReturn(node, componentOrHookNode, context)) return;
       if (
         isAfterFalsyServerSnapshotEarlyReturn(
           node,
@@ -314,6 +341,12 @@ export const noUnguardedBrowserGlobalInRenderOrHookInit = defineRule({
       if (isInsideAvailabilityGuard(node, browserGlobalName, context)) return;
       if (isAfterAvailabilityEarlyExit(node, componentOrHookNode, browserGlobalName, context))
         return;
+      let isMountGated = privateMountGateByComponent.get(componentOrHookNode);
+      if (isMountGated === undefined) {
+        isMountGated = isPrivateChildBehindMountGate(componentOrHookNode, context.scopes);
+        privateMountGateByComponent.set(componentOrHookNode, isMountGated);
+      }
+      if (isMountGated) return;
       reportedNodes.add(node);
       context.report({
         node,

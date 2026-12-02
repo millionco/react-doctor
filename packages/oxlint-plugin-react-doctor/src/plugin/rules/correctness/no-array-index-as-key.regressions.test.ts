@@ -3,6 +3,181 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { noArrayIndexAsKey } from "./no-array-index-as-key.js";
 
 describe("correctness/no-array-index-as-key regressions", () => {
+  describe("position-based template replacements", () => {
+    const catalog = 'const templates = ["Hi {person}!", "{person} and {person}"];';
+    const selected = "templates[Math.floor(Math.random() * templates.length)]";
+    const replacement = "[part, <Token key={index}>{label}</Token>]";
+
+    const runInterpolation = ({
+      source = selected,
+      project = replacement,
+      setup = "",
+      tail = ".slice(0, -1)",
+      delimiter = '"{person}"',
+      parameters = "{ label, other }: { label: string; other: any }",
+    }: {
+      source?: string;
+      project?: string;
+      setup?: string;
+      tail?: string;
+      delimiter?: string;
+      parameters?: string;
+    } = {}) =>
+      runRule(
+        noArrayIndexAsKey,
+        `import React from "react";
+        const Token = ({ children }) => <strong>{children}</strong>;
+        ${catalog}
+        ${setup}
+        export function Summary(${parameters}) {
+          const template = ${source};
+          return template.split(${delimiter}).flatMap((part, index, collection) => ${project})${tail};
+        }`,
+      );
+
+    it.each([selected, '"One {person}, again {person}"', "templates[0]"])(
+      "keeps ordinal replacement keys for %s",
+      (source) => {
+        const result = runInterpolation({ source });
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toEqual([]);
+      },
+    );
+
+    it.each([
+      {
+        parameters: "props: { label: string | null }",
+        project: '[part, <Token key={index}>{props.label ?? "Welcome"}</Token>]',
+      },
+      {
+        setup: 'import type { User as Account } from "discord.js";',
+        parameters: "{ account }: { account: Account | null }",
+        project: "[part, <Token key={index}>{account?.displayName ?? account?.username}</Token>]",
+      },
+    ])("keeps ordinal keys for typed text properties", (options) => {
+      const result = runInterpolation(options);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      ["an unknown template", { source: "other" }],
+      ["an open catalog lookup", { source: "templates[other]" }],
+      ["an escaped catalog", { setup: "publish(templates);" }],
+      ["an overwritten template", { setup: 'templates[0] = "alternate";' }],
+      ["an item-dependent element", { project: "[part, <Token key={index}>{part}</Token>]" }],
+      ["an editable host", { project: "[part, <span contentEditable key={index}>{label}</span>]" }],
+      [
+        "a local accessor with changing output",
+        {
+          project: "[part, <Token key={index}>{slots.next}</Token>]",
+          setup: "const slots = { get next() { return items.shift(); } };",
+        },
+      ],
+      [
+        "an unknown child from an object parameter",
+        { project: "[part, <Token key={index}>{other.next}</Token>]" },
+      ],
+      [
+        "an imported type with an unrelated source",
+        {
+          setup: 'import type { User } from "my-components";',
+          parameters: "{ account }: { account: User }",
+          project: "[part, <Token key={index}>{account.displayName}</Token>]",
+        },
+      ],
+      [
+        "a stable binding that contains a React element",
+        {
+          setup: 'const field = <input defaultValue="New" />;',
+          project: "[part, <Token key={index}>{field}</Token>]",
+        },
+      ],
+      [
+        "a named attribute rendered as a child",
+        {
+          setup: "const Value = ({ value }) => <strong>{value}</strong>;",
+          project: "[part, <Value key={index} value={other.next} />]",
+        },
+      ],
+      [
+        "an explicit children attribute",
+        { project: "[part, <Token key={index} children={other.next} />]" },
+      ],
+      [
+        "a wrapper default with effects",
+        {
+          setup: "const Defaulted = ({ children = nextValue() }) => <strong>{children}</strong>;",
+          project: "[part, <Defaulted key={index}>{label}</Defaulted>]",
+        },
+      ],
+      [
+        "a wrapper that creates nested interactive children",
+        {
+          setup:
+            "const Markup = ({ children }) => <strong>{[<input defaultValue={children} />]}</strong>;",
+          project: "[part, <Markup key={index}>{label}</Markup>]",
+        },
+      ],
+      [
+        "a wrapper that sets the children attribute",
+        {
+          setup: "const Value = ({ value }) => <strong children={value} />;",
+          project: "[part, <Value key={index} value={other.next} />]",
+        },
+      ],
+      [
+        "a wrapper that supplies raw markup",
+        {
+          setup: "const Value = ({ value }) => <strong dangerouslySetInnerHTML={value} />;",
+          project: "[part, <Value key={index} value={other.next} />]",
+        },
+      ],
+      [
+        "an opaque replacement component",
+        { project: "[part, <Provided key={index}>{label}</Provided>]" },
+      ],
+      [
+        "a stateful replacement component",
+        {
+          setup:
+            "function Editable({ children }) { const [value] = React.useState(children); return <input defaultValue={value} />; }",
+          project: "[part, <Editable key={index}>{label}</Editable>]",
+        },
+      ],
+      [
+        "a wrapper deployed as a customized native element",
+        {
+          setup: 'const Value = ({ children }) => <strong is="live-label">{children}</strong>;',
+          project: "[part, <Value key={index}>{label}</Value>]",
+        },
+      ],
+      [
+        "a wrapper with externally assigned defaults",
+        {
+          setup: 'Token.defaultProps = { children: <input defaultValue="New" /> };',
+          project: "[part, <Token key={index} />]",
+        },
+      ],
+      ["an effectful value", { project: "[part, <Token key={index}>{readText()}</Token>]" }],
+      ["a destructured chooser write", { setup: "({ accessor: Math.random } = alternate);" }],
+      ["an escaped array provider", { setup: "configure(Array);" }],
+      ["an index-dependent element", { project: "[part, <Token key={index} token={index} />]" }],
+      ["a collection reference", { project: "[part, <Token key={index} all={collection} />]" }],
+      ["arbitrary extra output", { project: "[part, <Token key={index}>{label}</Token>, other]" }],
+      ["a shifted result window", { tail: ".slice(1)" }],
+      ["a computed delimiter", { delimiter: "other" }],
+      ["a replaced random selection", { setup: "Math.random = () => 10;" }],
+      ["a replaced split implementation", { setup: "String.prototype.split = customTokenizer;" }],
+    ] satisfies Array<[string, Parameters<typeof runInterpolation>[0]]>)(
+      "keeps the warning for %s",
+      (_, options) => {
+        const result = runInterpolation(options);
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toHaveLength(1);
+      },
+    );
+  });
   it("stays silent on immutable decorative Array.from elements", () => {
     const result = runRule(
       noArrayIndexAsKey,
@@ -2418,6 +2593,678 @@ describe("count-built placeholder arrays", () => {
       }
     `,
     );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(expected);
+  });
+});
+
+describe("closed stable focus carrier", () => {
+  it("focus-inert", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} inert onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-editable-false", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} contentEditable={false} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-event-target", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = (event) => { props.onPick(event.target); };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-higher-event-target", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <section onClick={(event) => remember(event.target)}><div tabIndex={0} onClick={act}><span>{renderText()}</span></div></section>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-class-call", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} className={observe(props.text)} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-class-getter", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} className={record.name} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-dynamic-key", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} key={props.text} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-handler-alias", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  const alias = act;\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-result-binding", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { const result = props.onPick(props.text); remember(result); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-ref", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} ref={ref} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-spread", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} {...extra} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-opaque", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><Opaque>{renderText()}</Opaque></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-this", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(this.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-arguments", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(arguments[0]); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-document-alias", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const target = document;\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-unknown-data", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(getText()); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-rest-parameter", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(...text: string[]): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-result-type", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): object; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-extra-parameter", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string, index: number): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-duplicate-signature", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; onPick?: (text: string) => void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-unguarded-optional", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { props.onPick(props.text); };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-string-index", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex="0" onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-negative-index", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={-1} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-mapped-index", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index} tabIndex={0}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-mapped-input", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}><input defaultValue={part}/></b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-dangerous", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} dangerouslySetInnerHTML={value} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-plain-ancestor", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+  it("legacy-mapped-focusable-leaf", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index} tabIndex={0}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-stateful-fragment-input", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}><input defaultValue={part} /></b> : part);\n    }\n    return props.text;\n  };\n  return <div onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-editable-ancestor", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div contentEditable onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-false-editable-ancestor", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div contentEditable={false} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+  it("legacy-ref-ancestor", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div ref={node => { void node; }} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-spread-ancestor", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div {...unknownAttributes} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-opaque-parent", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div onClick={act}><UnknownShell>{renderText()}</UnknownShell></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("legacy-protocol-mutation", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nString.prototype.split = customSplit;\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
+describe("closed stable focus data actions", () => {
+  it("focus-import-alias", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nimport publish from "authored-publisher";\nimport { announce } from "authored-announcer";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const alias = publish;\n  const act = () => { if (props.onPick) { props.onPick(props.text); } else { alias(props.text); announce.success(`Selected ${props.text}`, { placement: "footer", metadata: [true, null, 7, { label: props.text }] }); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-import-property-mutation", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nimport publish from "authored-publisher";\nimport { announce } from "authored-announcer";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  announce.success = observer;\n  const act = () => { if (props.onPick) { props.onPick(props.text); } else { publish(props.text); announce.success(`Selected ${props.text}`, { placement: "footer", metadata: [true, null, 7, { label: props.text }] }); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-prototype-record", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nimport publish from "authored-publisher";\nimport { announce } from "authored-announcer";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } else { publish(props.text); announce.success(`Selected ${props.text}`, { constructor: "footer", metadata: [true, null, 7, { label: props.text }] }); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-ref-data", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nimport publish from "authored-publisher";\nimport { announce } from "authored-announcer";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } else { publish(ref.current); announce.success(`Selected ${props.text}`, { placement: "footer", metadata: [true, null, 7, { label: props.text }] }); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-import-return-value", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nimport publish from "authored-publisher";\nimport { announce } from "authored-announcer";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } else { const saved = publish(props.text); consume(saved); announce.success(`Selected ${props.text}`, { placement: "footer", metadata: [true, null, 7, { label: props.text }] }); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+  it("focus-import-returned-result", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      'import React from "react";\nimport publish from "authored-publisher";\nimport { announce } from "authored-announcer";\ninterface DisplayProps { text: string; pattern?: RegExp | null; onPick?(text: string): void; }\nexport function Display(props: DisplayProps) {\n  const act = () => { if (props.onPick) { props.onPick(props.text); } else { return publish(props.text); announce.success(`Selected ${props.text}`, { placement: "footer", metadata: [true, null, 7, { label: props.text }] }); } };\n  const renderText = () => {\n    const { pattern } = props;\n    if (pattern) {\n      return props.text.split(pattern).map((part, index) => part.match(pattern) ? <b key={index}>{part}</b> : part);\n    }\n    return props.text;\n  };\n  return <div tabIndex={0} onClick={act}><span>{renderText()}</span></div>;\n}\n',
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
+describe("no-array-index-as-key with fixed private array slots", () => {
+  const imports = 'import { Card, north, south } from "./cards.js";';
+  const items = "const items = [north, south, north];";
+  const render = `
+    export const Shelf = () => (
+      <Frame>
+        {items.map((item, index) => <div key={index}><Card value={item} /></div>)}
+      </Frame>
+    );
+  `;
+
+  it.each([items, 'const items = ["north", "south", "north"];'])(
+    "accepts fixed slots rendered directly from their values",
+    (declaration) => {
+      const result = runRule(noArrayIndexAsKey, [imports, declaration, render].join("\n"));
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "indexed data outside the array",
+      items,
+      render.replace("value={item}", "value={rows[index]}"),
+    ],
+    [
+      "a callback that receives the array",
+      items,
+      render.replace("(item, index)", "(item, index, all)"),
+    ],
+    ["a mutable slot", items + " items[0] = south;", render],
+    ["a second reference", items + " const active = items; active.reverse();", render],
+    ["a separate named export", items + " export { items };", render],
+    ["an exported declaration", "export " + items, render],
+    ["an overridden map method", items + " items.map = custom;", render],
+    ["a modified Array prototype", "Array.prototype.map = custom; " + items, render],
+    [
+      "a modified Array prototype through reflection",
+      "Object.getPrototypeOf([]).map = custom; " + items,
+      render,
+    ],
+    ["an originally unknown number of slots", "const items = [north, ...more];", render],
+    ["a separate sibling list", items, render.replace("</Frame>", "{otherRows}</Frame>")],
+    ["an array that escapes through eval", items + ' eval("items.reverse()");', render],
+  ])("retains the warning with %s", (_label, declaration, renderCode) => {
+    const result = runRule(noArrayIndexAsKey, [imports, declaration, renderCode].join("\n"));
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
+describe("generated numeric options", () => {
+  it.each(["limits.seats", "limits['seats']", "limits.seats + 1"])(
+    "accepts a count with a fixed numeric identity: %s",
+    (count) => {
+      for (const quantity of ["index", "index + 1"]) {
+        const result = runRule(
+          noArrayIndexAsKey,
+          `const Seats = ({ limits }) => Array.from({ length: ${count} }, (_, index) => <option key={${quantity}} value={${quantity}}>{${quantity}}</option>);`,
+        );
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toEqual([]);
+      }
+    },
+  );
+
+  it("accepts an explicit return of a numeric option", () => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      `Array.from({ length: limits.seats }, (_, index) => {
+        return <option key={index + 1} value={index + 1}> {index + 1} </option>;
+      });`,
+    );
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    `<option key={index + 1} value={records[index].id}>{index + 1}</option>`,
+    `<option key={index + 1} value={index + 1}>{records[index].label}</option>`,
+    `<option key={index + 1} value={index + 1} ref={bindOption}>{index + 1}</option>`,
+    `<option key={index + 1} value={index + 1} {...attributes}>{index + 1}</option>`,
+    `<option key={index + 1} value={index + 1} onClick={() => select(records[index])}>{index + 1}</option>`,
+    `<option key={index + 1} value={index + 2}>{index + 1}</option>`,
+    `<option key={index + 1} value={index + 1}>{index + offset}</option>`,
+    `<option key={index + 1} value={index + 1}>{index + 1}<Row record={records[index]}/></option>`,
+    `<Option key={index + 1} value={index + 1}>{index + 1}</Option>`,
+    `<input key={index + 1} defaultValue={records[index].label}/>`,
+  ])("keeps data, side effects and unknown identities checked: %s", (element) => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      `Array.from({ length: limits.seats }, (_, index) => ${element});`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    "{ length: limits.seats, 0: record }",
+    "{ length: limits.seats, ...records }",
+    "{ length: limits.seats, [Symbol.iterator]: iterate }",
+    "{ get length() { return limits.seats; } }",
+    "{ [property]: limits.seats }",
+  ])("does not extend the exemption to other array-like objects: %s", (source) => {
+    const result = runRule(
+      noArrayIndexAsKey,
+      `Array.from(${source}, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>);`,
+    );
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    `const Seats = ({ Array, limits }) => Array.from({ length: limits.seats }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>);`,
+    `Array.from({ length: limits.seats }, (_, index) => { index = selectRecord(index); return <option key={index + 1} value={index + 1}>{index + 1}</option>; });`,
+    `records.map((record, index) => <option key={index + 1} value={record.id}>{record.label}</option>);`,
+  ])("retains warnings outside a native count-only factory: %s", (source) => {
+    expect(runRule(noArrayIndexAsKey, source).diagnostics).toHaveLength(1);
+  });
+});
+
+describe("no-array-index-as-key with direct page links", () => {
+  const source = `
+    import { useMemo } from "react";
+    export const Picker = function Picker({ chosen, available, batchSize, pick, entries }) {
+      const end = useMemo(() => Math.floor((available - 1) / batchSize) + 1, [available, batchSize]);
+
+      const link = (idx) => {
+        if (idx < 1 || idx > end) return;
+        return (
+          <li key={idx} onClick={() => select(idx)}>
+            <a className="option">{idx}</a>
+          </li>
+        );
+      };
+
+      if (chosen > end) {
+        chosen = end;
+        pick(chosen);
+      }
+
+      function select(value) {
+        pick(value, batchSize);
+      }
+
+      return (
+        <nav>
+          <ul>{link(chosen - 1)}{link(chosen)}{link(chosen + 1)}</ul>
+        </nav>
+      );
+    };
+  `;
+
+  it("accepts a displayed and dispatched page as the key", () => {
+    const result = runRule(noArrayIndexAsKey, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    [
+      "an actual iterator position",
+      source.replace(
+        "{link(chosen - 1)}{link(chosen)}{link(chosen + 1)}",
+        "{entries.map((entry, idx) => link(idx))}",
+      ),
+    ],
+    [
+      "an external data lookup in the label",
+      source.replace(">{idx}</a>", ">{entries[idx].label}</a>"),
+    ],
+    ["a label that shows a different value", source.replace(">{idx}</a>", ">{chosen}</a>")],
+    [
+      "a separate use of the render helper",
+      source.replace(
+        "      return (\n        <nav>",
+        "      pass(link);\n      return (\n        <nav>",
+      ),
+    ],
+    [
+      "a clamp to an array position",
+      source.replace(
+        "Math.floor((available - 1) / batchSize) + 1",
+        "entries.findIndex((entry) => entry.active)",
+      ),
+    ],
+    [
+      "a reassignment outside the clamp",
+      source.replace(
+        "        chosen = end;",
+        "        chosen = entries.findIndex((entry) => entry.active);",
+      ),
+    ],
+    [
+      "a lookup inside the dispatch",
+      source.replace("pick(value, batchSize);", "pick(value, entries[value]);"),
+    ],
+    ["a transformed selection", source.replace("select(idx)", "select(idx + 1)")],
+    ["a duplicate displacement", source.replace("{link(chosen + 1)}", "{link(chosen - 1)}")],
+    [
+      "a component that may hold row state",
+      source.replace('<a className="option">{idx}</a>', "<StatefulChoice value={idx} />"),
+    ],
+  ])("retains the warning with %s", (_label, code) => {
+    const result = runRule(noArrayIndexAsKey, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
+describe("placeholder bindings with shadowed writes", () => {
+  it.each([
+    {
+      name: "shadow-push",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 0,
+    },
+    {
+      name: "shadow-write",
+      code: "function Other(){let slots=[];slots=['data']} function App(){const slots=Array.from({length:3});return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 0,
+    },
+    {
+      name: "shadow-update",
+      code: "function Other(){let slots=0;slots++} function App(){const slots=Array.from({length:3});return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 0,
+    },
+    {
+      name: "shadow-parameter",
+      code: "function Other(slots){slots.push('data')} function App(){const slots=Array.from({length:3});return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 0,
+    },
+    {
+      name: "own-push",
+      code: "function App(){const slots=Array.from({length:3});slots.push('data');return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "own-write",
+      code: "function App(){let slots=Array.from({length:3});slots=['data'];return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "closure-push",
+      code: "function App(){const slots=Array.from({length:3});function mutate(){slots.push('data')} mutate();return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "distinct-bindings",
+      code: "function First(){const slots=Array.from({length:3});slots.push('data');return slots.map((_,index)=><Widget key={index} value={_}/>)} function Second(){const slots=Array.from({length:3});return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadow-with-escaped-receiver",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});publish(slots);return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadow-with-computed-mutation",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});slots['push']('data');return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadow-with-member-write",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});slots[0]='data';return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadow-with-default-parameter",
+      code: "function Other(){const slots=[];slots.push('data')} function App({slots=Array.from({length:3})}){return slots.map((_,index)=><Widget key={index} value={_}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadow-with-real-array-from",
+      code: "function Other(){const slots=[];slots.push('data')} function App({items}){const slots=Array.from(items);return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadow-with-array-from-mapper",
+      code: "function Other(){const slots=[];slots.push('data')} function App({items}){const slots=Array.from({length:3},(_,i)=>items[i]);return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "shadowed-array-provider",
+      code: "function Other(){const slots=[];slots.push('data')} function App({Array}){const slots=Array.from({length:3});return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "computed-array-method",
+      code: "function Other(){const slots=[];slots.push('data')} function App({from}){const slots=Array[from]({length:3});return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "optional-array-call",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from?.({length:3});return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "alias-mutation",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});const alias=slots;alias.push('data');return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "exported-array",
+      code: "function Other(){const slots=[];slots.push('data')} export const slots=Array.from({length:3}); function App(){return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "direct-eval",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});eval(\"slots.reverse()\");return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "map-third-parameter",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});slots.map((item,index,collection)=>collection.push('data'));return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "map-external-callback",
+      code: "function Other(){const slots=[];slots.push('data')} function App({callback}){const slots=Array.from({length:3});slots.map(callback);return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "map-arguments-escape",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});slots.map(function(item,index){arguments[2].push('data')});return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+    {
+      name: "map-rest-parameter",
+      code: "function Other(){const slots=[];slots.push('data')} function App(){const slots=Array.from({length:3});slots.map((...values)=>values[2].push('data'));return slots.map((item,index)=><Widget key={index} value={item}/>);}",
+      expected: 1,
+    },
+  ])("$name", ({ code, expected }) => {
+    const result = runRule(noArrayIndexAsKey, code);
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(expected);
   });

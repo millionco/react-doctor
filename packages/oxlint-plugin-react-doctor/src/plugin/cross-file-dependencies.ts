@@ -1,8 +1,59 @@
+import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
+import { lstatSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
+import { collectDisabledTerminalGuardDependencies } from "./rules/react-builtins/exhaustive-deps-disabled-terminal-state.js";
+import {
+  hasConfiguredReactImportOverride,
+  mayUseClosedLocalWatchCleanup,
+  mayUseClosedSetCleanup,
+} from "./utils/has-configured-react-import-override.js";
+import { getSelectedReactJsxConfiguration } from "./utils/resolve-tsconfig-alias.js";
+import {
+  hasAlternateReactHookProvider,
+  hasStockInstalledReactJsxRuntime,
+} from "./utils/has-alternate-installed-react-provider.js";
+import {
+  hasNamedReactCallbackRefImports,
+  mayUseReactStateProvider,
+} from "./utils/react-state-provider-snapshot.js";
+import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
+import { isImportedHttpMiddlewareAdapter } from "./rules/react-builtins/utils/is-imported-http-middleware-adapter.js";
+import { hasNativeIframeReadinessConsumption } from "./rules/state-and-effects/utils/has-native-iframe-readiness-consumption.js";
+import { isImportedSupabaseServerClientFactory } from "./utils/is-imported-supabase-server-client-factory.js";
+import { analyzeControlFlow } from "./semantic/control-flow-graph.js";
+import { isPropTypesObjectValidatorReference } from "./utils/is-prop-types-object-validator-reference.js";
+import { isRejectableOidcUserManagerCall } from "./utils/is-rejectable-oidc-user-manager-call.js";
+import { findNextPagesDefaultComponent } from "./utils/find-next-pages-default-component.js";
+import { hasSupportedTwilioVideoSnapshotApi } from "./rules/state-and-effects/utils/has-supported-twilio-video-snapshot-api.js";
+import { isSlateCurrentFocusProvider } from "./rules/state-and-effects/utils/is-slate-current-focus-provider.js";
+import { collectTanstackFormRenderFunctions } from "./utils/collect-tanstack-form-render-functions.js";
+import { isInheritedStringTokenReceiver } from "./utils/is-inherited-string-token-receiver.js";
+import { isTypedReduxStoreFactoryInitialization } from "./rules/state-and-effects/utils/is-typed-redux-store-factory-initialization.js";
+import { resolveReactRefSymbol } from "./utils/react-ref-origin.js";
+import { hasOrdinaryReactResolution } from "./utils/has-ordinary-react-resolution.js";
+import { hasOrdinaryViteReactProvider } from "./rules/state-and-effects/utils/has-ordinary-vite-react-provider.js";
+import { getContextTimeoutCallback } from "./utils/get-context-timeout-callback.js";
+import { getFreshCallbackCoveredBindings } from "./rules/react-builtins/exhaustive-deps-fresh-callback-coverage.js";
+import { collectNativeEventWriterHostDependencies } from "./rules/state-and-effects/utils/is-native-event-writer-host.js";
 import { resolveImportedApiReference } from "./utils/resolve-imported-api-reference.js";
-import { readNearestPackageManifest } from "./utils/read-nearest-package-manifest.js";
+import {
+  getServiceHookFieldName,
+  resolveServiceHookInvocation,
+} from "./rules/react-builtins/utils/service-hook-field.js";
+import {
+  findNearestPackageDirectory,
+  readNearestPackageManifest,
+  readPackageManifest,
+} from "./utils/read-nearest-package-manifest.js";
+import { isReactHookCall } from "./utils/is-react-hook-call.js";
+import { EFFECT_HOOK_NAMES } from "./constants/react.js";
+import { getContextDisposalFactoryCall } from "./utils/get-context-disposal-factory-call.js";
+import { getEffectCallback } from "./utils/get-effect-callback.js";
+import { resolveDirectLexicalImport } from "./utils/resolve-direct-lexical-import.js";
 import { resolvePackageVersion } from "./utils/resolve-package-version.js";
 import type { StaticImport } from "oxc-parser";
-import { analyzeScopes } from "./semantic/scope-analysis.js";
+import { analyzeScopes, type ScopeAnalysis } from "./semantic/scope-analysis.js";
 import { awaitedStatementsMayShareWork } from "./utils/awaited-statements-may-share-work.js";
 import {
   INTERNAL_PAGE_PATH_PATTERN,
@@ -14,37 +65,76 @@ import {
   DAYJS_STATE_UPDATER_DEPENDENCY_FOLLOW_DEPTH,
 } from "./constants/thresholds.js";
 import { INK_RULE_IDS } from "./constants/ink.js";
+import { STENCIL_CORE_PACKAGE } from "./constants/stencil.js";
 import { REACT_ROUTER_RULE_IDS } from "./constants/react-router.js";
-import { classifyPackagePlatform } from "./utils/classify-package-platform.js";
+import {
+  hasAutomaticTypeScriptJsxPragma,
+  resolveDirectTypeScriptJsxRoot,
+} from "./utils/resolve-direct-typescript-jsx.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
-import { collectCrossFileProbes } from "./utils/cross-file-probe-recorder.js";
+import {
+  captureCrossFileProbes,
+  recordExistenceProbe,
+  recordRealpathProbe,
+} from "./utils/cross-file-probe-recorder.js";
+import {
+  hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
+  mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
+} from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
+import { hasPotentialMountPropReset } from "./rules/state-and-effects/find-negated-effect-prop.js";
 import { attachParentReferences } from "./utils/attach-parent-references.js";
+import {
+  hasConfiguredJsxRuntime,
+  mayNeedJsxRuntimeConfiguration,
+} from "./utils/has-configured-jsx-runtime.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
+import { getClosedJsonSnapshotLeaf } from "./utils/get-closed-json-snapshot-leaf.js";
 import { getRuntimeStaticDependencySource } from "./utils/get-runtime-static-dependency-source.js";
 import { getStaticPropertyName } from "./utils/get-static-property-name.js";
 import { isBarrelIndexModule } from "./utils/is-barrel-index-module.js";
+import { isCommonJsStringUtilityCall } from "./utils/is-common-js-string-utility-call.js";
+import { isAwaitingImportedHostYield } from "./utils/is-awaiting-imported-host-yield.js";
 import { isLegacyArchReactNativeFile } from "./utils/is-legacy-arch-react-native-file.js";
 import { isFunctionLike } from "./utils/is-function-like.js";
 import { resolveInkVersion } from "./utils/resolve-ink-version.js";
 import { isNodeOfType } from "./utils/is-node-of-type.js";
 import { isReactApiCall } from "./utils/is-react-api-call.js";
+import { isReactHookName } from "./utils/is-react-hook-name.js";
+import { mayReadNativeMeasurementGraph } from "./utils/may-read-native-measurement-graph.js";
+import { hasStockBatchedReactDomClient } from "./utils/has-alternate-installed-react-provider.js";
+import { collectJsxRuntimeImports } from "./utils/collect-jsx-runtime-imports.js";
+import { hasPreactJsxConfig } from "./utils/preact-jsx-config.js";
 import { normalizeFilename } from "./utils/normalize-filename.js";
 import { parseCrossFileSource, parseSourceFile } from "./utils/parse-source-file.js";
 import { resolveBarrelExportFilePath } from "./utils/resolve-barrel-export-file-path.js";
 import { resolveCrossFileExport } from "./utils/resolve-cross-file-export.js";
 import {
   resolveCrossFileFunctionExport,
+  resolveCrossFileFunctionExportWithFilePath,
   resolveCrossFileValueExportWithFilePath,
 } from "./utils/resolve-cross-file-function-export.js";
 import type { ResolvedCrossFileValueExport } from "./utils/resolve-cross-file-function-export.js";
-import { resolveRelativeImportPath } from "./utils/resolve-relative-import-path.js";
-import { resolveModulePath } from "./utils/resolve-module-path.js";
+import {
+  resolveRelativeImportPath,
+  resolveUnambiguousViteImportPath,
+  resolveUniqueRelativeFileImportPath,
+} from "./utils/resolve-relative-import-path.js";
+import { resolveTsconfigAliasPath } from "./utils/resolve-tsconfig-alias.js";
+import { resolveModulePath, resolveUniqueDirectModulePath } from "./utils/resolve-module-path.js";
 import { stripParenExpression } from "./utils/strip-paren-expression.js";
 import { walkAst } from "./utils/walk-ast.js";
+import { findDeferredBooleanMemoGuard } from "./rules/react-builtins/exhaustive-deps-deferred-boolean-projection.js";
+import { getImportedWindowListenerReceiverKey } from "./rules/state-and-effects/utils/get-imported-window-listener-receiver-key.js";
 import { isCreateRefResultWriteOnly } from "./rules/react-builtins/is-create-ref-result-write-only.js";
+import {
+  hasCanonicalLodashDebounceProvider,
+  LODASH_DEBOUNCE_SUBPATH,
+} from "./rules/react-builtins/exhaustive-deps-debounce-provider.js";
 
 /**
  * Per-rule cross-file dependency collectors — the foundation of the sidecar
@@ -92,9 +182,10 @@ interface CrossFileDependencyCollectorInput {
   readonly staticImports: ReadonlyArray<StaticImport>;
   /** Lazily materialized program (no parent references attached). */
   readonly getProgram: () => EsTreeNode;
+  readonly markUncacheable: () => void;
 }
 
-type CrossFileDependencyCollector = (input: CrossFileDependencyCollectorInput) => void;
+type CrossFileDependencyCollector = (input: CrossFileDependencyCollectorInput) => void | false;
 
 interface ImportEntryName {
   readonly source: string;
@@ -147,7 +238,7 @@ const collectNoBarrelImportDependencies: CrossFileDependencyCollector = ({
 
     if (!didProbePackagePlatform) {
       didProbePackagePlatform = true;
-      classifyPackagePlatform(absoluteFilePath);
+      collectNearestManifestDependencies({ absoluteFilePath });
     }
     for (const entry of runtimeEntries) {
       const importedName = entry.importName.kind === "Default" ? "default" : entry.importName.name;
@@ -156,18 +247,27 @@ const collectNoBarrelImportDependencies: CrossFileDependencyCollector = ({
   }
 };
 
-// nextjs-missing-metadata reads other files only through the ancestor
-// `layout.*` walk (`hasAncestorMetadataLayout`), and only for page files.
+// Framework gates can depend on where the package directory resolves.
+const collectNearestManifestDependencies = ({
+  absoluteFilePath,
+}: Pick<CrossFileDependencyCollectorInput, "absoluteFilePath">): void => {
+  const packageDirectory = findNearestPackageDirectory(absoluteFilePath);
+  if (packageDirectory === null) return;
+  recordExistenceProbe(packageDirectory);
+  recordRealpathProbe(packageDirectory);
+  readPackageManifest(packageDirectory);
+};
+
+// nextjs-missing-metadata probes the package gate and ancestor layouts for page files.
 // The rule's in-file early-outs ("use client", an own metadata export) are
 // deliberately NOT mirrored — always walking is the cheap superset (page
 // files are few), at the cost of a spurious re-lint when a layout changes
 // above a page that carries its own metadata.
-const collectNextjsMissingMetadataDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-}) => {
-  if (!PAGE_FILE_PATTERN.test(absoluteFilePath)) return;
-  if (INTERNAL_PAGE_PATH_PATTERN.test(absoluteFilePath)) return;
-  hasAncestorMetadataLayout(absoluteFilePath);
+const collectNextjsMissingMetadataDependencies: CrossFileDependencyCollector = (input) => {
+  if (!PAGE_FILE_PATTERN.test(input.absoluteFilePath)) return;
+  if (INTERNAL_PAGE_PATH_PATTERN.test(input.absoluteFilePath)) return;
+  collectNearestManifestDependencies(input);
+  hasAncestorMetadataLayout(input.absoluteFilePath);
 };
 
 // nextjs-no-use-search-params-without-suspense, for page/layout files, first
@@ -177,14 +277,12 @@ const collectNextjsMissingMetadataDependencies: CrossFileDependencyCollector = (
 // tracing EVERY import entry (the rule's `collectImportedComponents` does not
 // filter type-only specifiers, so neither does this) is the superset of the
 // rendered-and-unwrapped subset the rule follows.
-const collectNextjsSearchParamsDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  staticImports,
-}) => {
-  if (!PAGE_OR_LAYOUT_FILE_PATTERN.test(absoluteFilePath)) return;
-  if (hasAncestorSuspenseLayout(absoluteFilePath)) return;
-  for (const entry of flattenImportEntries(staticImports)) {
-    resolveCrossFileFunctionExport(absoluteFilePath, entry.source, entry.exportedName);
+const collectNextjsSearchParamsDependencies: CrossFileDependencyCollector = (input) => {
+  if (!PAGE_OR_LAYOUT_FILE_PATTERN.test(input.absoluteFilePath)) return;
+  collectNearestManifestDependencies(input);
+  if (hasAncestorSuspenseLayout(input.absoluteFilePath)) return;
+  for (const entry of flattenImportEntries(input.staticImports)) {
+    resolveCrossFileFunctionExport(input.absoluteFilePath, entry.source, entry.exportedName);
   }
 };
 
@@ -198,19 +296,274 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
   }
 };
 
-const collectImportedHookDependencies: CrossFileDependencyCollector = ({
+const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectValueHelperDependencies(input);
+  const usesReactEffect = flattenImportEntries(input.staticImports).some(
+    ({ source, exportedName }) => source === "react" && exportedName === "useEffect",
+  );
+  if (usesReactEffect) hasOrdinaryViteReactProvider(input.absoluteFilePath);
+  if (
+    mayUseConciseObserverCleanup(input.sourceText) &&
+    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react")
+  ) {
+    hasConfiguredReactJsxOverride(input.absoluteFilePath);
+  }
+  if (
+    mayUseClosedSetCleanup(input.sourceText) &&
+    flattenImportEntries(input.staticImports).some(({ source }) => source === "react")
+  ) {
+    hasAlternateReactHookProvider(input.absoluteFilePath);
+  }
+  if (
+    mayUseReactStateProvider(input.sourceText) &&
+    hasNamedReactCallbackRefImports(input.staticImports)
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    getSelectedReactJsxConfiguration(input.absoluteFilePath);
+    hasConfiguredJsxRuntime(input.absoluteFilePath);
+    hasStockInstalledReactJsxRuntime(input.absoluteFilePath);
+  }
+  if (
+    !input.staticImports.some((entry) => entry.moduleRequest.value.startsWith(".")) ||
+    (!(input.sourceText.includes("for") && input.sourceText.includes("of")) &&
+      !input.sourceText.includes("\\u"))
+  )
+    return;
+  const program = input.getProgram();
+  attachParentReferences(program);
+  const context = { scopes: analyzeScopes(program), filename: input.absoluteFilePath };
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "ForOfStatement"))
+      isPrivateImportedPrimitiveIterable(stripParenExpression(node.right), context);
+  });
+};
+
+const collectImportedHostYieldDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  staticImports,
+  getProgram,
+}) => {
+  if (!staticImports.some(({ moduleRequest }) => moduleRequest.value.startsWith("."))) return;
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (awaitNode) => {
+    if (!isNodeOfType(awaitNode, "AwaitExpression")) return;
+    isAwaitingImportedHostYield({ awaitNode, filename: absoluteFilePath, scopes });
+  });
+};
+
+// All named Hook imports cover the selected listener subset; resolving React
+// from each provider also captures that provider's own config and remap probes.
+const collectImportedMemoizedHandlerDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  staticImports,
+}) => {
+  for (const entry of flattenImportEntries(staticImports)) {
+    if (!isReactHookName(entry.exportedName)) continue;
+    const provider = resolveCrossFileFunctionExportWithFilePath(
+      absoluteFilePath,
+      entry.source,
+      entry.exportedName,
+    );
+    if (provider) resolveModulePath(provider.filePath, "react");
+  }
+};
+
+const collectImportedInputProviderDependencies: CrossFileDependencyCollector = (input) => {
+  const staticImports = input.staticImports.filter(
+    ({ moduleRequest }) =>
+      moduleRequest.value.startsWith("./") || moduleRequest.value.startsWith("../"),
+  );
+  if (staticImports.length === 0) return;
+  collectImportedJsxComponentDependencies({
+    absoluteFilePath: input.absoluteFilePath,
+    staticImports,
+    program: input.getProgram(),
+    resolveComponent: (filename, source, exportedName) => {
+      if (exportedName === "default") return;
+      const resolved = resolveUniqueRelativeFileImportPath(filename, source, true);
+      if (resolved) parseSourceFile(resolved);
+    },
+  });
+};
+
+const collectEffectInputProviderDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectValueHelperDependencies(input);
+  collectImportedInputProviderDependencies(input);
+};
+
+const collectDerivedStateEffectDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectInputProviderDependencies(input);
+  collectNativeEventWriterHostDependencies(input.getProgram(), input.absoluteFilePath);
+};
+
+const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) => {
+  collectDerivedStateEffectDependencies(input);
+  if (flattenImportEntries(input.staticImports).some((entry) => entry.source === "twilio-video")) {
+    hasSupportedTwilioVideoSnapshotApi(input.absoluteFilePath);
+  }
+};
+
+const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = (input) => {
+  if (
+    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react-dom/client")
+  ) {
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+    hasConfiguredReactImportOverride(input.absoluteFilePath, "react-dom/client");
+  }
+};
+
+const collectSlateCurrentFocusDependencies: CrossFileDependencyCollector = (input) => {
+  collectEffectValueHelperDependencies(input);
+  const program = input.getProgram();
+  let scopes: ScopeAnalysis | undefined;
+  walkAst(program, (node) => {
+    if (!isNodeOfType(node, "CallExpression") || node.optional) return;
+    const member = node.callee;
+    if (
+      !isNodeOfType(member, "MemberExpression") ||
+      member.computed ||
+      member.optional ||
+      !isNodeOfType(member.object, "Identifier") ||
+      !isNodeOfType(member.property, "Identifier") ||
+      member.property.name !== "isFocused"
+    )
+      return;
+    if (!scopes) {
+      attachParentReferences(program);
+      scopes = analyzeScopes(program);
+    }
+    isSlateCurrentFocusProvider({ filename: input.absoluteFilePath, scopes }, member.object);
+  });
+};
+
+const collectInheritedStringTokenDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   getProgram,
 }) => {
   const program = getProgram();
   attachParentReferences(program);
   const scopes = analyzeScopes(program);
+  let dependsOnProjectGraph = false;
   walkAst(program, (node) => {
+    if (dependsOnProjectGraph) return false;
     if (!isNodeOfType(node, "CallExpression")) return;
+    if (getClosedJsonSnapshotLeaf({ iteratorCall: node, scopes, hasAntdComponentRole: true })) {
+      dependsOnProjectGraph = true;
+      return false;
+    }
+    const method = stripParenExpression(node.callee);
+    const callback = node.arguments[0];
+    if (
+      isNodeOfType(method, "MemberExpression") &&
+      getStaticPropertyName(method) === "map" &&
+      isNodeOfType(callback, "ArrowFunctionExpression") &&
+      callback.params.length === 2 &&
+      isNodeOfType(stripParenExpression(callback.body), "ConditionalExpression")
+    ) {
+      const split = stripParenExpression(method.object);
+      if (
+        isNodeOfType(split, "CallExpression") &&
+        isNodeOfType(split.callee, "MemberExpression") &&
+        getStaticPropertyName(split.callee) === "split" &&
+        isNodeOfType(split.arguments[0], "Identifier")
+      ) {
+        dependsOnProjectGraph = true;
+        return false;
+      }
+    }
+    isInheritedStringTokenReceiver(node, absoluteFilePath, scopes);
+  });
+  if (dependsOnProjectGraph) return false;
+};
+
+const collectNativeIframeReadinessDependencies: CrossFileDependencyCollector = (input) => {
+  collectSlateCurrentFocusDependencies(input);
+  const program = input.getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "CallExpression"))
+      hasNativeIframeReadinessConsumption(node, {
+        filename: input.absoluteFilePath,
+        scopes,
+        sourceText: input.sourceText,
+      });
+  });
+};
+
+const collectPropChangeStateDependencies: CrossFileDependencyCollector = (input) => {
+  const program = input.getProgram();
+  const probedSources = new Set<string>();
+  let scopes: ScopeAnalysis | undefined;
+  walkAst(program, (node) => {
+    if (
+      !isNodeOfType(node, "VariableDeclarator") ||
+      !isNodeOfType(node.id, "ObjectPattern") ||
+      !isNodeOfType(node.init, "CallExpression") ||
+      !isNodeOfType(node.init.callee, "Identifier") ||
+      !isReactHookName(node.init.callee.name)
+    )
+      return;
+    if (!scopes) {
+      attachParentReferences(program);
+      scopes = analyzeScopes(program);
+    }
+    const imported = resolveImportedApiReference(node.init.callee, scopes);
+    if (
+      !imported?.importedName ||
+      (!imported.source.startsWith("./") && !imported.source.startsWith("../")) ||
+      probedSources.has(imported.source)
+    )
+      return;
+    probedSources.add(imported.source);
+    resolveUnambiguousViteImportPath(input.absoluteFilePath, imported.source);
+  });
+};
+
+const collectImportedHookDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  getProgram,
+  markUncacheable,
+}) => {
+  if (normalizeFilename(absoluteFilePath).endsWith("/browser.api.js")) {
+    readNearestPackageManifest(absoluteFilePath);
+  }
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  findNextPagesDefaultComponent({ program, filename: absoluteFilePath, getScopes: () => scopes });
+  collectTanstackFormRenderFunctions(program, scopes, absoluteFilePath);
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "ArrowFunctionExpression")) {
+      getServiceHookFieldName(node, scopes, absoluteFilePath);
+    }
+    if (!isNodeOfType(node, "CallExpression")) return;
+    if (isNodeOfType(node.callee, "Identifier") && /^use[A-Z0-9]/.test(node.callee.name)) {
+      const enclosing = findEnclosingFunction(node);
+      if (enclosing)
+        isImportedHttpMiddlewareAdapter(node, enclosing, { filename: absoluteFilePath, scopes });
+    }
+
+    isImportedSupabaseServerClientFactory(node, { filename: absoluteFilePath, scopes });
+    isCommonJsStringUtilityCall(absoluteFilePath, node, scopes, markUncacheable);
+    resolveServiceHookInvocation(node, absoluteFilePath, scopes);
     const imported = resolveImportedApiReference(node.callee, scopes);
     if (!imported?.importedName || !imported.source.startsWith(".")) return;
     resolveCrossFileFunctionExport(absoluteFilePath, imported.source, imported.importedName);
   });
+};
+
+const collectFrozenLiteralDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  staticImports,
+}) => {
+  for (const entry of flattenImportEntries(staticImports)) {
+    if (!entry.source.startsWith(".")) continue;
+    const providerPath = resolveRelativeImportPath(absoluteFilePath, entry.source);
+    if (providerPath) parseSourceFile(providerPath);
+  }
 };
 
 const collectImportedValueDependencies: CrossFileDependencyCollector = ({
@@ -259,17 +612,63 @@ const collectRuntimeStaticDependencyGraph = (
 // The Day.js mutability proof can follow a full factory-wrapper chain, then a
 // fresh full configuration chain from every wrapper it reaches.
 const collectStateUpdaterDependencies: CrossFileDependencyCollector = (input) => {
-  collectImportedValueDependencies(input);
   const program = input.getProgram();
   let mayUseDayjsImmutableMethod = false;
+  let mayUseStateUpdater = false;
+  let scopes: ScopeAnalysis | undefined;
   walkAst(program, (node) => {
-    if (mayUseDayjsImmutableMethod) return false;
-    if (!isNodeOfType(node, "CallExpression")) return;
+    if (mayUseDayjsImmutableMethod && mayUseStateUpdater) return false;
+    if (
+      !mayUseStateUpdater &&
+      isNodeOfType(node, "VariableDeclarator") &&
+      isNodeOfType(node.id, "ArrayPattern") &&
+      isNodeOfType(node.init, "CallExpression")
+    ) {
+      if (!scopes) {
+        attachParentReferences(program);
+        scopes = analyzeScopes(program);
+      }
+      mayUseStateUpdater = isReactApiCall(node.init, "useState", scopes, {
+        resolveNamedAliases: true,
+      });
+    }
+    if (mayUseDayjsImmutableMethod || !isNodeOfType(node, "CallExpression")) return;
     const callee = stripParenExpression(node.callee);
     if (!isNodeOfType(callee, "MemberExpression")) return;
     const methodName = getStaticPropertyName(callee);
     mayUseDayjsImmutableMethod = methodName === "add" || methodName === "set";
   });
+  if (mayUseStateUpdater) {
+    resolveTsconfigAliasPath(input.absoluteFilePath, "react");
+    const entries = flattenImportEntries(input.staticImports);
+    if (
+      entries.some((entry) => entry.source === "react" && entry.exportedName === "useState") &&
+      entries.some(
+        (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
+      )
+    ) {
+      hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+      hasStockBatchedReactDomClient(input.absoluteFilePath);
+    }
+    for (const entry of entries) {
+      const resolved = resolveCrossFileValueExportWithFilePath(
+        input.absoluteFilePath,
+        entry.source,
+        entry.exportedName,
+      );
+      if (
+        resolved &&
+        entry.source.startsWith(".") &&
+        isFunctionLike(resolved.exportedNode) &&
+        resolveUniqueRelativeFileImportPath(input.absoluteFilePath, entry.source, true) ===
+          resolved.filePath
+      ) {
+        resolveTsconfigAliasPath(resolved.filePath, "react");
+      }
+    }
+  } else {
+    collectImportedValueDependencies(input);
+  }
   if (!mayUseDayjsImmutableMethod) return;
   collectRuntimeStaticDependencyGraph(program, input.absoluteFilePath, new Map(), 0);
 };
@@ -281,6 +680,14 @@ const collectBrowserGuardDependencies: CrossFileDependencyCollector = ({
   for (const entry of flattenImportEntries(staticImports)) {
     resolveCrossFileExport(absoluteFilePath, entry.source, entry.exportedName);
   }
+};
+
+const collectNoAdjustStateDependencies: CrossFileDependencyCollector = (input) => {
+  // Native attachment checks depend on path identity as well as file existence and content.
+  // The sidecar fingerprint cannot express path identity. Re-lint potential users on every scan.
+  if (mayReadNativeMeasurementGraph(input.getProgram())) return false;
+  collectEffectInputProviderDependencies(input);
+  collectPropChangeStateDependencies(input);
 };
 
 const flattenProgramImportEntries = (program: EsTreeNode): ImportEntryName[] => {
@@ -382,6 +789,73 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   collectFunctionExportDependencies(input, CUSTOM_HOOK_DEPENDENCY_FORWARD_DEPTH);
   collectImportedValueDependencies(input);
   resolvePackageVersion(input.absoluteFilePath, "@xstate/react");
+  if (
+    input.staticImports.some(
+      (entry) =>
+        entry.moduleRequest.value === LODASH_DEBOUNCE_SUBPATH &&
+        entry.entries.some(({ importName }) => importName.kind === "Default"),
+    )
+  ) {
+    hasCanonicalLodashDebounceProvider(input.absoluteFilePath);
+  }
+  if (
+    !flattenImportEntries(input.staticImports).some(
+      ({ source, exportedName }) => source === "react" && exportedName === "useMemo",
+    )
+  ) {
+    return;
+  }
+  const program = input.getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (!isNodeOfType(node, "CallExpression")) return;
+    findDeferredBooleanMemoGuard(node, input.absoluteFilePath, scopes);
+  });
+};
+
+const collectPropTypesObjectValidatorDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  staticImports,
+  getProgram,
+}) => {
+  if (!staticImports.some((entry) => entry.moduleRequest.value === "prop-types")) return;
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  const cfg = analyzeControlFlow(program);
+  walkAst(program, (node) => {
+    if (!isNodeOfType(node, "Identifier") || node.name !== "Object") return;
+    isPropTypesObjectValidatorReference(node, { scopes, cfg, filename: absoluteFilePath });
+  });
+};
+
+const getPossibleTsupMemoConfigs = (filename: string, source: string): readonly string[] =>
+  filename.endsWith(".tsx") && (source.includes("useMemo") || source.includes("\\u"))
+    ? getSourceRootCompilerConfigs(filename, "tsup.config.ts")
+    : [];
+
+const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) => {
+  for (const config of getPossibleTsupMemoConfigs(input.absoluteFilePath, input.sourceText)) {
+    recordExistenceProbe(config);
+  }
+  collectForwardedHookDependencies(input);
+  const reactImports = flattenImportEntries(input.staticImports).filter(
+    (entry) => entry.source === "react",
+  );
+  if (
+    reactImports.some((entry) => entry.exportedName === "useRef") &&
+    reactImports.some((entry) => entry.exportedName === "useCallback")
+  ) {
+    hasOrdinaryReactResolution(input.absoluteFilePath);
+  }
+  if (mayUseGuardedRefCallback(input.sourceText) && reactImports.length > 0) {
+    hasConfiguredReactHookOverride(input.absoluteFilePath);
+  }
+  if (!input.sourceText.includes("useEffect") && !input.sourceText.includes("\\u")) return;
+  const program = input.getProgram();
+  attachParentReferences(program);
+  collectDisabledTerminalGuardDependencies(program, analyzeScopes(program), input.absoluteFilePath);
 };
 
 const collectCreateRefDependencies: CrossFileDependencyCollector = ({
@@ -500,32 +974,52 @@ const collectMutatingReducerDependencies: CrossFileDependencyCollector = ({
 // name that appears as a JSX boundary name — without the rule's raw-text /
 // text-component-name gates — is the superset of the elements the rule
 // actually resolves.
-const collectRnNoRawTextDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-  staticImports,
-  getProgram,
-}) => {
-  classifyPackagePlatform(absoluteFilePath);
+const collectRnNoRawTextDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
   collectImportedJsxComponentDependencies({
-    absoluteFilePath,
-    staticImports,
-    program: getProgram(),
+    absoluteFilePath: input.absoluteFilePath,
+    staticImports: input.staticImports,
+    program: input.getProgram(),
   });
 };
 
-// no-dynamic-import-path / no-full-lodash-import (`is-inside-node-cli-package`),
-// prefer-dynamic-import (`is-published-library-package`),
-// no-indeterminate-attribute / rendering-hydration-mismatch-time /
-// no-locale-format-in-render / no-match-media-in-state-initializer
-// (`classifyReactNativeFileTarget`), and
-// rn-prefer-expo-image (`isExpoManagedFileActive` + the `wrapReactNativeRule`
-// gate) and the React Router version/mode gate all read only the nearest
-// manifest: the same ancestor package.json
-// existence walk plus that one manifest's content. `classifyPackagePlatform`
-// records exactly that probe set, and the rules gate the read on in-file
-// conditions the collector deliberately skips (probing more is always safe).
-const collectNearestManifestDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
-  classifyPackagePlatform(absoluteFilePath);
+// The fixed ordinal renderer exception can resolve only the bare React
+// specifier, and only for a direct named memo import. Skip the in-file
+// renderer shape checks so the collector covers every possible resolution.
+const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (input) => {
+  if (input.staticImports.some((entry) => entry.moduleRequest.value === "embla-carousel-react")) {
+    return false;
+  }
+  collectInheritedStringTokenDependencies(input);
+  const { absoluteFilePath, staticImports, sourceText } = input;
+  if (mayNeedJsxRuntimeConfiguration(sourceText)) hasConfiguredJsxRuntime(absoluteFilePath);
+  const hasReactMemoImport = staticImports.some(
+    ({ moduleRequest, entries }) =>
+      moduleRequest.value === "react" &&
+      entries.some(({ importName }) => importName.name === "memo"),
+  );
+  if (hasReactMemoImport) resolveModulePath(absoluteFilePath, "react");
+};
+
+const collectJsxScopeDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  sourceText,
+}) => {
+  if (hasAutomaticTypeScriptJsxPragma(sourceText)) resolveDirectTypeScriptJsxRoot(absoluteFilePath);
+  if (!absoluteFilePath.endsWith(".jsx")) return;
+  let directory = dirname(absoluteFilePath);
+  while (dirname(directory) !== directory) {
+    const parent = dirname(directory);
+    if (
+      basename(directory).toLowerCase() === "renderer" &&
+      basename(parent).toLowerCase() === "src"
+    ) {
+      const config = normalizeFilename(join(dirname(parent), "electron.vite.config.mjs"));
+      recordExistenceProbe(config);
+      if (lstatSync(config, { throwIfNoEntry: false }) !== undefined) return false;
+    }
+    directory = parent;
+  }
 };
 
 const collectHydrationBrowserGuardDependencies: CrossFileDependencyCollector = (input) => {
@@ -535,6 +1029,11 @@ const collectHydrationBrowserGuardDependencies: CrossFileDependencyCollector = (
 
 const collectBrowserRenderGuardDependencies: CrossFileDependencyCollector = (input) => {
   collectNearestManifestDependencies(input);
+  const sources = new Set(flattenImportEntries(input.staticImports).map((entry) => entry.source));
+  for (const source of sources) {
+    const importedFile = resolveUniqueDirectModulePath(input.absoluteFilePath, source);
+    if (importedFile) parseSourceFile(importedFile);
+  }
   collectFunctionExportDependencies(
     input,
     Number.POSITIVE_INFINITY,
@@ -548,14 +1047,14 @@ const collectBrowserRenderGuardDependencies: CrossFileDependencyCollector = (inp
 // `android/gradle.properties` and the Expo app-config files. The helper
 // records its own probe set (`recordFilesystemProbes`), so re-running it is
 // the exact dependency collection.
-const collectLegacyArchDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
-  isLegacyArchReactNativeFile(absoluteFilePath);
+const collectLegacyArchDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
+  isLegacyArchReactNativeFile(input.absoluteFilePath);
 };
 
-const collectReactNativeVersionDependencies: CrossFileDependencyCollector = ({
-  absoluteFilePath,
-}) => {
-  resolvePackageVersion(absoluteFilePath, "react-native");
+const collectReactNativeVersionDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
+  resolvePackageVersion(input.absoluteFilePath, "react-native");
 };
 
 const collectInkVersionDependencies: CrossFileDependencyCollector = ({ absoluteFilePath }) => {
@@ -573,6 +1072,117 @@ const collectInkNoRawTextDependencies: CrossFileDependencyCollector = (input) =>
   });
 };
 
+const collectOidcUserManagerDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  getProgram,
+}) => {
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "CallExpression")) {
+      isRejectableOidcUserManagerCall(node, { filename: absoluteFilePath, scopes });
+    }
+  });
+};
+
+const collectExpoImageDependencies: CrossFileDependencyCollector = (input) => {
+  collectNearestManifestDependencies(input);
+  for (const staticImport of input.staticImports) {
+    resolveModulePath(input.absoluteFilePath, staticImport.moduleRequest.value);
+  }
+  collectImportedValueDependencies(input);
+};
+
+const collectTypedReduxStoreInitializationDependencies: CrossFileDependencyCollector = ({
+  absoluteFilePath,
+  sourceText,
+  getProgram,
+}) => {
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (!isNodeOfType(node, "AssignmentExpression")) return;
+    const refSymbol = resolveReactRefSymbol(node.left, scopes);
+    if (refSymbol) {
+      isTypedReduxStoreFactoryInitialization(node.right, refSymbol, {
+        filename: absoluteFilePath,
+        scopes,
+        sourceCode: { getText: () => sourceText },
+      });
+    }
+  });
+};
+
+const collectStencilJsxDependencies: CrossFileDependencyCollector = ({
+  staticImports,
+  getProgram,
+}) => {
+  let hasComponent = false;
+  let hasFactory = false;
+  for (const { moduleRequest, entries } of staticImports) {
+    if (moduleRequest.value !== STENCIL_CORE_PACKAGE) continue;
+    for (const { importName, localName, isType } of entries) {
+      if (isType || importName.name !== localName.value) continue;
+      hasComponent ||= localName.value === "Component";
+      hasFactory ||= localName.value === "h";
+    }
+  }
+  if (!hasComponent || !hasFactory) return;
+  let hasComponentDecorator = false;
+  walkAst(getProgram(), (node) => {
+    if (hasComponentDecorator) return false;
+    if (
+      isNodeOfType(node, "Decorator") &&
+      isNodeOfType(node.expression, "CallExpression") &&
+      isNodeOfType(node.expression.callee, "Identifier") &&
+      node.expression.callee.name === "Component"
+    ) {
+      hasComponentDecorator = true;
+    }
+  });
+  // A new named config can change ownership without touching any known config path.
+  if (hasComponentDecorator) return false;
+};
+
+const collectClassWindowListenerDependencies: CrossFileDependencyCollector = (input) => {
+  collectImportedValueDependencies(input);
+  const { absoluteFilePath, sourceText, staticImports, getProgram } = input;
+  if (
+    !sourceText.includes("addEventListener") &&
+    !sourceText.includes("removeEventListener") &&
+    !sourceText.includes("\\u")
+  )
+    return;
+  if (
+    !staticImports.some(
+      ({ moduleRequest, entries }) =>
+        (moduleRequest.value.startsWith("./") || moduleRequest.value.startsWith("../")) &&
+        entries.some(({ importName }) => importName.kind === "Default"),
+    )
+  )
+    return;
+  const program = getProgram();
+  attachParentReferences(program);
+  const scopes = analyzeScopes(program);
+  walkAst(program, (node) => {
+    if (isNodeOfType(node, "CallExpression"))
+      getImportedWindowListenerReceiverKey(node, absoluteFilePath, scopes);
+  });
+};
+
+const getPossibleViteKeyboardConfigs = (filename: string, source: string): readonly string[] =>
+  filename.endsWith(".ts") && (source.includes("useEffect") || source.includes("\\u"))
+    ? getSourceRootCompilerConfigs(filename, "vite.config.mts")
+    : [];
+
+const collectLiveStateDependencies: CrossFileDependencyCollector = (input) => {
+  for (const config of getPossibleViteKeyboardConfigs(input.absoluteFilePath, input.sourceText)) {
+    recordExistenceProbe(config);
+  }
+};
+
 export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDependencyCollector> =
   new Map([
     ...INK_RULE_IDS.map((ruleId): [string, CrossFileDependencyCollector] => [
@@ -580,35 +1190,68 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
       collectInkVersionDependencies,
     ]),
     ["ink-no-raw-text", collectInkNoRawTextDependencies],
+    ["advanced-event-handler-refs", collectImportedMemoizedHandlerDependencies],
+    ["async-await-in-loop", collectImportedHostYieldDependencies],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
-    ["effect-needs-cleanup", collectEffectValueHelperDependencies],
+    [
+      "class-component-missing-component-will-unmount-teardown",
+      collectClassWindowListenerDependencies,
+    ],
+    ["effect-needs-cleanup", collectEffectCleanupDependencies],
+    ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
-    ["exhaustive-deps", collectForwardedHookDependencies],
+    ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
+    ["exhaustive-deps", collectExhaustiveDepsDependencies],
+    ["no-effect-chain", () => undefined],
     ["rules-of-hooks", collectImportedHookDependencies],
+    ["hook-use-state", collectPropTypesObjectValidatorDependencies],
+    ["no-ref-current-in-render", collectTypedReduxStoreInitializationDependencies],
+    ["no-promise-then-side-effect-in-effect-without-catch", collectOidcUserManagerDependencies],
+    ["no-pass-live-state-to-parent", collectLiveStateDependencies],
     ["no-barrel-import", collectNoBarrelImportDependencies],
     ["nextjs-async-dynamic-api-not-awaited", collectNearestManifestDependencies],
     ["nextjs-missing-metadata", collectNextjsMissingMetadataDependencies],
     ["nextjs-no-use-search-params-without-suspense", collectNextjsSearchParamsDependencies],
+    ["no-array-index-as-key", collectNoArrayIndexAsKeyDependencies],
     ["no-dynamic-import-path", collectNearestManifestDependencies],
     ["no-full-lodash-import", collectNearestManifestDependencies],
     ["no-hydration-branch-on-browser-global", collectHydrationBrowserGuardDependencies],
     ["no-indeterminate-attribute", collectNearestManifestDependencies],
+    [
+      "no-unknown-property",
+      (input) => {
+        if (collectStencilJsxDependencies(input) === false) return false;
+        if (!input.sourceText.includes("class")) return;
+        const program = input.getProgram();
+        // The collector over-approximates the pragma and capability checks.
+        if (
+          isNodeOfType(program, "Program") &&
+          collectJsxRuntimeImports(program).hasPreactRuntime
+        ) {
+          hasPreactJsxConfig(input.absoluteFilePath);
+        }
+      },
+    ],
     ["no-locale-format-in-render", collectNearestManifestDependencies],
     ["no-match-media-in-state-initializer", collectNearestManifestDependencies],
     ["no-create-ref-in-function-component", collectCreateRefDependencies],
-    ["no-adjust-state-on-prop-change", collectEffectValueHelperDependencies],
+    ["no-adjust-state-on-prop-change", collectNoAdjustStateDependencies],
+    ["no-chain-state-updates", collectEffectValueHelperDependencies],
     ["no-set-state-after-await-in-effect", collectEffectValueHelperDependencies],
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],
-    ["no-derived-state", collectEffectValueHelperDependencies],
-    ["no-derived-state-effect", collectEffectValueHelperDependencies],
-    ["no-event-handler", collectEffectValueHelperDependencies],
-    ["no-initialize-state", collectEffectValueHelperDependencies],
-    ["no-reset-all-state-on-prop-change", collectEffectValueHelperDependencies],
+    ["no-derived-state", collectDerivedStateDependencies],
+    ["no-derived-useState", (input) => collectFunctionExportDependencies(input, 0)],
+    ["no-derived-state-effect", collectDerivedStateEffectDependencies],
+    ["no-event-handler", collectEffectInputProviderDependencies],
+    ["no-initialize-state", collectEffectInputProviderDependencies],
+    ["no-reset-all-state-on-prop-change", collectNativeIframeReadinessDependencies],
     ["no-mutating-reducer-state", collectMutatingReducerDependencies],
+    ["no-spread-accumulator-in-reduce", collectFrozenLiteralDependencies],
     ["no-side-effect-in-state-updater-function", collectStateUpdaterDependencies],
     ["no-unguarded-browser-global-at-module-scope", collectBrowserGuardDependencies],
     ["no-unguarded-browser-global-in-render-or-hook-init", collectBrowserRenderGuardDependencies],
     ["prefer-dynamic-import", collectNearestManifestDependencies],
+    ["react-in-jsx-scope", collectJsxScopeDependencies],
     ["rendering-hydration-mismatch-time", collectNearestManifestDependencies],
     ["rendering-hydration-no-flicker", collectEffectValueHelperDependencies],
     ["rerender-memo-with-default-value", collectForwardedHookDependencies],
@@ -616,7 +1259,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["rn-no-deprecated-modules", collectReactNativeVersionDependencies],
     ["rn-no-legacy-shadow-styles", collectLegacyArchDependencies],
     ["rn-no-raw-text", collectRnNoRawTextDependencies],
-    ["rn-prefer-expo-image", collectNearestManifestDependencies],
+    ["rn-prefer-expo-image", collectExpoImageDependencies],
     ["rn-style-prefer-boxshadow", collectLegacyArchDependencies],
     ...REACT_ROUTER_RULE_IDS.map((ruleId): [string, CrossFileDependencyCollector] => [
       ruleId,
@@ -632,6 +1275,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
  * partition), forcing a conscious classification.
  */
 export const UNBOUNDED_CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
+  "no-direct-state-mutation",
   "anchor-target-exists",
   "nextjs-no-img-element",
   "no-img-without-dimensions",
@@ -653,7 +1297,7 @@ export const UNBOUNDED_CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
  *
  * Returns `null` (caller must treat the file as unfingerprintable and always
  * re-lint it) when the file has a fatal parse error — an execution the
- * collectors cannot mirror — or when a requested rule has no collector.
+ * collectors cannot mirror — or when a collector cannot fingerprint the current file.
  */
 export const collectCrossFileDependencyProbes = (input: {
   absoluteFilePath: string;
@@ -683,13 +1327,156 @@ export const collectCrossFileDependencyProbes = (input: {
     return null;
   }
 
+  if (input.ruleIds.includes("no-pass-live-state-to-parent")) {
+    try {
+      if (
+        getPossibleViteKeyboardConfigs(absoluteFilePath, input.sourceText).some(
+          (config) => lstatSync(config, { throwIfNoEntry: false }) !== undefined,
+        )
+      )
+        return null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (input.ruleIds.includes("exhaustive-deps")) {
+    try {
+      if (
+        getPossibleTsupMemoConfigs(absoluteFilePath, input.sourceText).some(
+          (config) => lstatSync(config, { throwIfNoEntry: false }) !== undefined,
+        )
+      )
+        return null;
+    } catch {
+      return null;
+    }
+  }
+
+  // The DotLottie workspace proof follows the installed package bytes and the
+  // target of a workspace symlink. Always refresh the affected files.
+  if (
+    input.ruleIds.includes("effect-needs-cleanup") &&
+    staticImports.some((entry) => entry.moduleRequest.value === "@lottiefiles/dotlottie-react")
+  ) {
+    return null;
+  }
+
+  if (
+    input.ruleIds.includes("no-effect-chain") &&
+    staticImports.some((entry) => entry.moduleRequest.value.startsWith("."))
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    let scopes: ReturnType<typeof analyzeScopes> | undefined;
+    let compilerDependent = false;
+    walkAst(program, (node) => {
+      if (compilerDependent) return false;
+      if (!isNodeOfType(node, "CallExpression")) return;
+      scopes ??= analyzeScopes(program);
+      if (!isReactHookCall(node, EFFECT_HOOK_NAMES, scopes)) return;
+      const callback = getEffectCallback(node, scopes);
+      const factory = callback && getContextDisposalFactoryCall(callback);
+      const imported = factory && resolveDirectLexicalImport(factory.callee, scopes);
+      compilerDependent = Boolean(
+        imported?.importedName && !imported.isNamespace && imported.source.startsWith("."),
+      );
+    });
+    // The live compiler, selected package bytes, ambient realm and context
+    // graph are deliberately not represented by a source-only sidecar key.
+    if (compilerDependent) return null;
+  }
+
+  if (
+    input.ruleIds.includes("no-chain-state-updates") &&
+    staticImports.some((entry) => entry.moduleRequest.value.startsWith("."))
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    let scopes: ReturnType<typeof analyzeScopes> | undefined;
+    let hasContextTimer = false;
+    walkAst(program, (node) => {
+      if (hasContextTimer) return false;
+      if (
+        !isNodeOfType(node, "ArrowFunctionExpression") &&
+        !isNodeOfType(node, "FunctionExpression")
+      )
+        return;
+      if (!isNodeOfType(node.parent, "CallExpression") || node.parent.arguments[0] !== node) return;
+      scopes ??= analyzeScopes(program);
+      hasContextTimer = getContextTimeoutCallback(node, scopes) !== null;
+    });
+    // The rule verifies a live browser build and its package graph for this
+    // shape. A source-only fingerprint cannot cover those dependencies.
+    if (hasContextTimer) return null;
+  }
+
+  if (
+    input.ruleIds.includes("exhaustive-deps") &&
+    staticImports.some((entry) => entry.moduleRequest.value === "react")
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    let scopes: ReturnType<typeof analyzeScopes> | undefined;
+    let hasCompilerDependentCoverage = false;
+    walkAst(program, (node) => {
+      if (hasCompilerDependentCoverage) return false;
+      if (!isNodeOfType(node, "CallExpression")) return;
+      const [callback, dependencies] = node.arguments;
+      if (
+        !isNodeOfType(callback, "ArrowFunctionExpression") ||
+        !isNodeOfType(dependencies, "ArrayExpression")
+      )
+        return;
+      scopes ??= analyzeScopes(program);
+      hasCompilerDependentCoverage =
+        getFreshCallbackCoveredBindings(node, scopes, () => true).size > 0;
+    });
+    // The compiler proof depends on live toolchain files and environment options.
+    if (hasCompilerDependentCoverage) return null;
+  }
+
+  if (
+    input.ruleIds.includes("no-adjust-state-on-prop-change") &&
+    input.sourceText.includes("!") &&
+    input.sourceText.includes("export")
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    if (
+      isNodeOfType(program, "Program") &&
+      hasPotentialMountPropReset(program, analyzeScopes(program))
+    ) {
+      return null;
+    }
+  }
+
+  if (
+    input.ruleIds.includes("no-array-index-as-key") &&
+    staticImports.some(
+      (entry) =>
+        entry.moduleRequest.value === "@react-three/drei" &&
+        entry.entries.some((binding) => !binding.isType),
+    )
+  ) {
+    return null;
+  }
+
+  let canCache = true;
   const collectorInput: CrossFileDependencyCollectorInput = {
     absoluteFilePath,
     sourceText: input.sourceText,
     staticImports,
     getProgram,
+    markUncacheable: () => {
+      canCache = false;
+    },
   };
-  return collectCrossFileProbes(() => {
-    for (const collector of collectors) collector(collectorInput);
+  const { value: isFingerprintable, trace } = captureCrossFileProbes(() => {
+    for (const collector of collectors) {
+      if (collector(collectorInput) === false) return false;
+    }
+    return true;
   });
+  return isFingerprintable && canCache ? trace : null;
 };

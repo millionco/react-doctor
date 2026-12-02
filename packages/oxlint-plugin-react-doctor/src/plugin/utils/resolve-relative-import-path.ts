@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { hasStaticViteResolution } from "./has-static-vite-resolution.js";
 import { recordContentProbe, recordExistenceProbe } from "./cross-file-probe-recorder.js";
 
 const MODULE_FILE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
+const PLATFORM_MODULE_SUFFIXES = [".web", ".native", ".ios", ".android"];
 const PACKAGE_EXPORT_CONDITIONS = ["import", "default", "module", "browser", "require"];
 const PACKAGE_ENTRY_FIELDS = ["module", "main", "browser"];
 
@@ -165,10 +167,147 @@ export const resolveModuleFileFromAbsolutePath = (importPath: string): string | 
   return resolveModuleFilePath(path.join(importPath, "index"));
 };
 
+export const resolveUniqueDirectModuleFile = (importPath: string): string | null => {
+  const candidates = new Set([importPath, ...getModuleFilePathCandidates(importPath)]);
+  let resolvedFile: string | null = null;
+  for (const candidate of candidates) {
+    const entry = classifyFilesystemEntry(candidate);
+    if (entry.isDirectory) return null;
+    if (!entry.isFile) continue;
+    if (resolvedFile !== null) return null;
+    resolvedFile = candidate;
+  }
+  return resolvedFile;
+};
+
 export const resolveRelativeImportPath = (filename: string, source: string): string | null =>
   resolveModuleFileFromAbsolutePath(path.resolve(path.dirname(filename), source));
 
+export const resolveUniqueRelativeFileImportPath = (
+  filename: string,
+  source: string,
+  shouldCheckPlatformCandidates = false,
+): string | null => {
+  const modulePath = path.resolve(path.dirname(filename), source);
+  if (getExistingDirectoryPath(modulePath)) return null;
+
+  const candidates = new Set([modulePath, ...getModuleFilePathCandidates(modulePath)]);
+  if (shouldCheckPlatformCandidates && !MODULE_FILE_EXTENSIONS.includes(path.extname(modulePath))) {
+    for (const suffix of PLATFORM_MODULE_SUFFIXES) {
+      for (const candidate of getModuleFilePathCandidates(modulePath + suffix))
+        candidates.add(candidate);
+    }
+  }
+  let resolved: string | null = null;
+  for (const candidate of candidates) {
+    if (!getExistingFilePath(candidate)) continue;
+    if (resolved !== null) return null;
+    resolved = candidate;
+  }
+  return resolved;
+};
+
+let moduleResolutionCacheGeneration = 0;
+
+export const getModuleResolutionCacheGeneration = (): number => moduleResolutionCacheGeneration;
+export const resolveUnambiguousRelativeImportPath = (
+  filename: string,
+  source: string,
+): string | null => {
+  if (
+    (!source.startsWith("./") && !source.startsWith("../")) ||
+    /[!?#\\]/.test(source) ||
+    path.extname(source) !== ""
+  ) {
+    return null;
+  }
+  const importPath = path.resolve(path.dirname(filename), source);
+  if (importPath.split(path.sep).includes("node_modules")) return null;
+  if (getExistingFilePath(path.join(importPath, "package.json"))) return null;
+  const indexPath = path.join(importPath, "index");
+  const candidates = [
+    importPath,
+    ...getModuleFilePathCandidates(importPath),
+    indexPath,
+    ...getModuleFilePathCandidates(indexPath),
+  ].filter((candidate) => getExistingFilePath(candidate) !== null);
+  if (candidates.length !== 1) return null;
+  const resolved = resolveRelativeImportPath(filename, source);
+  return resolved === candidates[0] ? resolved : null;
+};
+
+const findOwningPackage = (filename: string): string | null => {
+  let directory = path.dirname(filename);
+  while (true) {
+    const manifest = path.join(directory, "package.json");
+    if (getExistingFilePath(manifest)) return manifest;
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+};
+
+const hasRegistryVersion = (manifest: Record<string, unknown>, name: string): boolean => {
+  const optional = manifest.optionalDependencies;
+  if (isObjectRecord(optional) && Object.hasOwn(optional, name)) return false;
+  const sections = [manifest.dependencies, manifest.devDependencies];
+  const selectors = sections.flatMap((section) =>
+    isObjectRecord(section) && Object.hasOwn(section, name) ? [section[name]] : [],
+  );
+  return (
+    selectors.length === 1 &&
+    typeof selectors[0] === "string" &&
+    /^[~^]?\d+\.\d+\.\d+$/u.test(selectors[0])
+  );
+};
+
+const canRemapPackage = (manifest: Record<string, unknown>): boolean =>
+  ["browser", "overrides", "pnpm", "resolutions", "workspaces"].some((key) =>
+    Object.hasOwn(manifest, key),
+  );
+
+// Exemptions need one direct source across the default extension orders.
+export const resolveUnambiguousViteImportPath = (
+  filename: string,
+  source: string,
+): string | null => {
+  if (filename.length === 0 || (!source.startsWith("./") && !source.startsWith("../"))) return null;
+  const importer = path.resolve(filename);
+  const modulePath = path.resolve(path.dirname(importer), source);
+  if (getExistingDirectoryPath(modulePath)) return null;
+  const candidates = new Set([modulePath, ...getModuleFilePathCandidates(modulePath)]);
+  const files = [...candidates].filter((candidate) => getExistingFilePath(candidate));
+  if (files.length !== 1) return null;
+  const target = files[0];
+  if (!target) return null;
+  const manifest = findOwningPackage(importer);
+  if (!manifest || findOwningPackage(target) !== manifest) return null;
+  const packageJson = readPackageJson(manifest);
+  if (
+    !packageJson ||
+    canRemapPackage(packageJson) ||
+    !["react", "vite", "@vitejs/plugin-react"].every((name) =>
+      hasRegistryVersion(packageJson, name),
+    )
+  )
+    return null;
+  const build = isObjectRecord(packageJson.scripts) ? packageJson.scripts.build : null;
+  if (build !== "vite build" && build !== "tsc && vite build") return null;
+  const directory = path.dirname(manifest);
+  const parentManifest = findOwningPackage(directory);
+  if (parentManifest) {
+    const parent = readPackageJson(parentManifest);
+    if (!parent || canRemapPackage(parent)) return null;
+  }
+  const configs = MODULE_FILE_EXTENSIONS.map((extension) =>
+    path.join(directory, `vite.config${extension}`),
+  ).filter((candidate) => getExistingFilePath(candidate));
+  const [config] = configs;
+  return configs.length === 1 && config && hasStaticViteResolution(config) ? target : null;
+};
+
 export const resetModuleResolutionCaches = (): void => {
+  moduleResolutionCacheGeneration++;
   filesystemEntryByPath.clear();
   packageJsonByPath.clear();
 };

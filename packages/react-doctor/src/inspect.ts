@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import type { ReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
 import { performance } from "node:perf_hooks";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -21,6 +22,10 @@ import {
   warmOxlintWorkerPool,
   yieldToEventLoop,
 } from "@react-doctor/core";
+import {
+  hasConfiguredJsxRuntimeAbove,
+  type JsxRuntimeConfigSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import { CliInputError } from "./cli/utils/cli-input-error.js";
 import { computeSourceFilterConfigHash } from "./cli/utils/compute-source-filter-config-hash.js";
 import { activeScanAbortRegistry } from "./cli/utils/active-scan-abort-registry.js";
@@ -36,6 +41,7 @@ import { METRIC } from "./cli/utils/constants.js";
 import { recordCount } from "./cli/utils/record-metric.js";
 import { recordRunEvent } from "./cli/utils/build-run-event.js";
 import { filterDiagnosticsByChangedLines } from "./cli/utils/filter-diagnostics-by-changed-lines.js";
+import { isJsonModeActive } from "./cli/utils/json-mode.js";
 import { makeNoopConsole } from "./cli/utils/noop-console.js";
 import { resolveInvocationOxlintConcurrency } from "./cli/utils/resolve-invocation-oxlint-concurrency.js";
 import { resolveOxlintNode } from "./cli/utils/resolve-oxlint-node.js";
@@ -249,8 +255,13 @@ const runInspectWithRuntime = async (
   );
   const lintBindingMissing = options.lint && !resolvedNodeBinaryPath;
   await yieldToEventLoop();
+  // The base tree and the whole-scan cache key use the same observation of
+  // configuration inherited from outside the selected Git tree.
+  const baselineHasExternalJsxRuntimeConfig =
+    options.baseline && isDiffMode ? hasConfiguredJsxRuntimeAbove(directory) : undefined;
   const scanResultCacheLifecycle = await createScanResultCacheLifecycle({
     directory,
+    baselineHasExternalJsxRuntimeConfig,
     options,
     userConfig,
     hasConfigOverride,
@@ -306,11 +317,15 @@ const runInspectWithRuntime = async (
     progressLayer: options.uiLayers?.progress,
   });
 
+  let jsxRuntimeConfigSnapshot: JsxRuntimeConfigSnapshot | undefined;
+  let reactStateProviderSnapshot: ReactStateProviderSnapshot | undefined;
   const program = runInspectEffect(
     {
       directory,
       precomputedSourceFileCount: options.precomputedSourceFileCount,
       precomputedSourceFiles: options.precomputedSourceFiles,
+      jsxRuntimeConfigRoot: options.jsxRuntimeConfigRoot,
+      reactStateProviderScope: options.reactStateProviderScope,
       includePaths: options.includePaths,
       changedLineRanges: options.changedLineRanges ?? undefined,
       customRulesOnly: options.customRulesOnly,
@@ -334,6 +349,12 @@ const runInspectWithRuntime = async (
       retainExcludedProjectDeadCodeDiagnostics: options.retainExcludedProjectDeadCodeDiagnostics,
     },
     {
+      onJsxRuntimeConfigSnapshot: (snapshot) => {
+        jsxRuntimeConfigSnapshot = snapshot;
+      },
+      onReactStateProviderSnapshot: (snapshot) => {
+        reactStateProviderSnapshot = snapshot;
+      },
       beforeLint: (projectInfo) =>
         Effect.sync(() => {
           // Attach the discovered project shape to Sentry as early as possible
@@ -407,6 +428,8 @@ const runInspectWithRuntime = async (
   const headDiagnostics = withDiagnosticFingerprints(directory, output.diagnostics);
   let inspectDiagnostics: ReadonlyArray<Diagnostic> = headDiagnostics;
   let baselineDelta: InspectResult["baselineDelta"];
+  let hasUnfingerprintableBaseLintInput = false;
+  let hasProviderSensitiveBaseLint = false;
   // A head lint that dropped or deadline-skipped files is incomplete, so the
   // delta would silently miss findings in the unlinted files — degrade to a
   // plain diff exactly like a failed head lint.
@@ -466,6 +489,7 @@ const runInspectWithRuntime = async (
       headDiagnostics,
       resolvedNodeBinaryPath,
       baselineRef: options.baseline.ref,
+      hasExternalJsxRuntimeConfig: baselineHasExternalJsxRuntimeConfig,
       baseFiles: options.baseline.baseFiles,
       headFiles: options.baseline.headFiles,
       headAnalyzedFiles: output.analyzedFiles,
@@ -475,6 +499,18 @@ const runInspectWithRuntime = async (
     if (comparison) {
       inspectDiagnostics = comparison.displayDiagnostics;
       baselineDelta = comparison.baselineDelta;
+      hasUnfingerprintableBaseLintInput = comparison.hasUnfingerprintableLintInput;
+      hasProviderSensitiveBaseLint = comparison.hasProviderSensitiveBaseLint;
+      if (comparison.unattributedStencilFiles?.length && !options.scoreOnly) {
+        recordCount(METRIC.baselineStencilAttributionSkipped);
+        const files = comparison.unattributedStencilFiles.map((file) => JSON.stringify(file));
+        const message = `Baseline skipped react-doctor/no-unknown-property in ${files.join(", ")} for unresolved Stencil class attributes because the selected JSX configuration could not be determined.`;
+        if (isJsonModeActive()) {
+          process.stderr.write(`${message}\n`);
+        } else if (!options.silent) {
+          Effect.runSync(Console.warn(highlighter.warn(message)));
+        }
+      }
     }
   } else if (options.changedLineRanges !== null && isDiffMode) {
     // Contextual filtering expands selected rules beyond their diagnostic span.
@@ -515,6 +551,8 @@ const runInspectWithRuntime = async (
     scannedFileCount: output.scannedFileCount,
     scannedFilePaths: output.scannedFilePaths,
     analyzedFiles: output.analyzedFiles,
+    jsxRuntimeConfigSnapshot,
+    reactStateProviderSnapshot,
     scanElapsedMilliseconds: output.scanElapsedMilliseconds,
     scanConcurrency: output.scanConcurrency,
     baselineDelta,
@@ -528,8 +566,10 @@ const runInspectWithRuntime = async (
   };
   return scanResultCacheLifecycle.complete({
     payload,
+    hasProviderSensitiveBaseLint,
     scanMode: baselineDelta ? "baseline" : isDiffMode ? "diff" : "full",
     baselineDegraded,
+    hasUnfingerprintableBaseLintInput,
     cacheStats: {
       lintCacheHitFileCount: output.lintCacheHitFileCount,
       lintCacheTotalFileCount: output.lintCacheTotalFileCount,

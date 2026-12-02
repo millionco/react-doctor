@@ -3,7 +3,14 @@ import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { clearConfigCache, resolveReactDoctorCacheDir, type Diagnostic } from "@react-doctor/core";
+import {
+  clearConfigCache,
+  resolveReactDoctorCacheDir,
+  runOxlint,
+  type Diagnostic,
+  type ReactDoctorConfig,
+} from "@react-doctor/core";
+import { captureJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import { inspect, type ResolvedInspectOptions } from "../src/inspect.js";
 import {
   buildScanResultCacheKey,
@@ -18,10 +25,17 @@ import {
   SCAN_RESULT_CACHE_MAX_DIRTY_STATUS_ENTRY_COUNT,
   SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES,
   SCAN_RESULT_CACHE_SCHEMA_VERSION,
+  SCAN_RESULT_CACHE_WORKSPACE_DEPENDENCY_SECTIONS,
 } from "../src/cli/utils/constants.js";
 import { runGit } from "../src/cli/utils/git-hook-shared.js";
+import { canUseWorkspaceIndependentScanCache } from "../src/cli/utils/can-use-workspace-independent-scan-cache.js";
 import { VERSION } from "../src/cli/utils/version.js";
-import { commitAll, initGitRepo, setupReactProject } from "./regressions/_helpers.js";
+import {
+  buildTestProject,
+  commitAll,
+  initGitRepo,
+  setupReactProject,
+} from "./regressions/_helpers.js";
 
 let tempDirectory: string;
 
@@ -64,13 +78,14 @@ const cacheKey = (
   version = VERSION,
   nodeBinaryPath: string | null = null,
   invocationState = createScanResultCacheInvocationState(),
+  userConfig: ReactDoctorConfig | null = null,
 ): Promise<string | null> =>
   buildScanResultCacheKey({
     projectDirectory,
     version,
     nodeBinaryPath,
     options,
-    userConfig: null,
+    userConfig,
     hasConfigOverride: false,
     configSourceDirectory: null,
     invocationState,
@@ -150,6 +165,163 @@ afterEach(() => {
 });
 
 describe("scan result cache", () => {
+  it.each(["vite build", "tsc && vite build"])(
+    "bypasses only eligible standalone index-key lint replay for %s",
+    async (build) => {
+      const projectDirectory = setupReactProject(tempDirectory, "standalone-vite-index", {
+        files: { "vite.config.ts": "export default {};" },
+      });
+      const manifestFile = path.join(projectDirectory, "package.json");
+      const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+      fs.writeFileSync(
+        manifestFile,
+        JSON.stringify({ ...manifest, private: true, scripts: { build } }),
+      );
+      initGitRepo(projectDirectory, { commit: true });
+      expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).toBeNull();
+      expect(await cacheKey(projectDirectory, baseOptions({ lint: false }))).not.toBeNull();
+      expect(
+        await cacheKey(
+          projectDirectory,
+          baseOptions({ lint: true }),
+          VERSION,
+          null,
+          createScanResultCacheInvocationState(),
+          {
+            rules: { "react-doctor/no-array-index-as-key": "off" },
+          },
+        ),
+      ).not.toBeNull();
+    },
+  );
+
+  it("bypasses a workspace Vite lint cache when the hotkeys provider appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "packages/ui", {
+      files: {
+        "vite.config.mts": "export default {};",
+        "src/hooks.ts":
+          'import { useEffect } from "react"; export const usePicker = () => useEffect(() => {}, []);',
+      },
+    });
+    fs.writeFileSync(path.join(tempDirectory, ".gitignore"), "node_modules/\n");
+    initGitRepo(tempDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    expect(await cacheKey(projectDirectory, options)).not.toBeNull();
+
+    const supplier = path.join(tempDirectory, "node_modules", "hotkeys-js");
+    fs.mkdirSync(supplier, { recursive: true });
+    fs.writeFileSync(path.join(supplier, "package.json"), "{}");
+    expect(await cacheKey(projectDirectory, options)).toBeNull();
+  });
+
+  it("bypasses lint replay when an ignored TSup config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "tsup-runtime-cache", {
+      files: {
+        ".gitignore": "tsup.config.ts\n",
+        "src/App.tsx":
+          'import { useMemo } from "react"; export const App = () => useMemo(() => <main />, []);',
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const lint = baseOptions({ lint: true });
+    expect(await cacheKey(projectDirectory, lint)).not.toBeNull();
+
+    fs.writeFileSync(path.join(projectDirectory, "tsup.config.ts"), "export default {};");
+    expect(await cacheKey(projectDirectory, lint)).toBeNull();
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: false }))).not.toBeNull();
+  });
+
+  it("bypasses whole-scan replay for verifier-dependent Vite and Jest loading ownership", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "vite-jest-loading-cache", {
+      files: {
+        "src/App.tsx": "export const App = () => <main />;",
+        "vite.config.ts": "export default {};",
+        "jest.config.cjs": "module.exports = {};",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).not.toBeNull();
+    fs.mkdirSync(path.join(projectDirectory, "node_modules", "vite"), { recursive: true });
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).toBeNull();
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: false }))).not.toBeNull();
+  });
+
+  it("rechecks live named Vite build inputs when linting is enabled", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "named-vite-cache", {
+      files: { "src/App.tsx": "export const App = () => <div />;\n" },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).not.toBeNull();
+    const devDirectory = path.join(projectDirectory, "dev");
+    fs.mkdirSync(devDirectory);
+    fs.writeFileSync(path.join(devDirectory, "vite.config.ts"), "export default {};\n");
+
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).toBeNull();
+    expect(await cacheKey(projectDirectory, baseOptions())).not.toBeNull();
+  });
+
+  it.each(["react-doctor/react-in-jsx-scope", "react/react-in-jsx-scope", "react-in-jsx-scope"])(
+    "bypasses whole-scan replay for Electron renderer compiler reads with %s enabled",
+    async (ruleKey) => {
+      const projectDirectory = setupReactProject(tempDirectory, "electron-renderer-cache", {
+        files: {
+          "src/renderer/src/App.jsx": "export const App = () => <main />;",
+          "electron.vite.config.mjs": "export default {};",
+        },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const options = baseOptions({ lint: true, adoptExistingLintConfig: false });
+      expect(await cacheKey(projectDirectory, options)).not.toBeNull();
+      expect(
+        await cacheKey(
+          projectDirectory,
+          options,
+          VERSION,
+          null,
+          createScanResultCacheInvocationState(),
+          {
+            rules: { [ruleKey]: "warn" },
+          },
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it("bypasses replay when Electron can adopt external lint rules", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "electron-adopted-lint", {
+      files: {
+        "src/renderer/src/App.jsx": "export const App = () => <main />;",
+        "electron.vite.config.mjs": "export default {};",
+        ".oxlintrc.json": "{}",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).toBeNull();
+    expect(
+      await cacheKey(projectDirectory, baseOptions({ lint: true, adoptExistingLintConfig: false })),
+    ).not.toBeNull();
+  });
+
+  it("keeps ordinary projects cacheable with the JSX scope rule enabled", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "ordinary-jsx-scope-cache", {
+      files: { "src/App.jsx": "export const App = () => <main />;" },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    expect(
+      await cacheKey(
+        projectDirectory,
+        baseOptions({ lint: true }),
+        VERSION,
+        null,
+        createScanResultCacheInvocationState(),
+        {
+          rules: { "react-doctor/react-in-jsx-scope": "warn" },
+        },
+      ),
+    ).not.toBeNull();
+  });
+
   it("separates contextual, line, and deletion-only scopes", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "contextual-cache", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },
@@ -231,6 +403,430 @@ describe("scan result cache", () => {
     cache.store(key, basePayload(projectDirectory));
 
     expect(cache.lookup(key)?.diagnostics).toEqual([diagnostic(projectDirectory)]);
+  });
+
+  it("skips whole-result storage when a Stencil compiler collector cannot fingerprint the file", () => {
+    const directory = setupReactProject(tempDirectory, "stencil-compiler-cache", {
+      files: {
+        "src/StencilPanel.tsx": `import { Component, h } from "@stencil/core";
+@Component({ tag: "stencil-panel" })
+export class StencilPanel {
+  render() { return <div class="panel" />; }
+}
+`,
+        "src/ReactPanel.tsx": "export const ReactPanel = () => <div />;\n",
+      },
+    });
+    const cache = createScanResultCache(directory);
+    const stencilFiles = ["src/StencilPanel.tsx"];
+    const reactFiles = ["src/ReactPanel.tsx"];
+    cache.store(
+      "stencil",
+      basePayload(directory, {
+        analyzedFiles: stencilFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(directory, stencilFiles),
+      }),
+    );
+    cache.store(
+      "react",
+      basePayload(directory, {
+        analyzedFiles: reactFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(directory, reactFiles),
+      }),
+    );
+
+    const reloaded = createScanResultCache(directory);
+    expect(reloaded.lookup("stencil")).toBeNull();
+    expect(reloaded.lookup("react")?.diagnostics).toEqual([diagnostic(directory)]);
+  });
+
+  it("revalidates nested JSX providers even when the Git key stays the same", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nested-observer-provider", {
+      files: {
+        ".gitignore": "src/tsconfig.json\n",
+        "src/App.tsx": "export const App = () => <div />; // MutationObserver + ResizeObserver\n",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    createScanResultCache(projectDirectory).store(key, {
+      ...basePayload(projectDirectory),
+      analyzedFiles: ["src/App.tsx"],
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, ["src/App.tsx"]),
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const config = path.join(projectDirectory, "src", "tsconfig.json");
+    fs.writeFileSync(
+      config,
+      "\uFEFF" + JSON.stringify({ compilerOptions: { jsxImportSource: "preact" } }),
+    );
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    fs.unlinkSync(config);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+  });
+
+  it("invalidates the same cache key when an ignored nested JSX configuration changes", async () => {
+    const sourcePath = "src/nested/Items.tsx";
+    const configPath = "src/nested/tsconfig.json";
+    const projectDirectory = setupReactProject(tempDirectory, "nested-jsx-config", {
+      files: {
+        ".gitignore": configPath + "\n",
+        [sourcePath]:
+          "export const Items = () => <ul>{['a', 'b'].map((value, index) => <li key={index}>{value}</li>)}</ul>;\n",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions();
+    const key = await cacheKey(projectDirectory, options);
+    expect(key).not.toBeNull();
+    if (key === null) return;
+    const config = path.join(projectDirectory, configPath);
+    const payload = basePayload(projectDirectory, { analyzedFiles: [sourcePath] });
+    const observeCompiler = () => captureJsxRuntimeConfigSnapshot(projectDirectory, [sourcePath]);
+    const store = (jsxRuntimeConfigSnapshot = observeCompiler()) => {
+      createScanResultCache(projectDirectory).store(key, { ...payload, jsxRuntimeConfigSnapshot });
+    };
+    const storeAndReopen = () => {
+      store();
+      expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual([
+        diagnostic(projectDirectory),
+      ]);
+    };
+
+    storeAndReopen();
+    const stockAtScanStart = observeCompiler();
+    fs.writeFileSync(config, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+    // The stock result completed after the ignored config changed. Its old
+    // decision must survive serialization, and the current tree must miss.
+    store(stockAtScanStart);
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    storeAndReopen();
+
+    fs.writeFileSync(config, '{ "compilerOptions": { "jsxImportSource": "react" } }');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+    storeAndReopen();
+
+    fs.writeFileSync(config, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+    const configuredAtScanStart = observeCompiler();
+    fs.unlinkSync(config);
+    store(configuredAtScanStart);
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+  });
+
+  it.each(["physical", "linked"])(
+    "uses the same compiler decision in native lint and per-file cache replay for a %s project",
+    async (projectPath) => {
+      const file = "src/nested/Items.tsx";
+      const physicalProject = setupReactProject(tempDirectory, "frozen-jsx-config", {
+        files: {
+          [file]: `
+          const rows = [{ title: "Menu", items: ["Home", "Settings"] }];
+          const Items = () => (
+            <section>
+              {rows.map(({ title, items }) => (
+                <article key={title}>
+                  {items.map((item, index) => <p key={index}>{item}</p>)}
+                </article>
+              ))}
+            </section>
+          );
+          export function App() { return <Items />; }
+        `,
+        },
+      });
+      const projectDirectory =
+        projectPath === "linked" ? path.join(tempDirectory, "linked-project") : physicalProject;
+      if (projectDirectory !== physicalProject) {
+        fs.symlinkSync(physicalProject, projectDirectory, "junction");
+      }
+      const configPath = path.join(projectDirectory, "src/nested/tsconfig.app.json");
+      const project = buildTestProject({ rootDirectory: projectDirectory });
+      const scan = async (afterObservation?: () => void) => {
+        const diagnostics = await runOxlint({
+          rootDirectory: projectDirectory,
+          project,
+          perFileLintCacheEnabled: true,
+          sidecarLintCacheEnabled: true,
+          onJsxRuntimeConfigSnapshot: afterObservation,
+          userConfig: { rules: { "react-doctor/no-array-index-as-key": "warn" } },
+        });
+        return diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
+      };
+
+      expect(
+        await scan(() => {
+          fs.writeFileSync(configPath, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+        }),
+      ).toHaveLength(0);
+      const configured = await scan();
+      expect(configured).toHaveLength(1);
+      expect(await scan(() => fs.unlinkSync(configPath))).toEqual(configured);
+      expect(await scan()).toHaveLength(0);
+    },
+  );
+
+  it("bounds JSX compiler discovery to the materialized Git tree", () => {
+    const materializedRoot = path.join(tempDirectory, "snapshot");
+    const project = path.join(materializedRoot, "packages", "app");
+    const source = "src/Items.tsx";
+    fs.mkdirSync(path.join(project, "src"), { recursive: true });
+    fs.writeFileSync(path.join(tempDirectory, ".babelrc.mts"), "export default {};\n");
+
+    expect(captureJsxRuntimeConfigSnapshot(project, [source])).toEqual([
+      { directory: path.join(project, "src"), stock: false },
+    ]);
+    expect(captureJsxRuntimeConfigSnapshot(project, [source], materializedRoot)).toEqual([
+      { directory: path.join(project, "src"), stock: true },
+    ]);
+    fs.writeFileSync(path.join(materializedRoot, ".babelrc.mts"), "export default {};\n");
+    expect(captureJsxRuntimeConfigSnapshot(project, [source], materializedRoot)).toEqual([
+      { directory: path.join(project, "src"), stock: false },
+    ]);
+  });
+
+  it("invalidates a baseline comparison when only its inherited JSX configuration changes", async () => {
+    const file = "src/Items.tsx";
+    const source = [
+      'const rows = [{ title: "Menu", items: ["Home", "Settings"] }];',
+      "const Items = () => (",
+      "  <section>",
+      "    {rows.map(({ title, items }) => (",
+      "      <article key={title}>",
+      "        {items.map((item, index) => <p key={index}>{item}</p>)}",
+      "      </article>",
+      "    ))}",
+      "  </section>",
+      ");",
+      "export function App() { return <Items />; }",
+      "",
+    ].join("\n");
+    const projectDirectory = setupReactProject(tempDirectory, "baseline-inherited-jsx", {
+      files: {
+        [file]: source,
+        "doctor.config.json": '{"rules":{"react-doctor/no-array-index-as-key":"warn"}}',
+      },
+    });
+    initGitRepo(projectDirectory);
+    const ref = commitAll(projectDirectory, "Save the stock baseline");
+    fs.writeFileSync(path.join(projectDirectory, file), source + "export const changed = true;\n");
+    fs.writeFileSync(
+      path.join(projectDirectory, "tsconfig.app.json"),
+      '{"compilerOptions":{"jsxImportSource":"preact"}}',
+    );
+    commitAll(projectDirectory, "Select an alternate JSX runtime for the head");
+
+    const scan = async () => {
+      const result = await inspect(projectDirectory, {
+        includePaths: [file],
+        baseline: { ref, baseFiles: [file], headFiles: [file] },
+        deadCode: false,
+        supplyChain: false,
+        noScore: true,
+        silent: true,
+      });
+      expect(result.baselineDelta?.baseRef).toBe(ref);
+      return result.diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
+    };
+
+    const inheritedConfig = path.join(tempDirectory, ".babelrc.mts");
+    const stockBaseline = await scan();
+    expect(stockBaseline).toHaveLength(1);
+    expect(await scan()).toEqual(stockBaseline);
+    fs.writeFileSync(inheritedConfig, "export default {};\n");
+    const configuredBaseline = await scan();
+    expect(configuredBaseline).toEqual([]);
+    expect(await scan()).toEqual(configuredBaseline);
+    fs.unlinkSync(inheritedConfig);
+    expect(await scan()).toEqual(stockBaseline);
+  });
+
+  it("invalidates cached parent snapshot results when their React renderer resolution changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "snapshot-renderer-closure", {
+      files: {
+        ".gitignore": "/src/report/tsconfig.json\n/src/report/package.json\n",
+        "src/report/App.tsx": String.raw`import { createElement } from "react";
+import { createRoot } from "react-dom\x2fclient";
+const Report = () => null;
+createRoot(document.body).render(createElement(Report, { committed: "ready" }));`,
+      },
+    });
+    const ownerDirectory = path.join(projectDirectory, "src", "report");
+    const resolver = path.join(ownerDirectory, "tsconfig.json");
+    const manifest = path.join(ownerDirectory, "package.json");
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const payload = basePayload(projectDirectory, { analyzedFiles: ["src/report/App.tsx"] });
+    const store = () =>
+      createScanResultCache(projectDirectory).store(key, {
+        ...payload,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, [
+          "src/report/App.tsx",
+        ]),
+      });
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+    store();
+    expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(resolver);
+    expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(manifest);
+
+    fs.writeFileSync(resolver, '{"compilerOptions":{"paths":{"react-dom/client":["./renderer"]}}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(resolver);
+    expect(lookup()).not.toBeNull();
+
+    fs.writeFileSync(manifest, '{"dependencies":{"react-dom":"npm:custom-renderer@1.0.0"}}');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    store();
+    expect(lookup()).not.toBeNull();
+    fs.unlinkSync(manifest);
+    expect(lookup()).toBeNull();
+  });
+
+  it("misses the unchanged Git key after ignored Hook callers appear or change", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "service-hook-closure", {
+      packageJsonExtras: { private: true },
+      files: {
+        ".gitignore": "src/ignored/\n",
+        "src/slots.ts":
+          'import { useState } from "react"; class SlotService { useSlots = () => useState(0); } export const service = new SlotService();',
+        "src/App.tsx":
+          'import { service } from "./slots"; export function App() { service.useSlots(); return null; }',
+      },
+    });
+    const ignoredDirectory = path.join(projectDirectory, "src", "ignored");
+    fs.mkdirSync(ignoredDirectory);
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("missing fixture cache key");
+    const analyzedFiles = ["src/slots.ts", "src/App.tsx"];
+    const payload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    createScanResultCache(projectDirectory).store(key, payload);
+    const lookup = () => createScanResultCache(projectDirectory).lookup(key);
+    expect(lookup()?.serviceHookClosureSnapshot?.directoryPaths).toContain(ignoredDirectory);
+
+    const caller = path.join(ignoredDirectory, "caller.ts");
+    fs.writeFileSync(caller, 'import { service } from "../slots"; service.useSlots();');
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+    fs.unlinkSync(caller);
+    expect(lookup()).not.toBeNull();
+
+    const html = path.join(ignoredDirectory, "page.html");
+    fs.writeFileSync(html, "<div>quiet</div>");
+    createScanResultCache(projectDirectory).store(key, payload);
+    expect(
+      lookup()?.serviceHookClosureSnapshot?.contentPaths.map((contentPath) =>
+        path.normalize(contentPath),
+      ),
+    ).toContain(html);
+    fs.writeFileSync(
+      html,
+      '<script type=module>import { service } from "../slots"; service.useSlots();</script>',
+    );
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(lookup()).toBeNull();
+  });
+
+  it("revalidates a guarded callback provider when an ignored test config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nested-callback-provider", {
+      files: {
+        ".gitignore": "src/vitest.config.ts\n",
+        "src/App.tsx": String.raw`
+          import { "use\x43allback" as memo, "use\x52ef" as ref } from "react";
+          export function App() {
+            const holder = ref(null);
+            if (!holder.current) holder.current = { items: [] };
+            const store = holder.current;
+            return memo(() => store.items, []);
+          }
+        `,
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const key = await cacheKey(projectDirectory, baseOptions());
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const analyzedFiles = ["src/App.tsx"];
+    createScanResultCache(projectDirectory).store(key, {
+      ...basePayload(projectDirectory),
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+
+    const config = path.join(projectDirectory, "src", "vitest.config.ts");
+    fs.writeFileSync(config, "export default {};\n");
+    expect(await cacheKey(projectDirectory, baseOptions())).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
+
+    fs.unlinkSync(config);
+    expect(createScanResultCache(projectDirectory).lookup(key)).not.toBeNull();
+  });
+
+  it("revalidates an external-store diagnostic when the ignored installed React entry changes", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "installed-react-provider", {
+      files: {
+        ".gitignore": "node_modules/\n",
+        "src/App.tsx":
+          "import { useSyncExternalStore } from 'react'; const store = new Set(); const subscribe = () => () => {}; useSyncExternalStore(subscribe, () => store.size);",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = await cacheKey(projectDirectory, options);
+    expect(key).not.toBeNull();
+    if (key === null) return;
+
+    const analyzedFiles = ["src/App.tsx"];
+    const payload = basePayload(projectDirectory, {
+      analyzedFiles,
+      jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+    });
+    createScanResultCache(projectDirectory, true).store(key, payload);
+    expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+    const installed = path.join(projectDirectory, "src", "node_modules", "react");
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(
+      path.join(installed, "package.json"),
+      JSON.stringify({
+        name: "react",
+        version: "19.2.5",
+        main: "index.js",
+        exports: { ".": "./index.js" },
+      }),
+    );
+    const entry = path.join(installed, "index.js");
+    fs.writeFileSync(entry, "exports.useSyncExternalStore = () => 0;");
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+
+    createScanResultCache(projectDirectory, true).store(key, {
+      ...payload,
+      diagnostics: [diagnostic(projectDirectory)],
+    });
+    expect(createScanResultCache(projectDirectory, true).lookup(key)?.diagnostics).toEqual([
+      diagnostic(projectDirectory),
+    ]);
+    fs.rmSync(installed, { recursive: true, force: true });
+    expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
   });
 
   it("merges entries stored by independently loaded cache instances", async () => {
@@ -476,7 +1072,200 @@ describe("scan result cache", () => {
     expect(await cacheKey(projectDirectory, baseOptions())).not.toBeNull();
   });
 
+  it("invalidates a workspace member when an untracked root lint ignore changes", async () => {
+    const repositoryDirectory = setupReactProject(tempDirectory, "workspace-ignore-fingerprint", {
+      packageJsonExtras: { workspaces: ["packages/*"] },
+      files: { ".gitignore": ".prettierignore\n" },
+    });
+    const projectDirectory = setupReactProject(repositoryDirectory, "packages/app", {
+      files: { "src/App.tsx": "export const App = () => <div />;\n" },
+    });
+    initGitRepo(repositoryDirectory, { commit: true });
+
+    const options = baseOptions({ lint: true });
+    const before = await cacheKey(projectDirectory, options);
+    expect(before).not.toBeNull();
+    const ignorePath = path.join(repositoryDirectory, ".prettierignore");
+    fs.writeFileSync(ignorePath, "compiled/\n");
+    const withIgnore = await cacheKey(projectDirectory, options);
+    expect(withIgnore).not.toBeNull();
+    expect(withIgnore).not.toBe(before);
+    fs.unlinkSync(ignorePath);
+    expect(await cacheKey(projectDirectory, options)).toBe(before);
+  });
+
+  it("invalidates a lint result when an ignored Vite config appears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "vite-config-fingerprint", {
+      files: {
+        "src/App.tsx": "export const App = () => <div />;\n",
+        ".gitignore": "vite.config.ts\n",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const before = await cacheKey(projectDirectory, options);
+    expect(before).not.toBeNull();
+    fs.writeFileSync(path.join(projectDirectory, "vite.config.ts"), "export default {};\n");
+    const after = await cacheKey(projectDirectory, options);
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+  });
+
   describe("replay verification", () => {
+    it("rechecks a private watch disposer after an ignored React override", async () => {
+      const projectDirectory = setupReactProject(tempDirectory, "watch-provider-drift", {
+        files: {
+          ".gitignore": "src/tsconfig.json\n",
+          "src/App.tsx": `
+import { useEffect } from "react";
+interface Source {
+  on: (name: string, listener: () => void) => void;
+  off: (name: string, listener: () => void) => void;
+}
+class Watcher {
+  private current: Source | null = null;
+  watch(next: Source) {
+    this.current = next;
+    if (this.current) {
+      const source = this.current;
+      const handler = () => {};
+      source.on("update", handler);
+      return () => source.off("update", handler);
+    }
+    return undefined;
+  }
+}
+export function useUpdates() {
+  const listeners = new Set<() => void>();
+  const source = {
+    on(_event: string, listener: () => void) { listeners.add(listener); },
+    off(_event: string, listener: () => void) { listeners.delete(listener); },
+  };
+  const watcher = new Watcher();
+  useEffect(() => watcher.watch(source), [watcher, source]);
+}`,
+        },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const options = baseOptions({ lint: true });
+      const key = await cacheKey(projectDirectory, options);
+      expect(key).not.toBeNull();
+      if (key === null) return;
+      const analyzedFiles = ["src/App.tsx"];
+      createScanResultCache(projectDirectory, true).store(key, {
+        ...basePayload(projectDirectory),
+        analyzedFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+      });
+      expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+      fs.writeFileSync(
+        path.join(projectDirectory, "src", "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+      );
+      expect(await cacheKey(projectDirectory, options)).toBe(key);
+      expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+    });
+
+    it.each(["src/node_modules/react/package.json", "src/next.config.mjs"])(
+      "rechecks loading provider changes at the same whole-report key: %s",
+      async (alternate) => {
+        const projectDirectory = setupReactProject(tempDirectory, "loading-provider-drift", {
+          files: {
+            "src/App.tsx":
+              'import { useState, useEffect } from "react"; export const App = () => null;',
+            ".gitignore": "node_modules/\nsrc/next.config.mjs\n",
+          },
+        });
+        initGitRepo(projectDirectory, { commit: true });
+        const options = baseOptions({ lint: true });
+        const key = await cacheKey(projectDirectory, options);
+        expect(key).not.toBeNull();
+        if (key === null) return;
+        const analyzedFiles = ["src/App.tsx"];
+        const capturePayload = () =>
+          basePayload(projectDirectory, {
+            analyzedFiles,
+            jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(
+              projectDirectory,
+              analyzedFiles,
+            ),
+          });
+        createScanResultCache(projectDirectory, true).store(key, capturePayload());
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+        const changedPath = path.join(projectDirectory, alternate);
+        fs.mkdirSync(path.dirname(changedPath), { recursive: true });
+        fs.writeFileSync(
+          changedPath,
+          alternate.endsWith(".json")
+            ? '{"name":"react","version":"19.2.5","exports":"./replacement.js"}'
+            : "export default { webpack(config) { return config; } };",
+        );
+        expect(await cacheKey(projectDirectory, options)).toBe(key);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+        createScanResultCache(projectDirectory, true).store(key, capturePayload());
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).not.toBeNull();
+
+        if (alternate.endsWith(".json")) {
+          fs.rmSync(path.dirname(changedPath), { recursive: true });
+        } else {
+          fs.unlinkSync(changedPath);
+        }
+        expect(await cacheKey(projectDirectory, options)).toBe(key);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+      },
+    );
+
+    it.each(["src/yield-to-host.ts", "src/yield-to-host.js"])(
+      "does not replay lint after writing the ignored host-yield provider %s",
+      async (changedProvider) => {
+        const projectDirectory = setupReactProject(tempDirectory, "imported-host-yield", {
+          files: {
+            ".gitignore": `/${changedProvider}\n`,
+            "src/App.tsx": `
+            import { yieldToHost } from "./yield-to-host";
+            export const App = () => null;
+            export const run = async (items: string[]) => {
+              for (const item of items) {
+                await yieldToHost();
+                consume(item);
+              }
+            };
+          `,
+            "src/yield-to-host.ts": `
+            export async function yieldToHost(delay = 0) {
+              await new Promise((resolve) => {
+                setTimeout(() => resolve(), delay);
+              });
+            }
+          `,
+          },
+        });
+        initGitRepo(projectDirectory, { commit: true });
+        const options = baseOptions({ lint: true });
+        const key = await cacheKey(projectDirectory, options);
+        expect(key).not.toBeNull();
+        if (key === null) return;
+
+        const analyzedFiles = ["src/App.tsx"];
+        const payload = basePayload(projectDirectory, {
+          analyzedFiles,
+          jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(
+            projectDirectory,
+            analyzedFiles,
+          ),
+        });
+        createScanResultCache(projectDirectory, true).store(key, payload);
+        fs.writeFileSync(
+          path.join(projectDirectory, changedProvider),
+          "export const yieldToHost = () => Promise.resolve();\n",
+        );
+        expect(await cacheKey(projectDirectory, options)).toBe(key);
+        expect(createScanResultCache(projectDirectory, true).lookup(key)).toBeNull();
+      },
+    );
+
     it("misses when the manifest content changed since the payload was stored", async () => {
       const projectDirectory = setupReactProject(tempDirectory, "manifest-drift", {
         files: { "src/App.tsx": "export const App = () => <div />;\n" },
@@ -721,5 +1510,147 @@ describe("scan result cache", () => {
     });
 
     expect(verboseResult.diagnostics).toEqual([diagnostic(projectDirectory)]);
+  });
+});
+
+describe("workspace declaration scan-cache eligibility", () => {
+  it.each(SCAN_RESULT_CACHE_WORKSPACE_DEPENDENCY_SECTIONS)(
+    "reads %s again before reusing a repository identity",
+    async (section) => {
+      const projectDirectory = setupReactProject(tempDirectory, `transition-${section}`, {
+        files: { "src/App.tsx": "export const App = () => <div />;\n" },
+        packageJsonExtras: { [section]: { "relay-kit": "workspace:^" } },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const manifestPath = path.join(projectDirectory, "package.json");
+      const originalManifest = fs.readFileSync(manifestPath, "utf8");
+      const normalizedDate = new Date(fs.statSync(manifestPath).mtime.getTime());
+      fs.utimesSync(manifestPath, normalizedDate, normalizedDate);
+      const originalStats = fs.statSync(manifestPath);
+      const invocationState = createScanResultCacheInvocationState();
+      const initialKey = await cacheKey(
+        projectDirectory,
+        baseOptions(),
+        VERSION,
+        null,
+        invocationState,
+      );
+      expect(initialKey).not.toBeNull();
+      expect(invocationState.repositoryIdentityByRoot.size).toBe(1);
+      const initialIdentities = [...invocationState.repositoryIdentityByRoot];
+      const initialIdentityPromise = invocationState.firstProjectIdentity;
+      const workspaceManifest = originalManifest.replace('"workspace:^"', '"workspace:*"');
+      expect(workspaceManifest).not.toBe(originalManifest);
+      expect(Buffer.byteLength(workspaceManifest)).toBe(Buffer.byteLength(originalManifest));
+      fs.writeFileSync(manifestPath, workspaceManifest);
+      fs.utimesSync(manifestPath, originalStats.atime, originalStats.mtime);
+      expect(fs.statSync(manifestPath).size).toBe(originalStats.size);
+      expect(fs.statSync(manifestPath).mtimeMs).toBe(originalStats.mtimeMs);
+      expect(
+        await cacheKey(projectDirectory, baseOptions(), VERSION, null, invocationState),
+      ).toBeNull();
+      expect([...invocationState.repositoryIdentityByRoot]).toEqual(initialIdentities);
+      expect(invocationState.firstProjectIdentity).toBe(initialIdentityPromise);
+      fs.writeFileSync(manifestPath, originalManifest);
+      fs.utimesSync(manifestPath, originalStats.atime, originalStats.mtime);
+      expect(await cacheKey(projectDirectory, baseOptions(), VERSION, null, invocationState)).toBe(
+        initialKey,
+      );
+    },
+  );
+
+  it.each(["workspace:^", "workspace:~", "workspace:../relay-kit", "file:../relay-kit", "^1.0.0"])(
+    "preserves eligibility for the unsupported relay protocol %s",
+    (dependencyVersion) => {
+      const projectDirectory = setupReactProject(tempDirectory, "ordinary-dependency", {
+        packageJsonExtras: { dependencies: { "relay-kit": dependencyVersion } },
+      });
+      expect(canUseWorkspaceIndependentScanCache(projectDirectory)).toBe(true);
+    },
+  );
+
+  it.each(SCAN_RESULT_CACHE_WORKSPACE_DEPENDENCY_SECTIONS)(
+    "does not cache an uncertain %s shape",
+    async (section) => {
+      const projectDirectory = setupReactProject(tempDirectory, `malformed-${section}`, {
+        files: { "src/App.tsx": "export const App = () => <div />;\n" },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const invocationState = createScanResultCacheInvocationState();
+      expect(
+        await cacheKey(projectDirectory, baseOptions(), VERSION, null, invocationState),
+      ).not.toBeNull();
+      for (const dependencies of [null, [], true, "workspace:*", { "relay-kit": null }]) {
+        fs.writeFileSync(
+          path.join(projectDirectory, "package.json"),
+          JSON.stringify({ name: "uncertain-dependencies", [section]: dependencies }),
+        );
+        expect(
+          await cacheKey(projectDirectory, baseOptions(), VERSION, null, invocationState),
+        ).toBeNull();
+      }
+    },
+  );
+
+  it.each(["null", "[]", "true", '"package"', "{"])(
+    "refuses an uncertain own manifest %s",
+    (contents) => {
+      const projectDirectory = setupReactProject(tempDirectory, "uncertain-own-manifest");
+      fs.writeFileSync(path.join(projectDirectory, "package.json"), contents);
+      expect(canUseWorkspaceIndependentScanCache(projectDirectory)).toBe(false);
+    },
+  );
+
+  it("does not substitute an ancestor manifest when the own manifest disappears", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nested/consumer", {
+      files: { "src/App.tsx": "export const App = () => <div />;\n" },
+    });
+    fs.writeFileSync(
+      path.join(tempDirectory, "package.json"),
+      JSON.stringify({ name: "ancestor" }),
+    );
+    initGitRepo(tempDirectory, { commit: true });
+    const invocationState = createScanResultCacheInvocationState();
+    expect(
+      await cacheKey(projectDirectory, baseOptions(), VERSION, null, invocationState),
+    ).not.toBeNull();
+    fs.rmSync(path.join(projectDirectory, "package.json"));
+    expect(
+      await cacheKey(projectDirectory, baseOptions(), VERSION, null, invocationState),
+    ).toBeNull();
+  });
+
+  it("refuses directory and oversized manifests", () => {
+    const projectDirectory = setupReactProject(tempDirectory, "nonregular-manifest");
+    const manifestPath = path.join(projectDirectory, "package.json");
+    fs.rmSync(manifestPath);
+    fs.mkdirSync(manifestPath);
+    expect(canUseWorkspaceIndependentScanCache(projectDirectory)).toBe(false);
+    fs.rmSync(manifestPath, { recursive: true });
+    fs.writeFileSync(manifestPath, " ".repeat(SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) + "{}");
+    expect(canUseWorkspaceIndependentScanCache(projectDirectory)).toBe(false);
+    expect(canUseWorkspaceIndependentScanCache(path.join(projectDirectory, "missing"))).toBe(false);
+  });
+
+  it("reads the canonical own manifest through a linked directory ancestor", () => {
+    const projectDirectory = setupReactProject(tempDirectory, "canonical/consumer");
+    const aliasDirectory = path.join(tempDirectory, "linked");
+    fs.symlinkSync(path.dirname(projectDirectory), aliasDirectory, "junction");
+    const aliasedProjectDirectory = path.join(aliasDirectory, "consumer");
+    expect(canUseWorkspaceIndependentScanCache(aliasedProjectDirectory)).toBe(true);
+    fs.writeFileSync(
+      path.join(projectDirectory, "package.json"),
+      JSON.stringify({ dependencies: { "relay-kit": "workspace:*" } }),
+    );
+    expect(canUseWorkspaceIndependentScanCache(aliasedProjectDirectory)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a linked own manifest", () => {
+    const projectDirectory = setupReactProject(tempDirectory, "linked-manifest");
+    const manifestPath = path.join(projectDirectory, "package.json");
+    const targetManifestPath = path.join(tempDirectory, "manifest-target.json");
+    fs.renameSync(manifestPath, targetManifestPath);
+    fs.symlinkSync(targetManifestPath, manifestPath, "file");
+    expect(canUseWorkspaceIndependentScanCache(projectDirectory)).toBe(false);
   });
 });

@@ -1,20 +1,28 @@
+import { isReadonlyIndexOfDelimiterGuarded } from "./utils/is-readonly-index-of-delimiter-guarded.js";
+import { isNativeLocationQuestionSplitPart } from "./utils/is-native-location-question-split-part.js";
 import { EMPTY_RULE_VISITORS } from "../../utils/empty-rule-visitors.js";
+import { isNativeTouchendChangedTouchRead } from "./utils/is-native-touchend-changed-touch-read.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { isAlwaysMatchingRegexPattern } from "../../utils/is-always-matching-regex-pattern.js";
+import { isAlwaysMatchingLiteralStarRegexCall } from "./utils/is-always-matching-literal-star-regex-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isNonSourceFilename } from "../../utils/is-non-source-filename.js";
 import { isPresenceProvenBeforeNode } from "../../utils/is-presence-proven-before-node.js";
+import { nodeDominatesNode } from "../../utils/node-dominates-node.js";
 import { singleExpressionPredicateBody } from "../../utils/single-expression-predicate-body.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { unwrapNegativeGuardForm } from "../../utils/unwrap-negative-guard-form.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import type { RuleVisitors } from "../../utils/rule-visitors.js";
+import { hasStringSplitPrototypeExposure } from "./utils/has-string-split-prototype-exposure.js";
 
 const REGEX_RESULT_METHOD_NAMES = new Set(["exec", "match"]);
 const TOUCH_LIST_PROPERTY_NAMES = new Set(["changedTouches", "touches", "targetTouches"]);
@@ -310,7 +318,11 @@ const isRegexResultDerefGuarded = (
   return someDominatingTestHasCall(node, (call) => areGuardExpressionsEqual(call, regexResultCall));
 };
 
-const isAlwaysMatchRegexResult = (regexResultCall: EsTreeNode, partIndex: number): boolean => {
+const isAlwaysMatchRegexResult = (
+  regexResultCall: EsTreeNode,
+  partIndex: number,
+  context: RuleContext,
+): boolean => {
   if (partIndex !== 0) return false;
   if (!isNodeOfType(regexResultCall, "CallExpression")) return false;
   if (!isNodeOfType(regexResultCall.callee, "MemberExpression")) return false;
@@ -325,7 +337,10 @@ const isAlwaysMatchRegexResult = (regexResultCall: EsTreeNode, partIndex: number
   if (!regexOperand || !isNodeOfType(regexOperand, "Literal") || !("regex" in regexOperand)) {
     return false;
   }
-  return isAlwaysMatchingRegexPattern(regexOperand.regex?.pattern, regexOperand.regex?.flags);
+  return (
+    isAlwaysMatchingRegexPattern(regexOperand.regex?.pattern, regexOperand.regex?.flags) ||
+    isAlwaysMatchingLiteralStarRegexCall(regexResultCall, context)
+  );
 };
 
 // `"1.2.3".split(".")[1]` — splitting a string literal by a string-literal
@@ -340,6 +355,42 @@ const isStaticallyPresentSplitPart = (splitCall: EsTreeNode, partIndex: number):
     return false;
   }
   return receiver.value.split(delimiter.value).length > partIndex;
+};
+
+const matchesReadonlyConstSplitPart = (
+  splitCall: EsTreeNode,
+  partIndex: number,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(splitCall, "CallExpression") ||
+    splitCall.optional ||
+    splitCall.arguments.length !== 1 ||
+    !isNodeOfType(splitCall.callee, "MemberExpression") ||
+    splitCall.callee.optional ||
+    !Number.isInteger(partIndex)
+  ) {
+    return false;
+  }
+  const receiver = stripParenExpression(splitCall.callee.object);
+  const delimiter = splitCall.arguments[0];
+  if (
+    !isNodeOfType(receiver, "Identifier") ||
+    !isNodeOfType(delimiter, "Literal") ||
+    typeof delimiter.value !== "string"
+  ) {
+    return false;
+  }
+  const symbol = context.scopes.symbolFor(receiver);
+  const initializer = symbol ? getDirectConstInitializer(symbol) : null;
+  if (!initializer) return false;
+  const value = stripParenExpression(initializer);
+  return (
+    isNodeOfType(value, "Literal") &&
+    typeof value.value === "string" &&
+    value.value.split(delimiter.value).length > partIndex &&
+    nodeDominatesNode(initializer, receiver, context)
+  );
 };
 
 // A dominating condition that guarantees the delimiter exists before the
@@ -439,6 +490,88 @@ const isSplitPartDerefGuarded = (node: EsTreeNode, splitCall: EsTreeNode): boole
         (comparison.right === call && comparison.operator === "<"))
     );
   });
+};
+
+const getImmediateIfTestForReturn = (node: EsTreeNode): EsTreeNode | null => {
+  let expression = findTransparentExpressionRoot(node);
+  const call = expression.parent;
+  if (isNodeOfType(call, "CallExpression") && call.callee === expression) {
+    expression = findTransparentExpressionRoot(call);
+  }
+
+  const returned = expression.parent;
+  if (!isNodeOfType(returned, "ReturnStatement") || returned.argument !== expression) return null;
+  const parent = returned.parent;
+  const branch =
+    isNodeOfType(parent, "BlockStatement") && parent.body.length === 1 ? parent : returned;
+  const condition = branch.parent;
+  return isNodeOfType(condition, "IfStatement") && condition.consequent === branch
+    ? stripParenExpression(condition.test)
+    : null;
+};
+
+// A primitive string with a nonempty prefix contains that separator at index
+// zero. Native split without a limit therefore produces at least two parts.
+const isFirstSplitPartProvenByStringPrefix = (
+  node: EsTreeNode,
+  splitCall: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(splitCall, "CallExpression") ||
+    splitCall.optional ||
+    !isNodeOfType(splitCall.callee, "MemberExpression") ||
+    splitCall.callee.optional ||
+    splitCall.arguments.length !== 1
+  ) {
+    return false;
+  }
+
+  const separator = stripParenExpression(splitCall.arguments[0]);
+  if (
+    !isNodeOfType(separator, "Literal") ||
+    typeof separator.value !== "string" ||
+    !separator.value
+  ) {
+    return false;
+  }
+  const receiver = stripParenExpression(splitCall.callee.object);
+  if (!isNodeOfType(receiver, "Identifier")) return false;
+  const symbol = context.scopes.symbolFor(receiver);
+  if (!symbol || (symbol.kind !== "const" && symbol.kind !== "parameter")) return false;
+
+  const condition = getImmediateIfTestForReturn(node);
+  if (!isNodeOfType(condition, "LogicalExpression") || condition.operator !== "&&") return false;
+  const typeCheck = stripParenExpression(condition.left);
+  if (!isNodeOfType(typeCheck, "BinaryExpression") || typeCheck.operator !== "===") return false;
+  const left = stripParenExpression(typeCheck.left);
+  const right = stripParenExpression(typeCheck.right);
+  const typeofReceiver = isNodeOfType(left, "UnaryExpression") ? left : right;
+  const expectedType = typeofReceiver === left ? right : left;
+  if (
+    !isNodeOfType(typeofReceiver, "UnaryExpression") ||
+    typeofReceiver.operator !== "typeof" ||
+    context.scopes.symbolFor(stripParenExpression(typeofReceiver.argument)) !== symbol ||
+    !isNodeOfType(expectedType, "Literal") ||
+    expectedType.value !== "string"
+  ) {
+    return false;
+  }
+
+  const prefixCheck = stripParenExpression(condition.right);
+  if (
+    !isNodeOfType(prefixCheck, "CallExpression") ||
+    prefixCheck.optional ||
+    !isNodeOfType(prefixCheck.callee, "MemberExpression") ||
+    prefixCheck.callee.optional ||
+    getStaticPropertyName(prefixCheck.callee) !== "startsWith" ||
+    context.scopes.symbolFor(stripParenExpression(prefixCheck.callee.object)) !== symbol ||
+    prefixCheck.arguments.length !== 1
+  ) {
+    return false;
+  }
+  const prefix = stripParenExpression(prefixCheck.arguments[0]);
+  return isNodeOfType(prefix, "Literal") && prefix.value === separator.value;
 };
 
 // Producers with a statically known shape: `toISOString()` always contains
@@ -647,6 +780,7 @@ export const noArrayIndexDerefWithoutBoundsOrEmptyGuard = defineRule({
     const filename = context.filename ?? "";
     if (isNonSourceFilename(filename)) return EMPTY_RULE_VISITORS;
 
+    let stringSplitPrototypeExposed: boolean | undefined;
     return {
       MemberExpression(node: EsTreeNodeOfType<"MemberExpression">) {
         // The deref boundary itself is optional-chained — already null-safe.
@@ -664,7 +798,11 @@ export const noArrayIndexDerefWithoutBoundsOrEmptyGuard = defineRule({
         if (isRegexResultCall(base)) {
           if (
             isNumericLiteral(index) &&
-            isAlwaysMatchRegexResult(base, Number((index as EsTreeNodeOfType<"Literal">).value))
+            isAlwaysMatchRegexResult(
+              base,
+              Number((index as EsTreeNodeOfType<"Literal">).value),
+              context,
+            )
           ) {
             return;
           }
@@ -685,8 +823,17 @@ export const noArrayIndexDerefWithoutBoundsOrEmptyGuard = defineRule({
           const partIndex = Number((index as EsTreeNodeOfType<"Literal">).value);
           if (isStaticallyPresentSplitPart(base, partIndex)) return;
           if (isKnownFormatSplitPart(base, partIndex, context)) return;
+          if (isNativeLocationQuestionSplitPart(base, partIndex, context)) return;
           if (isSplitPartDerefGuarded(node, base)) return;
+          if (isReadonlyIndexOfDelimiterGuarded(node, base, partIndex, context.scopes)) return;
           if (isInsideFilteredIterationCallback(node, base)) return;
+          if (
+            matchesReadonlyConstSplitPart(base, partIndex, context) ||
+            (partIndex === 1 && isFirstSplitPartProvenByStringPrefix(node, base, context))
+          ) {
+            stringSplitPrototypeExposed ??= hasStringSplitPrototypeExposure(context.scopes);
+            if (!stringSplitPrototypeExposed) return;
+          }
           context.report({ node, message: MESSAGE });
           return;
         }
@@ -696,6 +843,7 @@ export const noArrayIndexDerefWithoutBoundsOrEmptyGuard = defineRule({
         // (`e.touches.length`, a repeated `e.touches[0]` check), which is the
         // message's own remediation.
         if (isTouchListAccess(base) && isInsideTouchEndHandler(node, context)) {
+          if (isNativeTouchendChangedTouchRead(node, context)) return;
           if (isTouchDerefGuarded(node, base)) return;
           context.report({ node, message: MESSAGE });
         }

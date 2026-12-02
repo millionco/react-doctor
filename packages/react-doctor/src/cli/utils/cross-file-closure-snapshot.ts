@@ -6,6 +6,7 @@ import {
   collectCrossFileDependencyProbes,
   hasPotentialCallerEventListSource,
   mayUseAppendOnlyExternalStoreProvider,
+  mayUseOwnedStockEditorHandoff,
   mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
@@ -151,6 +152,7 @@ export const createCrossFileClosureSnapshot = (
       )
         ruleIds.push("no-adjust-state-on-prop-change");
       if (mayUseAppendOnlyExternalStoreProvider(sourceText)) ruleIds.push("no-array-index-as-key");
+      if (mayUseOwnedStockEditorHandoff(sourceText)) ruleIds.push("no-pass-data-to-parent");
       if (ruleIds.length === 0) continue;
       const trace = collectCrossFileDependencyProbes({
         absoluteFilePath: filename,

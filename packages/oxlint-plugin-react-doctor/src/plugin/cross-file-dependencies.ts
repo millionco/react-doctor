@@ -1,4 +1,8 @@
 import { isSupportedExternalStoreProvider } from "./rules/correctness/utils/is-supported-external-store-provider.js";
+import {
+  hasPotentialOwnedStockEditorHandoff,
+  mayUseOwnedStockEditorHandoff,
+} from "./rules/state-and-effects/utils/is-owned-stock-editor-handoff.js";
 import { collectPrivateFluentEventRegistrations } from "./utils/collect-private-fluent-event-registrations.js";
 import { mayUseNativeOffsetMeasurementReset } from "./rules/state-and-effects/utils/is-native-offset-measurement-reset.js";
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
@@ -1388,6 +1392,25 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["hook-use-state", collectPropTypesObjectValidatorDependencies],
     ["no-ref-current-in-render", collectRefCurrentDependencies],
     ["no-promise-then-side-effect-in-effect-without-catch", collectOidcUserManagerDependencies],
+    [
+      "no-pass-data-to-parent",
+      ({ sourceText, staticImports, getProgram }) => {
+        if (
+          !mayUseOwnedStockEditorHandoff(sourceText) ||
+          !staticImports.some(
+            ({ moduleRequest, entries }) =>
+              moduleRequest.value === "easymde" &&
+              entries.some(({ importName, isType }) => !isType && importName.kind === "Default"),
+          )
+        )
+          return;
+        const program = getProgram();
+        attachParentReferences(program);
+        // The worker observes the live provider when it proves this handoff.
+        // Keep such results out of the cache until that observation is pinned.
+        if (hasPotentialOwnedStockEditorHandoff(program, analyzeScopes(program))) return false;
+      },
+    ],
     ["no-pass-live-state-to-parent", collectLiveStateDependencies],
     ["no-barrel-import", collectNoBarrelImportDependencies],
     ["nextjs-async-dynamic-api-not-awaited", collectNearestManifestDependencies],

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   FAST_REFRESH_CONFIG_FILENAMES,
+  MOTION_PROVIDER_CONFIG_FILENAMES,
   REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,
   REACT_TEST_PROVIDER_CONFIG_FILENAMES,
   RUNTIME_BUILD_CONFIG_FILENAMES,
@@ -39,6 +40,7 @@ const RUNTIME_BUILD_CONFIG_SCRIPT =
   /\b(?:rollup|webpack|rspack|rsbuild)\b[^\r\n]*\s(?:--config|-c)(?:\s|=|$)/;
 const TEST_PROVIDER_CONFIG_SCRIPT =
   /\b(?:vitest|jest)\b[^\r\n]*\s(?:--config|-c|--workspace|--root|--rootDir|--projects)(?:\s|=|$)/;
+const PATCH_PACKAGE_SCRIPT = /(?:^|[;&|\s])patch-package(?:[;&|\s]|$)/;
 const WORKSPACE_PROVIDER_KEY =
   /(?:^|[,{\n])[ \t]*(?:"|')?(?:overrides|patchedDependencies)(?:"|')?[ \t]*:/;
 
@@ -74,7 +76,12 @@ const hasManifestOverride = (
   const pnpm = manifest?.pnpm;
   const alias = manifest?.alias;
   const checkSelfReference = additionalSource !== undefined;
-  const packageNames = additionalSource === "react-dom/client" ? ["react", "react-dom"] : ["react"];
+  const packageNames = [
+    "react",
+    ...(additionalSource !== undefined && additionalSource !== "react"
+      ? [additionalSource.split("/")[0]]
+      : []),
+  ];
   const dependencies = [
     manifest?.dependencies,
     manifest?.devDependencies,
@@ -94,7 +101,12 @@ const hasManifestOverride = (
       alias !== null &&
       ["react", additionalSource].some((name) => Object.hasOwn(alias, name))) ||
     (checkTestProviders && [manifest?.jest, manifest?.vitest].some(isNonemptyMap)) ||
-    (additionalSource === "react" &&
+    (MOTION_SCROLL_IMPORT_SOURCES.some((source) => source === additionalSource) &&
+      (dependencies.some((entries) => entries?.["patch-package"] !== undefined) ||
+        Object.values(manifest?.scripts ?? {}).some(
+          (script) => typeof script === "string" && PATCH_PACKAGE_SCRIPT.test(script),
+        ))) ||
+    (additionalSource !== undefined &&
       [manifest?.alias, manifest?.babel, manifest?.source].some(isNonemptyMap)) ||
     (typeof pnpm === "object" &&
       pnpm !== null &&
@@ -130,15 +142,20 @@ const hasConfiguredReactImportOverrideInDirectory = (
   checkTestProviders = false,
 ): boolean => {
   // HACK: a Vite config may replace React through its resolver without changing the import.
+  const rejectUnreadableConfig = MOTION_SCROLL_IMPORT_SOURCES.some(
+    (source) => source === additionalSource,
+  );
   const runtimeFilenames =
     additionalSource === "react" || additionalSource === "react-dom/client"
       ? REACT_RUNTIME_CONFIG_FILENAMES
       : additionalSource
         ? RUNTIME_BUILD_CONFIG_FILENAMES
         : VITE_CONFIG_FILENAMES;
-  const configFilenames = checkTestProviders
-    ? [...runtimeFilenames, ...REACT_TEST_PROVIDER_CONFIG_FILENAMES]
-    : runtimeFilenames;
+  const configFilenames = [
+    ...runtimeFilenames,
+    ...(checkTestProviders ? REACT_TEST_PROVIDER_CONFIG_FILENAMES : []),
+    ...(rejectUnreadableConfig ? MOTION_PROVIDER_CONFIG_FILENAMES : []),
+  ];
   let directory = initialDirectory;
   while (true) {
     const unverifiedSnapshot = path.join(directory, UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME);
@@ -161,6 +178,7 @@ const hasConfiguredReactImportOverrideInDirectory = (
         omittedRuntimeConfigs,
         verifiedCompilerConfigs,
         checkJsxFactory,
+        rejectUnreadableConfig,
       ) ||
       (checkJsxFactory &&
         (hasConfiguredTsconfigImportResolution(directory, "react/jsx-runtime") ||
@@ -171,6 +189,9 @@ const hasConfiguredReactImportOverrideInDirectory = (
           directory,
           additionalSource,
           omittedRuntimeConfigs,
+          undefined,
+          false,
+          rejectUnreadableConfig,
         )) ||
       hasManifestOverride(directory, additionalSource, checkTestProviders) ||
       hasWorkspaceOverrides(directory, additionalSource !== undefined) ||
@@ -247,6 +268,35 @@ export const hasConfiguredReactImportOverrideAbove = (
     return true;
   }
 };
+
+export const MOTION_SCROLL_IMPORT_SOURCES = ["motion/react", "framer-motion"] as const;
+
+export const hasStockMotionScrollProvider = (
+  filename: string | undefined,
+  source: string,
+): boolean => {
+  if (
+    !filename ||
+    !path.isAbsolute(filename) ||
+    !MOTION_SCROLL_IMPORT_SOURCES.some((provider) => provider === source)
+  )
+    return false;
+  const directory = findNearestPackageDirectory(filename);
+  if (!directory) return false;
+  const manifest = readPackageManifest(directory);
+  const packageName = source === "motion/react" ? "motion" : source;
+  const version = manifest?.dependencies?.[packageName] ?? manifest?.devDependencies?.[packageName];
+  return (
+    typeof version === "string" &&
+    /^[~^]?(?:11|12)\.\d+\.\d+$/u.test(version) &&
+    !hasConfiguredReactHookOverride(filename) &&
+    !hasConfiguredReactImportOverride(filename, source)
+  );
+};
+
+export const mayUseGuardedMotionScrollDisposer = (sourceText: string): boolean =>
+  MOTION_SCROLL_IMPORT_SOURCES.some((source) => sourceText.includes(source)) ||
+  sourceText.includes("\\");
 
 export const hasConfiguredReactJsxOverride = (filename: string | undefined): boolean =>
   hasConfiguredReactImportOverride(filename, "react", undefined, undefined, undefined, true);

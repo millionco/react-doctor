@@ -24,6 +24,9 @@ import type { ReactDoctorConfig } from "@react-doctor/core";
 import {
   hasConfiguredReactJsxOverride,
   hasConfiguredReactHookOverride,
+  hasStockMotionScrollProvider,
+  MOTION_SCROLL_IMPORT_SOURCES,
+  mayUseGuardedMotionScrollDisposer,
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
   mayUseSharedWindowTimeoutCleanup,
@@ -664,6 +667,7 @@ const collectReactProviderDirectories = (
       if (
         mayUseConciseObserverCleanup(sourceText) ||
         mayUseGuardedRefCallback(sourceText) ||
+        mayUseGuardedMotionScrollDisposer(sourceText) ||
         mayUseSharedWindowTimeoutCleanup(sourceText)
       ) {
         directories.add(path.dirname(filename));
@@ -685,6 +689,9 @@ const computeReactProviderFingerprint = (directories: ReadonlyArray<string>): st
           directory,
           hasConfiguredReactJsxOverride(filename),
           hasConfiguredReactHookOverride(filename),
+          ...MOTION_SCROLL_IMPORT_SOURCES.map((source) =>
+            hasStockMotionScrollProvider(filename, source),
+          ),
         ];
       }),
     ),

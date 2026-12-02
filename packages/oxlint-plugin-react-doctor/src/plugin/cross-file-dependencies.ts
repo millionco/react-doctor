@@ -84,6 +84,8 @@ import {
 import {
   hasConfiguredReactJsxOverride,
   hasConfiguredReactHookOverride,
+  hasStockMotionScrollProvider,
+  MOTION_SCROLL_IMPORT_SOURCES,
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
   mayUseSharedWindowTimeoutCleanup,
@@ -348,6 +350,10 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     getSelectedReactJsxConfiguration(input.absoluteFilePath);
     hasConfiguredJsxRuntime(input.absoluteFilePath);
     hasStockInstalledReactJsxRuntime(input.absoluteFilePath);
+  }
+  for (const source of MOTION_SCROLL_IMPORT_SOURCES) {
+    if (flattenImportEntries(input.staticImports).some((entry) => entry.source === source))
+      hasStockMotionScrollProvider(input.absoluteFilePath, source);
   }
   if (usesReactEffect && mayUseSharedWindowTimeoutCleanup(input.sourceText)) {
     hasConfiguredReactHookOverride(input.absoluteFilePath);

@@ -4,7 +4,11 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS } from "../constants/thresholds.js";
 import { collectCrossFileProbes } from "./cross-file-probe-recorder.js";
-import { resetTsconfigAliasCaches, resolveTsconfigAliasPath } from "./resolve-tsconfig-alias.js";
+import {
+  parseTsconfigJson,
+  resetTsconfigAliasCaches,
+  resolveTsconfigAliasPath,
+} from "./resolve-tsconfig-alias.js";
 
 let temporaryDirectory: string;
 
@@ -95,6 +99,11 @@ describe("resolveTsconfigAliasPath", () => {
     const target = writeFile("src/Thing.tsx", "export const Thing = () => null;");
     const fromFile = path.join(temporaryDirectory, "src/page.tsx");
     expect(resolveTsconfigAliasPath(fromFile, "@/Thing")).toBe(target);
+  });
+
+  it("keeps commas in string values when removing structural trailing commas", () => {
+    const source = '{"closing": ",}", "array": [",]", /* trailing */],}';
+    expect(parseTsconfigJson(source)).toEqual({ closing: ",}", array: [",]"] });
   });
 
   it("follows `extends` to inherit paths from a base config", () => {

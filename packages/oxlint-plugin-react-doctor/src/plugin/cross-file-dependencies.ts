@@ -89,6 +89,7 @@ import {
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
   mayUseSharedWindowTimeoutCleanup,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -1505,6 +1506,34 @@ export const collectCrossFileDependencyProbes = (input: {
     )
   ) {
     return null;
+  }
+
+  if (
+    input.ruleIds.includes("effect-needs-cleanup") &&
+    mayUseQualifiedSharedWindowTimeoutCleanup(input.sourceText)
+  ) {
+    const imports = flattenImportEntries(staticImports);
+    const hasRenderer = imports.some(
+      ({ source, exportedName }) => source === "react-dom/client" && exportedName === "createRoot",
+    );
+    const hasState = imports.some(
+      ({ source, exportedName }) => source === "react" && exportedName === "useState",
+    );
+    if (hasRenderer && hasState) {
+      let hasTimer = false;
+      walkAst(getProgram(), (node) => {
+        if (hasTimer) return false;
+        if (
+          isNodeOfType(node, "CallExpression") &&
+          isNodeOfType(node.callee, "Identifier") &&
+          node.callee.name === "setTimeout"
+        ) {
+          hasTimer = true;
+          return false;
+        }
+      });
+      if (hasTimer) return null;
+    }
   }
 
   let canCache = true;

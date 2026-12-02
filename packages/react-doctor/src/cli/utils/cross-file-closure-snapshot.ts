@@ -6,6 +6,7 @@ import {
   collectCrossFileDependencyProbes,
   mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
+  mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -102,6 +103,7 @@ export const createCrossFileClosureSnapshot = (
       if (
         mayUseReactStateProvider(sourceText) ||
         mayUseDeferredDocumentListener(sourceText) ||
+        mayUseQualifiedSharedWindowTimeoutCleanup(sourceText) ||
         (sourceText.includes("for") && sourceText.includes("of")) ||
         sourceText.includes("node:timers") ||
         (sourceText.includes("class") && sourceText.includes("watch")) ||

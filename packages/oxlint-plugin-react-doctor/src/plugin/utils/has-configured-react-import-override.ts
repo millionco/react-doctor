@@ -353,3 +353,10 @@ export const mayUseSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
     sourceText.includes("addEventListener") &&
     sourceText.includes("removeEventListener")) ||
   sourceText.includes("\\");
+
+export const mayUseQualifiedSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
+  mayUseSharedWindowTimeoutCleanup(sourceText) &&
+  ((sourceText.includes("react-dom/client") &&
+    sourceText.includes("createRoot") &&
+    sourceText.includes("useState")) ||
+    sourceText.includes("\\"));

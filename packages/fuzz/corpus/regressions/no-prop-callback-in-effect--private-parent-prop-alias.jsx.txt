@@ -1,0 +1,30 @@
+// rule: no-prop-callback-in-effect
+// weakness: parent-input-alias
+// source: authored regression
+// verdict: fail
+
+import { createElement, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+function CommitNotice({ input, report, draftText }) {
+  const [draft, setDraft] = useState("");
+  const forwarded = input;
+  const [snapshot, setSnapshot] = useState(() => forwarded);
+  if (!Object.is(snapshot, forwarded)) {
+    setSnapshot(() => forwarded);
+  }
+
+  const recipient = useRef(report);
+  recipient.current = report;
+  useEffect(() => {
+    recipient.current?.(snapshot);
+  }, [snapshot]);
+
+  return <button onClick={() => setDraft(draftText)}>{draft}</button>;
+}
+
+const root = createRoot(document.createElement("div"));
+export const renderNotice = (value, receiver) =>
+  root.render(
+    createElement(CommitNotice, { input: value, report: receiver, draftText: "local edit" }),
+  );

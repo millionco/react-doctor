@@ -2,7 +2,9 @@ import type { ScopeAnalysis, SymbolDescriptor } from "../../../semantic/scope-an
 import type { EsTreeNode } from "../../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
+import { getDirectConstInitializer } from "../../../utils/get-direct-const-initializer.js";
 import { getStaticPropertyName } from "../../../utils/get-static-property-name.js";
+import { hasAlternateInstalledReactProvider } from "../../../utils/has-alternate-installed-react-provider.js";
 import { hasCompleteSymbolReferences } from "../../../utils/has-complete-symbol-references.js";
 import { hasConfiguredReactImportOverride } from "../../../utils/has-configured-react-import-override.js";
 import { hasPrivateReactDomRenderProps } from "../../../utils/has-private-react-dom-render-props.js";
@@ -28,6 +30,37 @@ const getThunkBinding = (
   }
   const body = stripParenExpression(argument.body);
   return isNodeOfType(body, "Identifier") ? scopes.symbolFor(body) : null;
+};
+
+const getSnapshotPropBinding = (
+  value: SymbolDescriptor,
+  pair: EsTreeNodeOfType<"VariableDeclarator">,
+  componentBody: EsTreeNode | undefined,
+  scopes: ScopeAnalysis,
+): SymbolDescriptor | null => {
+  const declaration = value.declarationNode;
+  if (!isNodeOfType(declaration, "VariableDeclarator")) return value;
+  const initializer = getDirectConstInitializer(value);
+  const aliasStatement = declaration.parent;
+  const stateStatement = pair.parent;
+  if (
+    !initializer ||
+    !isNodeOfType(componentBody, "BlockStatement") ||
+    !isNodeOfType(aliasStatement, "VariableDeclaration") ||
+    aliasStatement.declare ||
+    aliasStatement.declarations.length !== 1 ||
+    aliasStatement.parent !== componentBody ||
+    stateStatement?.parent !== componentBody ||
+    aliasStatement.range[1] > stateStatement.range[0] ||
+    value.references.length !== 3 ||
+    !isSymbolReadOnly(value) ||
+    !hasCompleteSymbolReferences(value, scopes.rootScope.node, scopes) ||
+    value.references.some(({ identifier }) => isWithinAssignmentTarget(identifier))
+  ) {
+    return null;
+  }
+  const source = stripParenExpression(initializer);
+  return isNodeOfType(source, "Identifier") ? scopes.symbolFor(source) : null;
 };
 
 const isReactSnapshotHook = (
@@ -113,17 +146,19 @@ export const hasParentPropSnapshotNotification = (
   ) {
     return false;
   }
-  const prop = getThunkBinding(pair.init.arguments[0], scopes);
+  const value = getThunkBinding(pair.init.arguments[0], scopes);
   const setter = scopes.symbolFor(pair.id.elements[1]);
-  if (!prop || !setter || setter.references.length !== 1 || setter.references[0].flag !== "read") {
+  if (!value || !setter || setter.references.length !== 1 || setter.references[0].flag !== "read") {
     return false;
   }
   const component = findEnclosingFunction(effect);
   if (!component || !isFunctionLike(component) || component.async || component.generator)
     return false;
   const parameter = component.params[0];
-  const property = prop.bindingIdentifier.parent;
+  const prop = getSnapshotPropBinding(value, pair, component.body, scopes);
+  const property = prop?.bindingIdentifier.parent;
   if (
+    !prop ||
     !isNodeOfType(parameter, "ObjectPattern") ||
     !isNodeOfType(property, "Property") ||
     property.computed ||
@@ -141,7 +176,7 @@ export const hasParentPropSnapshotNotification = (
     update.optional ||
     update.callee !== setterUse ||
     update.arguments.length !== 1 ||
-    getThunkBinding(update.arguments[0], scopes) !== prop
+    getThunkBinding(update.arguments[0], scopes) !== value
   ) {
     return false;
   }
@@ -156,7 +191,7 @@ export const hasParentPropSnapshotNotification = (
     guard.consequent !== block ||
     guard.alternate ||
     guard.parent !== component.body ||
-    !isSnapshotIdentityComparison(guard.test, state, prop, scopes)
+    !isSnapshotIdentityComparison(guard.test, state, value, scopes)
   ) {
     return false;
   }
@@ -169,6 +204,9 @@ export const hasParentPropSnapshotNotification = (
     !state.references.some(({ identifier }) => isWithinAssignmentTarget(identifier)) &&
     hasPrivateReactDomRenderProps(component, scopes) &&
     !hasConfiguredReactImportOverride(context.filename, "react") &&
-    !hasConfiguredReactImportOverride(context.filename, "react-dom/client")
+    !hasConfiguredReactImportOverride(context.filename, "react-dom/client") &&
+    (value === prop ||
+      (!hasAlternateInstalledReactProvider(context.filename) &&
+        !hasAlternateInstalledReactProvider(context.filename, "react-dom")))
   );
 };

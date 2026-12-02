@@ -10,6 +10,7 @@ import {
 } from "./utils/has-configured-react-import-override.js";
 import { getSelectedReactJsxConfiguration } from "./utils/resolve-tsconfig-alias.js";
 import {
+  hasAlternateInstalledReactProvider,
   hasAlternateReactHookProvider,
   hasStockInstalledReactJsxRuntime,
 } from "./utils/has-alternate-installed-react-provider.js";
@@ -422,11 +423,17 @@ const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) =>
 };
 
 const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = (input) => {
+  const entries = flattenImportEntries(input.staticImports);
+  if (!entries.some((entry) => entry.source === "react-dom/client")) return;
+  hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
+  hasConfiguredReactImportOverride(input.absoluteFilePath, "react-dom/client");
+  const reactImports = entries.filter((entry) => entry.source === "react");
   if (
-    flattenImportEntries(input.staticImports).some((entry) => entry.source === "react-dom/client")
+    reactImports.some((entry) => entry.exportedName === "useState") &&
+    reactImports.some((entry) => entry.exportedName === "useEffect")
   ) {
-    hasConfiguredReactImportOverride(input.absoluteFilePath, "react");
-    hasConfiguredReactImportOverride(input.absoluteFilePath, "react-dom/client");
+    hasAlternateInstalledReactProvider(input.absoluteFilePath);
+    hasAlternateInstalledReactProvider(input.absoluteFilePath, "react-dom");
   }
 };
 

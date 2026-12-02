@@ -44,6 +44,11 @@ import {
   readNearestPackageManifest,
   readPackageManifest,
 } from "./utils/read-nearest-package-manifest.js";
+import { isReactHookCall } from "./utils/is-react-hook-call.js";
+import { EFFECT_HOOK_NAMES } from "./constants/react.js";
+import { getContextDisposalFactoryCall } from "./utils/get-context-disposal-factory-call.js";
+import { getEffectCallback } from "./utils/get-effect-callback.js";
+import { resolveDirectLexicalImport } from "./utils/resolve-direct-lexical-import.js";
 import { resolvePackageVersion } from "./utils/resolve-package-version.js";
 import type { StaticImport } from "oxc-parser";
 import { analyzeScopes, type ScopeAnalysis } from "./semantic/scope-analysis.js";
@@ -1157,6 +1162,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
+    ["no-effect-chain", () => undefined],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["hook-use-state", collectPropTypesObjectValidatorDependencies],
     ["no-ref-current-in-render", collectTypedReduxStoreInitializationDependencies],
@@ -1314,6 +1320,31 @@ export const collectCrossFileDependencyProbes = (input: {
     staticImports.some((entry) => entry.moduleRequest.value === "@lottiefiles/dotlottie-react")
   ) {
     return null;
+  }
+
+  if (
+    input.ruleIds.includes("no-effect-chain") &&
+    staticImports.some((entry) => entry.moduleRequest.value.startsWith("."))
+  ) {
+    const program = getProgram();
+    attachParentReferences(program);
+    let scopes: ReturnType<typeof analyzeScopes> | undefined;
+    let compilerDependent = false;
+    walkAst(program, (node) => {
+      if (compilerDependent) return false;
+      if (!isNodeOfType(node, "CallExpression")) return;
+      scopes ??= analyzeScopes(program);
+      if (!isReactHookCall(node, EFFECT_HOOK_NAMES, scopes)) return;
+      const callback = getEffectCallback(node, scopes);
+      const factory = callback && getContextDisposalFactoryCall(callback);
+      const imported = factory && resolveDirectLexicalImport(factory.callee, scopes);
+      compilerDependent = Boolean(
+        imported?.importedName && !imported.isNamespace && imported.source.startsWith("."),
+      );
+    });
+    // The live compiler, selected package bytes, ambient realm and context
+    // graph are deliberately not represented by a source-only sidecar key.
+    if (compilerDependent) return null;
   }
 
   if (

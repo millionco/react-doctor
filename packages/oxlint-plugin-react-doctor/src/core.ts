@@ -31,6 +31,7 @@ export {
   hasConfiguredReactHookOverride,
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
+  mayUseSharedWindowTimeoutCleanup,
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
   REACT_IMPORT_TRANSFORM_CONFIG_FILENAMES,

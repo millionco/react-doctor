@@ -25,6 +25,7 @@ import {
   hasConfiguredReactHookOverride,
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
+  mayUseSharedWindowTimeoutCleanup,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import {
@@ -632,7 +633,11 @@ const collectReactProviderDirectories = (
       const filename = path.resolve(payload.directory, source);
       if (fs.statSync(filename).size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
       const sourceText = fs.readFileSync(filename, "utf8");
-      if (mayUseConciseObserverCleanup(sourceText) || mayUseGuardedRefCallback(sourceText)) {
+      if (
+        mayUseConciseObserverCleanup(sourceText) ||
+        mayUseGuardedRefCallback(sourceText) ||
+        mayUseSharedWindowTimeoutCleanup(sourceText)
+      ) {
         directories.add(path.dirname(filename));
       }
     }

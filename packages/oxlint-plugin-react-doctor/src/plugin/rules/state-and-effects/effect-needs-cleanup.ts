@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { isPrivateImportedPrimitiveIterable } from "../../utils/is-private-imported-primitive-iterable.js";
 import { getFunctionExportNames } from "../../utils/get-function-export-names.js";
 import { getDirectFunctionBindingIdentifier } from "../../utils/get-direct-function-binding-identifier.js";
@@ -6,6 +7,7 @@ import { hasStockDotLottiePeerProvider } from "../../utils/has-stock-dotlottie-p
 import { isDotLottieRefCallbackReceiver } from "../../utils/is-dotlottie-ref-callback-receiver.js";
 import { hasMatchingCachedBroadcastChannelReceivers } from "./utils/has-matching-cached-broadcast-channel-receivers.js";
 import { isEffectOwnedInlineTimerArrayCovered } from "./utils/is-effect-owned-inline-timer-array-covered.js";
+import { hasConfiguredReactHookOverride } from "../../utils/has-configured-react-import-override.js";
 import {
   isClosedReactMediaEffect,
   isPlainMediaListenerCall,
@@ -6401,6 +6403,244 @@ const isSelfReschedulingOneShotTimer = (
   return selfSchedulingUsages.length === 1 && selfSchedulingUsages[0] === usage;
 };
 
+const readDirectCallStatement = (statement: EsTreeNode | undefined) => {
+  if (!isNodeOfType(statement, "ExpressionStatement")) return null;
+  const expression = stripParenExpression(statement.expression);
+  return isNodeOfType(expression, "CallExpression") && !expression.optional ? expression : null;
+};
+
+const isExactGlobalTimerCall = (
+  call: EsTreeNode,
+  name: string,
+  context: RuleContext,
+): call is EsTreeNodeOfType<"CallExpression"> =>
+  isNodeOfType(call, "CallExpression") &&
+  !call.optional &&
+  isNodeOfType(call.callee, "Identifier") &&
+  call.callee.name === name &&
+  context.scopes.isGlobalReference(call.callee);
+
+const readPrivateTimeoutClear = (
+  statement: EsTreeNode | undefined,
+  storage: SymbolDescriptor,
+  context: RuleContext,
+) => {
+  const call = readDirectCallStatement(statement);
+  if (!call || !isExactGlobalTimerCall(call, "clearTimeout", context)) return null;
+  const [handle, ...otherArguments] = call.arguments;
+  return !otherArguments.length &&
+    isNodeOfType(handle, "Identifier") &&
+    context.scopes.symbolFor(handle) === storage
+    ? { call, handle }
+    : null;
+};
+
+const readWindowListenerStatement = (
+  statement: EsTreeNode | undefined,
+  method: "addEventListener" | "removeEventListener",
+  context: RuleContext,
+) => {
+  const call = readDirectCallStatement(statement);
+  if (!call) return null;
+  const [name, handler, ...additional] = call.arguments;
+  const member = call.callee;
+  if (
+    additional.length ||
+    !isNodeOfType(name, "Literal") ||
+    typeof name.value !== "string" ||
+    !isNodeOfType(handler, "Identifier") ||
+    !isNodeOfType(member, "MemberExpression") ||
+    member.computed ||
+    member.optional ||
+    !isNodeOfType(member.property, "Identifier") ||
+    member.property.name !== method ||
+    !isNodeOfType(member.object, "Identifier") ||
+    member.object.name !== "window" ||
+    !context.scopes.isGlobalReference(member.object) ||
+    !isProvenUnmodifiedGlobalNamespaceReference(member.object, null, context.scopes, method, true)
+  ) {
+    return null;
+  }
+  return { call, name: name.value, handler, window: member.object };
+};
+
+const readClosedTimeoutReplacement = (
+  declaration: EsTreeNode,
+  storage: SymbolDescriptor,
+  context: RuleContext,
+) => {
+  if (!isNodeOfType(declaration, "VariableDeclaration") || declaration.kind !== "const")
+    return null;
+  const [binding, ...otherBindings] = declaration.declarations;
+  if (otherBindings.length || !binding || !isNodeOfType(binding.id, "Identifier")) return null;
+  const symbol = context.scopes.symbolFor(binding.id);
+  const handler = binding.init;
+  if (
+    !symbol ||
+    !isSymbolReadOnly(symbol) ||
+    !hasCompleteSymbolReferences(symbol, context.scopes.rootScope.node, context.scopes) ||
+    !isNodeOfType(handler, "ArrowFunctionExpression") ||
+    handler.async ||
+    handler.params.length ||
+    !isNodeOfType(handler.body, "BlockStatement")
+  ) {
+    return null;
+  }
+  const [clear, replace, ...otherStatements] = handler.body.body;
+  const released = readPrivateTimeoutClear(clear, storage, context);
+  if (!released || otherStatements.length || !isNodeOfType(replace, "ExpressionStatement"))
+    return null;
+  const assignment = stripParenExpression(replace.expression);
+  if (
+    !isNodeOfType(assignment, "AssignmentExpression") ||
+    assignment.operator !== "=" ||
+    !isNodeOfType(assignment.left, "Identifier") ||
+    context.scopes.symbolFor(assignment.left) !== storage ||
+    !isExactGlobalTimerCall(assignment.right, "setTimeout", context)
+  ) {
+    return null;
+  }
+  const [timerCallback, delay, ...otherArguments] = assignment.right.arguments;
+  if (
+    otherArguments.length ||
+    !isNodeOfType(timerCallback, "ArrowFunctionExpression") ||
+    !isNodeOfType(delay, "Literal") ||
+    typeof delay.value !== "number" ||
+    !Number.isFinite(delay.value)
+  ) {
+    return null;
+  }
+  return { symbol, scheduled: assignment.right, assigned: assignment.left, released };
+};
+
+const hasClosedSharedWindowTimeoutCleanup = (
+  effect: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  storage: SymbolDescriptor,
+  cleanupReturns: ReadonlyArray<EsTreeNode>,
+  allUsages: ReadonlyArray<SubscribeLikeUsage>,
+  context: RuleContext,
+): boolean => {
+  const hook = effect.parent;
+  if (
+    storage.kind !== "let" ||
+    storage.initializer ||
+    !hasCompleteSymbolReferences(storage, context.scopes.rootScope.node, context.scopes) ||
+    !isNodeOfType(effect, "ArrowFunctionExpression") ||
+    effect.async ||
+    effect.params.length ||
+    !isNodeOfType(effect.body, "BlockStatement") ||
+    !isNodeOfType(hook, "CallExpression") ||
+    hook.optional ||
+    hook.arguments[0] !== effect ||
+    !isNodeOfType(hook.callee, "Identifier") ||
+    context.scopes.symbolFor(hook.callee)?.kind !== "import"
+  ) {
+    return false;
+  }
+  const imported = resolveImportedApiReference(hook.callee, context.scopes);
+  if (
+    imported?.source !== "react" ||
+    imported.importedName !== "useEffect" ||
+    !context.filename ||
+    !isAbsolute(context.filename) ||
+    hasConfiguredReactHookOverride(context.filename) ||
+    !hasClosedReactValueImports(context.scopes)
+  ) {
+    return false;
+  }
+
+  const [local, first, second, listenFirst, listenSecond, returned, ...extra] = effect.body.body;
+  if (
+    extra.length ||
+    !isNodeOfType(local, "VariableDeclaration") ||
+    local.declarations.length !== 1 ||
+    local.declarations[0] !== storage.declarationNode ||
+    !first ||
+    !second ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    cleanupReturns.length !== 1 ||
+    cleanupReturns[0] !== returned ||
+    !isNodeOfType(returned.argument, "ArrowFunctionExpression") ||
+    returned.argument.async ||
+    returned.argument.params.length ||
+    !isNodeOfType(returned.argument.body, "BlockStatement")
+  ) {
+    return false;
+  }
+  const [clear, removeFirst, removeSecond, ...cleanupExtra] = returned.argument.body.body;
+  const released = readPrivateTimeoutClear(clear, storage, context);
+  if (!released || cleanupExtra.length) return false;
+  const expectedRefs = new Set<EsTreeNode>([released.handle]);
+  const expectedGlobals = new Set<EsTreeNode>([released.call.callee]);
+  let containsUsage = false;
+  for (const [declaration, registration, removal] of [
+    [first, listenFirst, removeFirst],
+    [second, listenSecond, removeSecond],
+  ] as const) {
+    const handler = readClosedTimeoutReplacement(declaration, storage, context);
+    const register = readWindowListenerStatement(registration, "addEventListener", context);
+    const unregister = readWindowListenerStatement(removal, "removeEventListener", context);
+    if (
+      !handler ||
+      !register ||
+      !unregister ||
+      register.name !== unregister.name ||
+      context.scopes.symbolFor(register.handler) !== handler.symbol ||
+      context.scopes.symbolFor(unregister.handler) !== handler.symbol ||
+      handler.symbol.references.length !== 2 ||
+      !handler.symbol.references.every(
+        ({ identifier }) => identifier === register.handler || identifier === unregister.handler,
+      ) ||
+      !["setTimeout", "clearTimeout"].every((name) =>
+        isProvenUnmodifiedGlobalNamespaceReference(
+          register.window,
+          null,
+          context.scopes,
+          name,
+          true,
+        ),
+      )
+    ) {
+      return false;
+    }
+    expectedRefs.add(handler.assigned);
+    expectedRefs.add(handler.released.handle);
+    expectedGlobals.add(handler.released.call.callee);
+    expectedGlobals.add(handler.scheduled.callee);
+    expectedGlobals.add(register.window);
+    expectedGlobals.add(unregister.window);
+    const listenerUsage = allUsages.find((entry) => entry.node === register.call);
+    if (
+      !listenerUsage ||
+      listenerUsage.kind !== "subscribe" ||
+      !doesCleanupOwnUsageAfterRegistration(effect, listenerUsage, cleanupReturns, context)
+    ) {
+      return false;
+    }
+    containsUsage ||= handler.scheduled === usage.node;
+  }
+  if (
+    !containsUsage ||
+    storage.references.length !== expectedRefs.size ||
+    !storage.references.every(({ identifier }) => expectedRefs.has(identifier))
+  ) {
+    return false;
+  }
+
+  let closed = true;
+  walkAst(context.scopes.rootScope.node, (node) => {
+    if (!closed || isKeyedDraftTypeReference(node)) return false;
+    closed = !(
+      isNodeOfType(node, "ThisExpression") ||
+      (isNodeOfType(node, "Identifier") &&
+        context.scopes.isGlobalReference(node) &&
+        !expectedGlobals.has(node))
+    );
+  });
+  return closed;
+};
+
 const hasEffectOwnedNestedTimerCleanup = (
   callback: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -6439,6 +6679,14 @@ const hasEffectOwnedNestedTimerCleanup = (
       usage,
       handleStorageSymbol,
       usageAssignment,
+      allUsages,
+      context,
+    ) &&
+    !hasClosedSharedWindowTimeoutCleanup(
+      callback,
+      usage,
+      handleStorageSymbol,
+      cleanupReturns,
       allUsages,
       context,
     )

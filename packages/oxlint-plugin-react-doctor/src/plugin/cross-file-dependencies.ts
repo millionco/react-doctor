@@ -54,6 +54,7 @@ import { EFFECT_HOOK_NAMES } from "./constants/react.js";
 import { getContextDisposalFactoryCall } from "./utils/get-context-disposal-factory-call.js";
 import { getEffectCallback } from "./utils/get-effect-callback.js";
 import { resolveDirectLexicalImport } from "./utils/resolve-direct-lexical-import.js";
+import { getEffectBooleanShortCircuitTargets } from "./rules/react-builtins/exhaustive-deps-verified-boolean-branches.js";
 import { resolvePackageVersion } from "./utils/resolve-package-version.js";
 import type { StaticImport } from "oxc-parser";
 import { analyzeScopes, type ScopeAnalysis } from "./semantic/scope-analysis.js";
@@ -1467,7 +1468,8 @@ export const collectCrossFileDependencyProbes = (input: {
         return;
       scopes ??= analyzeScopes(program);
       hasCompilerDependentCoverage =
-        getFreshCallbackCoveredBindings(node, scopes, () => true).size > 0;
+        getFreshCallbackCoveredBindings(node, scopes, () => true).size > 0 ||
+        getEffectBooleanShortCircuitTargets(node, scopes).size > 0;
     });
     // The compiler proof depends on live toolchain files and environment options.
     if (hasCompilerDependentCoverage) return null;

@@ -1,15 +1,20 @@
 import { ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX } from "../constants/js.js";
 import type { ScopeAnalysis } from "../semantic/scope-analysis.js";
 import type { EsTreeNode } from "./es-tree-node.js";
+import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { collectPatternDefaultReferenceNames } from "./collect-pattern-default-reference-names.js";
 import { collectPatternNames } from "./collect-pattern-names.js";
 import { expressionReadsPatternBinding } from "./expression-reads-pattern-binding.js";
 import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
+import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
+import { hasDynamicScope } from "./has-dynamic-scope.js";
 import { isAstDescendant } from "./is-ast-descendant.js";
 import { isFunctionLike } from "./is-function-like.js";
 import { isNodeOfType } from "./is-node-of-type.js";
+import { isErasedTypeScriptBinding } from "./is-erased-typescript-binding.js";
 import { isPrefixOnlyIterationFilter } from "./is-prefix-only-iteration-filter.js";
+import { isSymbolReadOnly } from "./is-symbol-read-only.js";
 import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { stripParenExpression } from "./strip-paren-expression.js";
 import { stripThisParameter } from "./strip-this-parameter.js";
@@ -50,7 +55,7 @@ const patternObservesIterationArray = (
   return observesArray;
 };
 
-const isScalarPacketReference = (identifier: EsTreeNode, arrayIndex: number): boolean => {
+const getReadPacketProperty = (identifier: EsTreeNode): string | null => {
   const reference = findTransparentExpressionRoot(identifier);
   const member = reference.parent;
   if (
@@ -58,11 +63,14 @@ const isScalarPacketReference = (identifier: EsTreeNode, arrayIndex: number): bo
     member.object !== reference ||
     isWithinAssignmentTarget(member)
   )
-    return false;
-  const property = getStaticPropertyKeyName(member, {
+    return null;
+  return getStaticPropertyKeyName(member, {
     allowComputedString: true,
     stringifyNonStringLiterals: true,
   });
+};
+
+const isScalarPacketProperty = (property: string | null, arrayIndex: number): boolean => {
   if (property === "length") return true;
   const index = Number(property);
   return (
@@ -90,26 +98,34 @@ const packetPatternNeedsArray = (
   initial: IterationArgumentPacket,
   callback: EsTreeNode,
   scopes: ScopeAnalysis,
+  requireProvenRead: boolean,
 ): boolean => {
+  let needsArray = false;
   const pending = [initial];
   const visitedPatterns = new Set<EsTreeNode>();
   while (pending.length > 0) {
     const packet = pending.pop();
     if (!packet) continue;
     const { pattern, arrayIndex } = packet;
-    if (visitedPatterns.has(pattern)) return true;
+    if (visitedPatterns.has(pattern)) return !requireProvenRead;
     visitedPatterns.add(pattern);
     if (isNodeOfType(pattern, "AssignmentPattern")) {
       pending.push({ pattern: pattern.left, arrayIndex });
     } else if (isNodeOfType(pattern, "Identifier")) {
       const symbol = scopes.symbolFor(pattern);
-      if (!symbol) return true;
+      if (!symbol) return !requireProvenRead;
       for (const reference of symbol.references) {
-        if (reference.flag === "read" && isScalarPacketReference(reference.identifier, arrayIndex))
-          continue;
+        const property =
+          reference.flag === "read" ? getReadPacketProperty(reference.identifier) : null;
+        if (isScalarPacketProperty(property, arrayIndex)) continue;
         const destructured = getDestructuredPacketPattern(reference.identifier);
-        if (!destructured) return true;
-        pending.push({ pattern: destructured, arrayIndex });
+        if (destructured) {
+          pending.push({ pattern: destructured, arrayIndex });
+          continue;
+        }
+        if (!requireProvenRead) return true;
+        if (property !== String(arrayIndex)) return false;
+        needsArray = true;
       }
     } else if (isNodeOfType(pattern, "ArrayPattern")) {
       for (let index = 0; index <= arrayIndex && index < pattern.elements.length; index++) {
@@ -122,8 +138,10 @@ const packetPatternNeedsArray = (
           index === arrayIndex &&
           element &&
           patternObservesIterationArray(element, callback, scopes)
-        )
-          return true;
+        ) {
+          if (!requireProvenRead) return true;
+          needsArray = true;
+        }
       }
     } else if (isNodeOfType(pattern, "ObjectPattern")) {
       const targetKey = String(arrayIndex);
@@ -137,28 +155,32 @@ const packetPatternNeedsArray = (
       );
       for (const property of pattern.properties) {
         if (isNodeOfType(property, "RestElement")) {
-          if (
-            !hasTargetProperty &&
-            expressionReadsPatternBinding(callback, [property.argument], scopes)
-          )
+          if (hasTargetProperty) continue;
+          if (requireProvenRead) {
+            pending.push({ pattern: property.argument, arrayIndex });
+          } else if (expressionReadsPatternBinding(callback, [property.argument], scopes)) {
             return true;
+          }
         } else if (isNodeOfType(property, "Property")) {
           const key = getStaticPropertyKeyName(property, {
             allowComputedString: true,
             stringifyNonStringLiterals: true,
           });
+          if (key === null && requireProvenRead) return false;
           if (
             (key === targetKey || key === null) &&
             patternObservesIterationArray(property.value, callback, scopes)
-          )
-            return true;
+          ) {
+            if (!requireProvenRead) return true;
+            needsArray = true;
+          }
         }
       }
-    } else if (expressionReadsPatternBinding(callback, [pattern], scopes)) {
+    } else if (!requireProvenRead && expressionReadsPatternBinding(callback, [pattern], scopes)) {
       return true;
     }
   }
-  return false;
+  return needsArray;
 };
 
 const hasUncertainCallbackScope = (
@@ -202,11 +224,16 @@ const hasUncertainCallbackScope = (
   return uncertain;
 };
 
-const readsOwnArgumentsArray = (callback: EsTreeNode, scopes: ScopeAnalysis): boolean => {
-  if (!isNodeOfType(callback, "FunctionExpression")) return false;
+const inspectOwnArguments = (
+  callback: EsTreeNode,
+  scopes: ScopeAnalysis,
+  requireProvenRead: boolean,
+): { needsArray: boolean; isReadOnly: boolean } => {
   let needsArray = false;
+  let isReadOnly = true;
+  if (!isNodeOfType(callback, "FunctionExpression")) return { needsArray, isReadOnly };
   walkAst(callback, (node) => {
-    if (needsArray) return false;
+    if (!isReadOnly || (needsArray && !requireProvenRead)) return false;
     if (node !== callback && isFunctionLike(node) && node.type !== "ArrowFunctionExpression")
       return false;
     if (!isNodeOfType(node, "Identifier") || node.name !== "arguments") return;
@@ -222,37 +249,60 @@ const readsOwnArgumentsArray = (callback: EsTreeNode, scopes: ScopeAnalysis): bo
       symbol.declarationNode !== callback
     )
       return;
-    if (
-      reference.flag === "read" &&
-      isScalarPacketReference(node, ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX)
-    )
-      return;
+    const arrayIndex = ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX;
+    const property = reference.flag === "read" ? getReadPacketProperty(node) : null;
+    if (isScalarPacketProperty(property, arrayIndex)) return;
     const pattern = getDestructuredPacketPattern(node);
-    needsArray =
-      !pattern ||
-      packetPatternNeedsArray(
-        { pattern, arrayIndex: ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX },
-        callback,
-        scopes,
-      );
+    if (requireProvenRead && !pattern && property !== String(arrayIndex)) {
+      isReadOnly = false;
+      return false;
+    }
+    if (!needsArray)
+      needsArray =
+        !pattern ||
+        packetPatternNeedsArray({ pattern, arrayIndex }, callback, scopes, requireProvenRead);
   });
-  return needsArray;
+  return { needsArray, isReadOnly };
+};
+
+const resolveNamedIterationCallback = (
+  reference: EsTreeNodeOfType<"Identifier">,
+  scopes: ScopeAnalysis,
+): EsTreeNode | null => {
+  const binding = scopes.referenceFor(reference)?.resolvedSymbol;
+  const initializer = binding && getDirectConstInitializer(binding);
+  if (
+    !binding ||
+    !initializer ||
+    binding.declarationNode.range[1] > reference.range[0] ||
+    isErasedTypeScriptBinding(binding) ||
+    !isSymbolReadOnly(binding) ||
+    hasDynamicScope(scopes)
+  )
+    return null;
+
+  const callback = stripParenExpression(initializer);
+  return isFunctionLike(callback) && !callback.async && !callback.generator ? callback : null;
 };
 
 export const callbackNeedsCompletedIterationArray = (
-  argument: EsTreeNode | null | undefined,
+  invocation: EsTreeNodeOfType<"CallExpression">,
   outerMethod: string,
   context: RuleContext,
 ): boolean => {
+  const firstArgument = invocation.arguments[0];
+  if (!firstArgument) return false;
   const { scopes } = context;
-  if (!argument) return false;
-  const callback = stripParenExpression(argument);
+  const argument = stripParenExpression(firstArgument);
+  const isNamedCallback = isNodeOfType(argument, "Identifier");
+  const callback = isNamedCallback ? resolveNamedIterationCallback(argument, scopes) : argument;
   if (
     !isNodeOfType(callback, "ArrowFunctionExpression") &&
     !isNodeOfType(callback, "FunctionExpression")
   )
     return false;
-  if (outerMethod === "filter" && isPrefixOnlyIterationFilter(callback, context)) return false;
+  if (outerMethod === "filter" && isPrefixOnlyIterationFilter(callback, invocation, context))
+    return false;
   const parameters = stripThisParameter(callback.params);
   const arrayBindingNames = new Set<string>();
   for (let index = 0; index <= ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX; index++) {
@@ -261,7 +311,24 @@ export const callbackNeedsCompletedIterationArray = (
     if (index === ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX || parameter.type === "RestElement")
       collectPatternNames(parameter, arrayBindingNames);
   }
-  if (hasUncertainCallbackScope(callback, arrayBindingNames, scopes)) return true;
+  // Uncertainty preserves the inline exemption but does not establish a named callback dependency.
+  if (hasUncertainCallbackScope(callback, arrayBindingNames, scopes)) return !isNamedCallback;
+  const namedArguments = isNamedCallback ? inspectOwnArguments(callback, scopes, true) : null;
+  if (namedArguments && !namedArguments.isReadOnly) return false;
+  if (isNamedCallback && arrayBindingNames.size > 0) {
+    const parametersByName = scopes.ownScopeFor(callback)?.symbols;
+    if (
+      !parametersByName ||
+      [...arrayBindingNames].some(
+        (name) =>
+          !parametersByName.some(
+            (symbol) =>
+              symbol.kind === "parameter" && symbol.name === name && isSymbolReadOnly(symbol),
+          ),
+      )
+    )
+      return false;
+  }
   for (let index = 0; index <= ARRAY_ITERATION_CALLBACK_ARRAY_ARGUMENT_INDEX; index++) {
     const parameter = parameters[index];
     if (isNodeOfType(parameter, "RestElement")) {
@@ -273,6 +340,7 @@ export const callbackNeedsCompletedIterationArray = (
           },
           callback,
           scopes,
+          isNamedCallback,
         )
       )
         return true;
@@ -285,5 +353,5 @@ export const callbackNeedsCompletedIterationArray = (
     )
       return true;
   }
-  return readsOwnArgumentsArray(callback, scopes);
+  return namedArguments?.needsArray ?? inspectOwnArguments(callback, scopes, false).needsArray;
 };

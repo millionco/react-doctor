@@ -1,7 +1,7 @@
 import { ARRAY_ITERATION_CALLBACK_ARGUMENT_COUNT } from "../constants/js.js";
 import type { ScopeAnalysis } from "../semantic/scope-analysis.js";
 import type { EsTreeNode } from "./es-tree-node.js";
-import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
+import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { createMethodMutationAnalysis } from "./has-proven-method-mutation.js";
 import type { MethodMutationAnalysis } from "./has-proven-method-mutation.js";
@@ -17,6 +17,7 @@ const mutationAnalysisByScopes = new WeakMap<ScopeAnalysis, MethodMutationAnalys
 
 export const isPrefixOnlyIterationFilter = (
   callback: EsTreeNode,
+  invocation: EsTreeNodeOfType<"CallExpression">,
   context: RuleContext,
 ): boolean => {
   const { scopes } = context;
@@ -70,8 +71,6 @@ export const isPrefixOnlyIterationFilter = (
     )
   )
     return false;
-  const invocation = findTransparentExpressionRoot(callback).parent;
-  if (!isNodeOfType(invocation, "CallExpression")) return false;
   let mutations = mutationAnalysisByScopes.get(scopes);
   if (!mutations) {
     mutations = createMethodMutationAnalysis(context);

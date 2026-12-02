@@ -208,17 +208,120 @@ describe("js-combine-iterations completed callback array", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
-  it("leaves named callback resolution outside this finite change", () => {
+  it.each([
+    {
+      code: `const keep = (value, index, all) => value < all[all.length - 1];
+        const select = values => values.map(value => value * 2).filter(keep);`,
+      count: 0,
+    },
+    {
+      code: `const keep = function (this: { ceiling: number }, value) {
+          const [, , all] = arguments;
+          return value < all[all.length - 1] && value < this.ceiling;
+        };
+        const select = values => values.map(value => value * 2).filter(keep, { ceiling: 5 });`,
+      count: 0,
+    },
+    {
+      code: `const keep = (value, index, all) => { const completed = all; return value < completed[completed.length - 1]; };
+        const select = values => values.map(value => value * 2).filter(keep);`,
+      count: 0,
+    },
+    {
+      code: `const keep = (value, index, all) => all.indexOf(value) === index;
+        const select = values => values.map(value => value * 2).filter(keep);`,
+      count: 1,
+    },
+    {
+      code: `Array.prototype.indexOf = function (value) { return this[this.length - 1] === value ? 0 : -1; };
+        const keep = (value, index, all) => all.indexOf(value) === index;
+        const select = values => values.map(value => value * 2).filter(keep);`,
+      count: 0,
+    },
+    {
+      code: `const keep = function (this: { floor: number }, value) { return arguments[0] > this.floor; };
+        const select = values => values.map(value => value * 2).filter(keep, { floor: 5 });`,
+      count: 1,
+    },
+    {
+      code: `let keep = (value, index, all) => value < all[all.length - 1];
+        if (useAlternate) keep = value => value > 0;
+        const select = values => values.map(value => value * 2).filter(keep);`,
+      count: 1,
+    },
+    {
+      code: `const keep = (value, index, all) => value < all[all.length - 1];
+        const select = (values, keep) => values.map(value => value * 2).filter(keep);`,
+      count: 1,
+    },
+    {
+      code: `const { keep } = { keep: (value, index, all) => value < all[all.length - 1] };
+        const select = values => values.map(value => value * 2).filter(keep);`,
+      count: 1,
+    },
+    {
+      code: `const result = values.map(value => value * 2).filter(keep);
+        const keep = (value, index, all) => value < all[all.length - 1];`,
+      count: 1,
+    },
+  ])("checks the completed array read of the direct lexical callback: $code", ({ code, count }) => {
+    const result = runRule(jsCombineIterations, code, { filename: "/project/src/select.ts" });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(count);
+  });
+
+  it.each([
+    `const keep = (value) => { enum Local { Minimum = 2 } return value > Local.Minimum; };`,
+    `const keep = function (value) { enum Local { Minimum = 2 } return arguments[0] > Local.Minimum; };`,
+    `const keep = (value, index, all) => { all = [2]; return value > all[0]; };`,
+    `const keep = function (value) { arguments[2] = [2]; return value > arguments[2][0]; };`,
+    `const keep = function (value) { const packet = arguments; packet[2] = [2]; return value > packet[2][0]; };`,
+    `const keep = (...packet) => { const args = packet; args[2] = [2]; return args[0] > args[2][0]; };`,
+    `const keep = (...packet) => { packet[2] = [2]; return packet[0] > packet[2][0]; };`,
+  ])(
+    "keeps the advisory when a named callback does not prove a completed-array read: %s",
+    (declaration) => {
+      const result = runRule(
+        jsCombineIterations,
+        `${declaration} const select = values => values.map(value => value * 2).filter(keep);`,
+        { filename: "/project/src/select.ts" },
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    `const keep = function (value) { return value < arguments[2][arguments[2].length - 1]; };`,
+    `const keep = (...packet) => packet[0] < packet[2][packet[2].length - 1];`,
+    `const keep = (...[value, , all]) => value < all[all.length - 1];`,
+  ])("recognizes an exact named argument packet read: %s", (declaration) => {
     const result = runRule(
       jsCombineIterations,
-      `
-      const keep = (value, index, all) => value < all[all.length - 1];
-      const select = values => values.map(value => value * 2).filter(keep);
-    `,
+      `${declaration} const select = values => values.map(value => value * 2).filter(keep);`,
       { filename: "/project/src/select.ts" },
     );
     expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("checks prefix mutation at each invocation of the same named callback", () => {
+    const result = runRule(
+      jsCombineIterations,
+      `
+      function select(values) {
+        const keep = (value, index, all) => all.indexOf(value) === index;
+        const first = values.map(value => value * 2).filter(keep);
+        Array.prototype.indexOf = function (value) { return this[this.length - 1] === value ? 0 : -1; };
+        const second = values.map(value => value * 2).filter(keep);
+        return [first, second];
+      }
+      `,
+      { filename: "/project/src/select.ts", includeLocations: true },
+    );
+    expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]?.line).toBe(4);
   });
 
   it("keeps standard Katamari Optional calls out of the array optimization", () => {

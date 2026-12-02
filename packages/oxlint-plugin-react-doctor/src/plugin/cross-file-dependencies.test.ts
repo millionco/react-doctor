@@ -760,7 +760,7 @@ describe("no-array-index-as-key external store collector", () => {
     const trace = collectFor(file, ["no-array-index-as-key"]);
     expect(trace?.existencePaths.has(config)).toBe(true);
     expect(trace?.existencePaths.has(missingShim)).toBe(true);
-    expect(trace?.realpathPaths.has(file)).toBe(true);
+    expect(trace?.realpathPaths.has(normalizeFilename(file))).toBe(true);
     expect(trace?.realpathPaths.has(missingShim)).toBe(true);
 
     writeFixtureFile(

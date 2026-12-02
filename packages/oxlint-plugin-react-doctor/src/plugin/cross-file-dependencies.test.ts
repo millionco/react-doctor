@@ -1681,3 +1681,16 @@ describe("exhaustive-deps verified Boolean branches", () => {
     expect(collectFor(ordinary, ["exhaustive-deps"])).not.toBeNull();
   });
 });
+
+it("records the React provider inputs for a memoized paired listener without a ref", () => {
+  const configFile = writeFixtureFile(
+    "src/tsconfig.json",
+    JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+  );
+  writeFixtureFile("package.json", JSON.stringify({ dependencies: { react: "19.2.7" } }));
+  const entry = writeFixtureFile(
+    "src/App.tsx",
+    'import { useCallback, useEffect } from "react"; const stable = new Set(); const off = () => {}; useEffect(useCallback(off, []), []);',
+  );
+  expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
+});

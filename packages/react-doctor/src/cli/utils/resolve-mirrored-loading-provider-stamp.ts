@@ -5,6 +5,7 @@ import {
   collectCrossFileDependencyProbes,
   hasAlternateReactHookProvider,
   mayUseClosedSetCleanup,
+  mayUseReturnedMemoListenerCleanup,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import { SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES } from "./constants.js";
@@ -46,7 +47,8 @@ export const resolveMirroredLoadingProviderStamp = (
       if (
         !hasEscape &&
         !(source.includes("useState") && source.includes("useEffect")) &&
-        !mayUseClosedSetCleanup(source)
+        !mayUseClosedSetCleanup(source) &&
+        !mayUseReturnedMemoListenerCleanup(source)
       ) {
         continue;
       }

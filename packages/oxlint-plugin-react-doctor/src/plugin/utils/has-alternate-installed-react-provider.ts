@@ -24,9 +24,15 @@ import {
 import {
   hasConfiguredReactImportOverride,
   hasConfiguredReactImportOverrideAbove,
+  hasConfiguredReactHookOverride,
 } from "./has-configured-react-import-override.js";
+import { hasConfiguredJsxRuntime } from "./has-configured-jsx-runtime.js";
 import { isPathInside } from "./is-path-inside.js";
-import { readPackageManifest, resetManifestCaches } from "./read-nearest-package-manifest.js";
+import {
+  findNearestPackageDirectory,
+  readPackageManifest,
+  resetManifestCaches,
+} from "./read-nearest-package-manifest.js";
 
 const usesStockConditionalEntry = (
   entry: unknown,
@@ -194,7 +200,7 @@ const hasStockRuntime = (
 // A bare file can win module resolution before the package directory.
 const findInstalledProvider = (
   filename: string,
-  packageName: "react" | "react-dom" | "scheduler",
+  packageName: "react" | "react-dom" | "scheduler" | "react-hook-form",
   configurationRoot?: string,
   trackPackageSearch = false,
 ): { readonly path: string; readonly standalone: boolean } | null => {
@@ -306,6 +312,72 @@ export const hasStockInstalledReactJsxRuntime = (
       selected !== null &&
       (physicalImporter === importer ||
         resolveStockReactJsxPackage(physicalImporter, physicalRoot) === selected)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const REACT_HOOK_FORM_PROVIDER = "react-hook-form";
+const stockReactHookFormRelease = {
+  "package.json": "e3eeb0c1e75cf46c24815a508d14f6aa69e246938b657188fbbc04db00ab3ac8",
+  "dist/index.cjs.js": "73de00a9d032954fd4949e917e1598db6d1043c3269b8ac476487f38b3acb8a7",
+  "dist/index.esm.mjs": "5448c782912184c88b036e2910c42572dc83b3afe039a3eb600ffcb8a4d506d4",
+  "dist/react-server.esm.mjs": "161aae9e5504546b2e1eb6de90e853e62ecb19ba314514fd6f7600493479d2c7",
+};
+
+export const hasStockReactHookFormProvider = (filename: string | undefined): boolean => {
+  if (!filename || !path.isAbsolute(filename)) return false;
+  try {
+    recordExistenceProbe(filename);
+    recordRealpathProbe(filename);
+    if (
+      !fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile() ||
+      fs.realpathSync.native(filename) !== filename
+    )
+      return false;
+    const root = findNearestPackageDirectory(filename);
+    const manifest = root && readPackageManifest(root);
+    if (
+      !root ||
+      !manifest ||
+      manifest.dependencies?.[REACT_HOOK_FORM_PROVIDER] !== "7.71.2" ||
+      hasConfiguredReactHookOverride(filename) ||
+      hasConfiguredJsxRuntime(filename) ||
+      hasAlternateInstalledReactProvider(filename, "react-dom", root) ||
+      hasConfiguredReactImportOverride(filename, REACT_HOOK_FORM_PROVIDER)
+    )
+      return false;
+
+    const installed = findInstalledProvider(filename, REACT_HOOK_FORM_PROVIDER, root, true);
+    if (!installed || installed.standalone) return false;
+    recordRealpathProbe(installed.path);
+    const folder = fs.realpathSync.native(installed.path);
+    const nestedManifest = path.join(folder, "dist/package.json");
+    // Like the React CJS check, directory membership detects dangling manifest links.
+    recordDirectoryProbe(path.dirname(nestedManifest));
+    recordExistenceProbe(nestedManifest);
+    if (fs.lstatSync(nestedManifest, { throwIfNoEntry: false })) return false;
+
+    for (const [member, digest] of Object.entries(stockReactHookFormRelease)) {
+      const file = path.join(folder, member);
+      recordContentProbe(file);
+      recordRealpathProbe(file);
+      const info = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (
+        !info?.isFile() ||
+        info.size > CROSS_FILE_PARSE_MAX_BYTES ||
+        fs.realpathSync.native(file) !== file ||
+        createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== digest
+      )
+        return false;
+    }
+
+    const react = resolveStockReactJsxPackage(filename, root);
+    return (
+      react !== null &&
+      resolveStockReactJsxPackage(path.join(folder, "dist/index.esm.mjs")) === react &&
+      resolveStockReactJsxPackage(path.join(folder, "dist/index.cjs.js")) === react
     );
   } catch {
     return false;

@@ -18,6 +18,7 @@ import {
   hasAlternateInstalledReactProvider,
   hasAlternateReactHookProvider,
   hasStockInstalledReactJsxRuntime,
+  hasStockReactHookFormProvider,
   hasStockBatchedReactDomClient,
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
@@ -327,6 +328,14 @@ const collectEffectValueHelperDependencies: CrossFileDependencyCollector = ({
 const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) => {
   collectEffectValueHelperDependencies(input);
   const imports = flattenImportEntries(input.staticImports);
+  if (
+    imports.some(
+      ({ source, exportedName }) => source === "react-hook-form" && exportedName === "useForm",
+    ) &&
+    (input.sourceText.includes("watch") || input.sourceText.includes("\\"))
+  ) {
+    hasStockReactHookFormProvider(input.absoluteFilePath);
+  }
   const reactImports = imports.filter(({ source }) => source === "react");
   if (imports.some((entry) => entry.source === "node:timers")) {
     hasConfiguredReactImportOverride(input.absoluteFilePath, "node:timers");

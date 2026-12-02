@@ -169,6 +169,7 @@ import { resolveEventListenerCapture } from "./utils/resolve-event-listener-capt
 import { hasDisposedMapboxLoadListener } from "./utils/has-disposed-mapbox-load-listener.js";
 import { hasReturnedOwnedHistoryListener } from "./utils/has-returned-owned-history-listener.js";
 import { isEventOwnedFileReaderListener } from "./utils/is-event-owned-file-reader-listener.js";
+import { isStockFormWatchSelector } from "./utils/is-stock-form-watch-selector.js";
 import { isClosedPrimitiveSubscriptionCall } from "./utils/is-closed-primitive-subscription-call.js";
 import { isSubscriptionPromise } from "./utils/is-subscription-promise.js";
 import { resolveRenderWrittenTimerCleanupCallback } from "./utils/resolve-render-written-timer-cleanup-callback.js";
@@ -1859,7 +1860,7 @@ const collectEffectOwnedResourceCallbackFunctions = (
         if (promiseCallback && isAstNode(promiseCallback)) {
           callbackArgument = promiseCallback;
         }
-        const registrationVerbName = getPotentialSubscriptionMethod(child, context);
+        const registrationVerbName = getPotentialSubscriptionMethod(child, context, callback);
         if (registrationVerbName !== null) {
           const registrationDetails = getCallRegistrationDetails(child, context);
           callbackArgument = getSubscribeUsageCallbackArgument({
@@ -1882,9 +1883,14 @@ const collectEffectOwnedResourceCallbackFunctions = (
   return ownedFunctions;
 };
 
-const getPotentialSubscriptionMethod = (node: EsTreeNode, context: RuleContext): string | null => {
+const getPotentialSubscriptionMethod = (
+  node: EsTreeNode,
+  context: RuleContext,
+  callback?: EsTreeNode,
+): string | null => {
   const method = getSubscribeOrObserveMethodName(node);
-  return method === "sub" && isPrivateCoordinateSubtractionCall(node, context) ? null : method;
+  if (method === "sub" && isPrivateCoordinateSubtractionCall(node, context)) return null;
+  return method === "watch" && isStockFormWatchSelector(node, context, callback) ? null : method;
 };
 
 const findSubscribeLikeUsages = (
@@ -1961,7 +1967,7 @@ const findSubscribeLikeUsages = (
       return;
     }
 
-    const subscribeOrObserveMethodName = getPotentialSubscriptionMethod(child, context);
+    const subscribeOrObserveMethodName = getPotentialSubscriptionMethod(child, context, callback);
     if (subscribeOrObserveMethodName !== null) {
       const registrationDetails = getCallRegistrationDetails(child, context);
       usages.push({
@@ -17741,7 +17747,7 @@ const findRetainedFunctionLeak = (
     }
 
     if (
-      getPotentialSubscriptionMethod(child, context) !== null &&
+      getPotentialSubscriptionMethod(child, context, retainedFunction) !== null &&
       !isClosedPrimitiveSubscriptionCall(child, context.scopes) &&
       (!doesResourceResultEscape(
         child,

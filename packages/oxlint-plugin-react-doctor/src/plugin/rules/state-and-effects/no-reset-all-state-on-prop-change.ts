@@ -61,6 +61,7 @@ import { hasIndependentVisibleReducer } from "./utils/has-independent-visible-re
 import { hasResourceLifecycleSetterWriter } from "./utils/has-resource-lifecycle-setter-writer.js";
 import { hasPostcommitFocusRequestConsumption } from "./utils/has-postcommit-focus-request-consumption.js";
 import { getDirectPrimitiveSetterArgument } from "./utils/get-direct-primitive-setter-argument.js";
+import { hasIndependentRequestCleanup } from "./utils/has-independent-request-cleanup.js";
 import { hasSynchronousResourceLifecycleTransition } from "./utils/has-synchronous-resource-lifecycle-transition.js";
 import { hasUnresetNativeComponentState } from "./utils/has-unreset-native-component-state.js";
 import { getStaticMemberPropertyName } from "./utils/static-member-property-name.js";
@@ -1464,7 +1465,6 @@ const findPropChangeResetSites = (
   ) {
     return null;
   }
-
   // The sync reset is the loading phase of a fetch lifecycle when the SAME
   // state is set again from an async continuation inside this effect (the
   // real value arrives later; cleanup cancels stale requests) — freecut
@@ -1552,6 +1552,19 @@ const findPropChangeResetSites = (
     getUpstreamRefs(analysis, dependency).some((reference) => isProp(analysis, reference)),
   );
   if (!hasPropDependency) return null;
+  if (
+    !stateSetterRefs.some((reference) => forwardedWritesByReference.has(reference)) &&
+    hasIndependentRequestCleanup({
+      analysis,
+      context,
+      effect: useEffectNode,
+      resetSetterReferences: stateSetterRefs,
+      isInitialStateWrite: (reference) =>
+        isSetStateToInitialValue(analysis, context, reference, undefined),
+    })
+  ) {
+    return null;
+  }
 
   const effectStart = getRangeStart(useEffectNode);
   const effectEnd = getNodeEndIndex(useEffectNode);

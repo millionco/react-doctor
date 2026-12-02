@@ -1,3 +1,5 @@
+import { isCoveredByReadonlyMemberAlias } from "../../utils/is-covered-by-readonly-member-alias.js";
+import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
 import { isAbsolute } from "node:path";
 import { findProgramRoot } from "../../utils/find-program-root.js";
 import { getImportDeclarationForSymbol } from "../../utils/get-import-declaration-for-symbol.js";
@@ -4000,8 +4002,48 @@ If the missing value is recreated every render, move it inside the hook or stabi
           hookName === "useMemo"
             ? findNativeSearchParamsMemoReadCoverage(node, missingCaptureKeys, context)
             : null;
+        let coveredReadonlyMemberKey: string | undefined;
+        const [missingCaptureKey] = missingCaptureKeys;
+        if (
+          shouldUseCuratedBehavior &&
+          hookName === "useMemo" &&
+          missingCaptureKeys.length === 1 &&
+          missingCaptureKey !== undefined &&
+          depsArgument.elements.length === 1 &&
+          callbackArgument === callbackToAnalyze &&
+          isFunctionLike(callbackToAnalyze) &&
+          !callbackToAnalyze.async &&
+          !callbackToAnalyze.generator &&
+          callbackToAnalyze.params.length === 0
+        ) {
+          const helperCall = getSingleReturnExpression(callbackToAnalyze);
+          const argument =
+            isNodeOfType(helperCall, "CallExpression") &&
+            !helperCall.optional &&
+            helperCall.arguments.length === 1
+              ? helperCall.arguments[0]
+              : null;
+          const rootReference = isNodeOfType(argument, "Identifier")
+            ? context.scopes.referenceFor(argument)
+            : null;
+          if (
+            rootReference &&
+            isCoveredByReadonlyMemberAlias({
+              hookCall: node,
+              callback: callbackToAnalyze,
+              dependencies: depsArgument,
+              missingKey: missingCaptureKey,
+              rootReference,
+              admittedKeys: resolveCalledArgumentPropertyKeys(rootReference, context.scopes),
+              context,
+            })
+          ) {
+            coveredReadonlyMemberKey = missingCaptureKey;
+          }
+        }
         const reportableMissingCaptureKeys = missingCaptureKeys.filter(
           (captureKey) =>
+            captureKey !== coveredReadonlyMemberKey &&
             captureKey !== nativeQueryCoverage &&
             !literalIndexCoverage.has(captureKey) &&
             !callbackCoveredKeys?.has(captureKey),

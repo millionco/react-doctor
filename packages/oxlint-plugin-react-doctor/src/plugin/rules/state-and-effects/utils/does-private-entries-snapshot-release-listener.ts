@@ -1,3 +1,4 @@
+import { getSingleInlineArrowExpression } from "../../../utils/get-single-inline-arrow-expression.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
 import { getDirectConstInitializer } from "../../../utils/get-direct-const-initializer.js";
 import { getResolvedStaticPropertyName } from "../../../utils/get-resolved-static-property-name.js";
@@ -14,17 +15,6 @@ import { walkAst } from "../../../utils/walk-ast.js";
 import type { EsTreeNode } from "../../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../../utils/rule-context.js";
-
-const getSingleInlineExpression = (
-  arrow: EsTreeNodeOfType<"ArrowFunctionExpression">,
-): EsTreeNode | null => {
-  if (arrow.async) return null;
-  if (!isNodeOfType(arrow.body, "BlockStatement")) return arrow.body;
-  const [statement] = arrow.body.body;
-  return arrow.body.body.length === 1 && isNodeOfType(statement, "ExpressionStatement")
-    ? statement.expression
-    : null;
-};
 
 const readNativeListenerEntryIteration = (
   expression: EsTreeNode | null | undefined,
@@ -53,7 +43,7 @@ const readNativeListenerEntryIteration = (
   ) {
     return null;
   }
-  const listenerExpression = getSingleInlineExpression(iterateEntry);
+  const listenerExpression = getSingleInlineArrowExpression(iterateEntry);
   const listenerCall = listenerExpression && stripParenExpression(listenerExpression);
   if (
     !isNodeOfType(listenerCall, "CallExpression") ||
@@ -177,7 +167,7 @@ export const doesPrivateEntriesSnapshotReleaseListener = (
   );
   if (registration?.listenerCall !== registrationCall) return false;
   const cleanup = readNativeListenerEntryIteration(
-    getSingleInlineExpression(cleanupReturn.argument),
+    getSingleInlineArrowExpression(cleanupReturn.argument),
     "removeEventListener",
     context,
   );

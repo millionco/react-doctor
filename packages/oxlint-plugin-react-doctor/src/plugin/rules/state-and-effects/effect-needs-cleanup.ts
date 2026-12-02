@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { isPrivateImportedPrimitiveIterable } from "../../utils/is-private-imported-primitive-iterable.js";
+import { getSingleInlineArrowExpression } from "../../utils/get-single-inline-arrow-expression.js";
 import { getFunctionExportNames } from "../../utils/get-function-export-names.js";
 import { getDirectFunctionBindingIdentifier } from "../../utils/get-direct-function-binding-identifier.js";
 import { findProgramRoot } from "../../utils/find-program-root.js";
@@ -17,14 +18,21 @@ import { areNodesInMutuallyExclusiveBranches } from "../../utils/are-nodes-in-mu
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { isProvenUnmodifiedGlobalNamespaceReference } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isProvenGlobalObjectReference } from "../../utils/is-proven-global-namespace-reference.js";
-import { hasClosedLocalCallableListenerRegistration } from "../../utils/has-closed-local-callable-listener-registration.js";
+import {
+  hasClosedLocalCallableListenerRegistration,
+  hasClosedPairOfSetListenerMethods,
+} from "../../utils/has-closed-local-callable-listener-registration.js";
+import { hasClosedReactSetRuntime } from "../../utils/has-closed-react-set-runtime.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { hasOwnedDocumentListenerPair } from "../../utils/has-owned-document-listener-pair.js";
 import { hasConfiguredReactJsxOverride } from "../../utils/has-configured-react-import-override.js";
 import { getClosedClassicReactJsxReceiver } from "../../utils/get-closed-classic-react-jsx-receiver.js";
 import { hasOpenJsxRefEventReceiver } from "../../utils/has-open-jsx-ref-event-receiver.js";
-import { getStockReactStateJsxDialect } from "../../utils/react-state-provider-snapshot.js";
+import {
+  getStockReactStateJsxDialect,
+  hasStockReactStateProvider,
+} from "../../utils/react-state-provider-snapshot.js";
 import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { isKeyedDraftTypeReference } from "../../utils/is-keyed-draft-type-reference.js";
 import { hasPossibleStaticPropertyMutationOrEscape } from "../../utils/has-static-property-write-before.js";
@@ -10771,6 +10779,131 @@ const doesBranchAssignedMediaCleanupReleaseUsage = (
   );
 };
 
+const readOwnedContextualListenerVisit = (
+  traversal: EsTreeNode,
+  verb: "on" | "off",
+  context: RuleContext,
+) => {
+  if (
+    !isNodeOfType(traversal, "CallExpression") ||
+    traversal.optional ||
+    traversal.arguments.length !== 1
+  )
+    return null;
+  const traversalMethod = stripParenExpression(traversal.callee);
+  const visitor = traversal.arguments[0];
+  if (
+    !isNodeOfType(traversalMethod, "MemberExpression") ||
+    traversalMethod.optional ||
+    traversalMethod.computed ||
+    getStaticPropertyKeyName(traversalMethod) !== "forEach" ||
+    !isNodeOfType(traversalMethod.object, "Identifier") ||
+    !isNodeOfType(visitor, "ArrowFunctionExpression") ||
+    visitor.params.length !== 1 ||
+    !isNodeOfType(visitor.params[0], "Identifier")
+  )
+    return null;
+  const visit = getSingleInlineArrowExpression(visitor);
+  if (!isNodeOfType(visit, "CallExpression") || visit.optional || visit.arguments.length !== 3)
+    return null;
+  const method = stripParenExpression(visit.callee);
+  const [event, handler, receiverArgument] = visit.arguments;
+  const item = context.scopes.symbolFor(visitor.params[0]);
+  if (
+    !item ||
+    item.references.length !== 2 ||
+    !isNodeOfType(method, "MemberExpression") ||
+    method.computed ||
+    method.optional ||
+    getStaticPropertyKeyName(method) !== verb ||
+    !isNodeOfType(method.object, "Identifier") ||
+    context.scopes.symbolFor(method.object) !== item ||
+    !isNodeOfType(receiverArgument, "Identifier") ||
+    context.scopes.symbolFor(receiverArgument) !== item ||
+    !isNodeOfType(event, "Literal") ||
+    typeof event.value !== "string" ||
+    !isNodeOfType(handler, "Identifier")
+  )
+    return null;
+  return { collection: traversalMethod.object, event: event.value, handler, visit };
+};
+
+const hasPairedPrivateContextualCollection = (
+  callback: EsTreeNode,
+  registration: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length ||
+    !isNodeOfType(callback.body, "BlockStatement")
+  )
+    return false;
+  const effect = callback.parent;
+  const statements = callback.body.body;
+  if (hasUsingDeclaration(statements)) return false;
+  const start = statements.at(-2);
+  const returned = statements.at(-1);
+  if (
+    !isNodeOfType(effect, "CallExpression") ||
+    effect.arguments[0] !== callback ||
+    !isDirectNamedReactApiCall(effect, EFFECT_HOOK_NAMES, context.scopes) ||
+    !isNodeOfType(start, "ExpressionStatement") ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    !isNodeOfType(returned.argument, "ArrowFunctionExpression") ||
+    returned.argument.params.length
+  )
+    return false;
+  const acquired = readOwnedContextualListenerVisit(start.expression, "on", context);
+  if (acquired?.visit !== registration) return false;
+  const traversal = getSingleInlineArrowExpression(returned.argument);
+  const release = traversal ? readOwnedContextualListenerVisit(traversal, "off", context) : null;
+  if (!release || acquired.event !== release.event) return false;
+  const root = context.scopes.rootScope.node;
+  const collection = context.scopes.symbolFor(acquired.collection);
+  const handler = context.scopes.symbolFor(acquired.handler);
+  const values = collection ? getDirectConstInitializer(collection) : null;
+  if (
+    !collection ||
+    context.scopes.symbolFor(release.collection) !== collection ||
+    !isNodeOfType(values, "ArrayExpression") ||
+    !values.elements.length ||
+    findEnclosingFunction(collection.declarationNode) !== callback ||
+    !hasCompleteSymbolReferences(collection, root, context.scopes) ||
+    collection.references.length !== 2 ||
+    !handler ||
+    context.scopes.symbolFor(release.handler) !== handler ||
+    !isFunctionLike(getDirectConstInitializer(handler)) ||
+    findEnclosingFunction(handler.declarationNode) !== callback ||
+    !hasCompleteSymbolReferences(handler, root, context.scopes) ||
+    handler.references.length !== 2
+  )
+    return false;
+  if (
+    !values.elements.every((item) => {
+      if (!isNodeOfType(item, "Identifier")) return false;
+      const receiver = context.scopes.symbolFor(item);
+      return (
+        receiver &&
+        receiver.references.length === 1 &&
+        findEnclosingFunction(receiver.declarationNode) === callback &&
+        hasCompleteSymbolReferences(receiver, root, context.scopes) &&
+        hasClosedPairOfSetListenerMethods(receiver, callback, context, 1)
+      );
+    })
+  )
+    return false;
+  const collectionKey = resolveExpressionKey(acquired.collection, context);
+  return Boolean(
+    collectionKey &&
+    findDirectExhaustiveForEachCleanupFunction(release.visit, new Set([collectionKey]), context) ===
+      returned.argument &&
+    hasClosedReactSetRuntime(context) &&
+    hasStockReactStateProvider(context),
+  );
+};
+
 const effectHasCleanupForUsage = (
   callback: EsTreeNode,
   usage: SubscribeLikeUsage,
@@ -10806,7 +10939,8 @@ const effectHasCleanupForUsage = (
   if (
     usage.kind === "subscribe" &&
     usage.registrationVerbName === "on" &&
-    hasDisposedMapboxLoadListener(callback, usage.node, context)
+    (hasDisposedMapboxLoadListener(callback, usage.node, context) ||
+      hasPairedPrivateContextualCollection(callback, usage.node, context))
   ) {
     return true;
   }

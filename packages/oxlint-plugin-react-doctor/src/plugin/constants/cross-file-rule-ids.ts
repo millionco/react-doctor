@@ -84,6 +84,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-derived-state",
   "no-derived-useState",
   "no-derived-state-effect",
+  "no-effect-chain",
   "no-event-handler",
   "no-initialize-state",
   "no-mutating-reducer-state",

@@ -11,8 +11,10 @@ import {
   type ReactStateProviderScope,
   hasConfiguredReactImportOverrideAbove,
   hasNamedReactCallbackRefImports,
+  hasNamedReactStateImport,
   hasStockInstalledReactJsxRuntime,
   mayUseGuardedNestedCopyReactHost,
+  mayUseIdentityUpdaterReactProvider,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
@@ -34,12 +36,14 @@ import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
 import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
 
 const mayUseNamedReactStateProvider = (filename: string, source: string): boolean => {
-  if (!mayUseReactStateProvider(source)) return false;
+  if (!mayUseReactStateProvider(source) && !mayUseIdentityUpdaterReactProvider(source))
+    return false;
   try {
     const parsed = parseSync(filename, source);
     return (
       parsed.errors.some((error) => error.severity === "Error") ||
-      hasNamedReactCallbackRefImports(parsed.module.staticImports)
+      hasNamedReactCallbackRefImports(parsed.module.staticImports) ||
+      hasNamedReactStateImport(parsed.module.staticImports)
     );
   } catch {
     return true;
@@ -293,21 +297,39 @@ export const materializeSourceTree = (input: {
         // Preserve the copied resolver files for all other rules and project
         // discovery. Only this rule's provider check uses the attested absence.
         const originalRoot = path.resolve(input.directory);
+        let physicalOriginalRoot: string;
+        try {
+          physicalOriginalRoot = fs.realpathSync.native(originalRoot);
+        } catch {
+          markUnverified(resolvedTempDirectory);
+          return;
+        }
         const omittedOriginalConfigs = new Set<string>();
         const headOnlyOriginalConfigs = new Set<string>();
         for (const [original, content] of selectedConfigs.headOnlyRuntimeConfigs ?? []) {
           try {
             if (!isExactRegularFile(original, content)) continue;
-            headOnlyOriginalConfigs.add(original);
-            headOnlyOriginalConfigs.add(fs.realpathSync.native(original));
-            if (!isPathInsideDirectory(original, originalRoot)) {
-              omittedOriginalConfigs.add(fs.realpathSync.native(original));
-              omittedOriginalConfigs.add(original);
+            const physicalConfig = fs.realpathSync.native(original);
+            const relative = path.relative(physicalOriginalRoot, physicalConfig);
+            const projectConfig = path.resolve(originalRoot, relative);
+            const originalPaths = new Set([original, physicalConfig]);
+            if (
+              !originalPaths.has(projectConfig) &&
+              isExactRegularFile(projectConfig, content) &&
+              fs.realpathSync.native(projectConfig) === physicalConfig
+            ) {
+              originalPaths.add(projectConfig);
+            }
+            for (const originalPath of originalPaths) headOnlyOriginalConfigs.add(originalPath);
+            if (!isPathInsideDirectory(physicalConfig, physicalOriginalRoot)) {
+              for (const originalPath of originalPaths) omittedOriginalConfigs.add(originalPath);
               continue;
             }
-            const relative = path.relative(originalRoot, original);
             const copied = path.resolve(resolvedTempDirectory, relative);
-            if (isExactRegularFile(copied, content)) omittedHeadRuntimeConfigs.add(copied);
+            if (isExactRegularFile(copied, content)) {
+              omittedHeadRuntimeConfigs.add(copied);
+              omittedHeadRuntimeConfigs.add(fs.realpathSync.native(copied));
+            }
           } catch {
             // A changing or unreadable live copy keeps the usual provider check.
           }
@@ -335,9 +357,9 @@ export const materializeSourceTree = (input: {
         }
         for (const relativePath of configPaths) {
           const target = path.resolve(resolvedTempDirectory, relativePath);
+          const original = path.resolve(originalRoot, relativePath);
           const selected = selectedConfigs.configs.get(relativePath);
           if (JSX_ONLY_RUNTIME_CONFIG_FILENAMES.includes(path.posix.basename(relativePath))) {
-            const original = path.resolve(originalRoot, relativePath);
             try {
               if (
                 selected === undefined &&
@@ -357,7 +379,9 @@ export const materializeSourceTree = (input: {
             const stat = fs.lstatSync(target, { throwIfNoEntry: false });
             const same =
               selected === undefined
-                ? stat === undefined || omittedHeadRuntimeConfigs.has(target)
+                ? (stat === undefined || omittedHeadRuntimeConfigs.has(target)) &&
+                  (headOnlyOriginalConfigs.has(original) ||
+                    fs.lstatSync(original, { throwIfNoEntry: false }) === undefined)
                 : selected !== null &&
                   stat?.isFile() &&
                   stat.size === Buffer.byteLength(selected) &&
@@ -386,12 +410,19 @@ export const materializeSourceTree = (input: {
         for (const relativePath of reactProviderFiles) {
           const original = path.resolve(input.directory, relativePath);
           try {
-            const physicalRoot = fs.realpathSync.native(input.directory);
             const importerDirectory = fs.realpathSync.native(path.dirname(original));
-            const expectedDirectory = path.resolve(physicalRoot, path.dirname(relativePath));
+            const expectedDirectory = path.resolve(
+              physicalOriginalRoot,
+              path.dirname(relativePath),
+            );
             if (
               importerDirectory === expectedDirectory &&
-              !hasAlternateInstalledReactProvider(original)
+              !hasAlternateInstalledReactProvider(
+                original,
+                "react",
+                undefined,
+                headOnlyOriginalConfigs,
+              )
             ) {
               continue;
             }

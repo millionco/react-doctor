@@ -5,6 +5,7 @@ import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
   mayUseGuardedNestedCopyReactHost,
+  mayUseIdentityUpdaterReactProvider,
   mayUseReactStateProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -107,6 +108,7 @@ export const createCrossFileClosureSnapshot = (
       ) {
         ruleIds.push("effect-needs-cleanup");
       }
+      if (mayUseIdentityUpdaterReactProvider(sourceText)) ruleIds.push("no-effect-chain");
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
         ruleIds.push("no-prop-callback-in-effect");
       if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {

@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import {
   CROSS_FILE_RULE_IDS,
   JSX_RUNTIME_STOCK_DIRECTORIES_SETTING,
@@ -20,6 +21,7 @@ import { COMPILER_CLEANUP_BUCKET, COMPILER_CLEANUP_RULE_KEYS } from "../../const
 import { getCapabilities, shouldEnableRule } from "../../project-info/capabilities.js";
 import { filterRulesToAvailable, resolveReactHooksJsPlugin } from "./plugin-resolution.js";
 import type { JsPluginEntry, ResolvedUserPlugin } from "./plugin-resolution.js";
+import { isPathInsideDirectory } from "../../utils/is-path-inside-directory.js";
 import { shouldEnableRuleByDefaultStatus } from "../../utils/should-enable-rule-by-default-status.js";
 import type { UnpluginAutoImportGlobalScope } from "./collect-unplugin-auto-import-global-scopes.js";
 
@@ -204,6 +206,21 @@ export const createOxlintConfig = ({
 
   const capabilities = getCapabilities(project);
   const settingsRootDirectory = resolveSettingsRootDirectory(project.rootDirectory);
+  const projectRootDirectory = path.resolve(project.rootDirectory);
+  const stockJsxRuntimeDirectories = jsxRuntimeStockDirectories && [
+    ...new Set(
+      jsxRuntimeStockDirectories.flatMap((directory) => {
+        if (
+          directory !== projectRootDirectory &&
+          !isPathInsideDirectory(directory, projectRootDirectory)
+        ) {
+          return [directory];
+        }
+        const relativeDirectory = path.relative(projectRootDirectory, directory);
+        return [directory, path.resolve(settingsRootDirectory, relativeDirectory)];
+      }),
+    ),
+  ];
   const noMultiCompOverride = resolveRuleSeverityOverride(
     { ruleKey: "react-doctor/no-multi-comp" },
     severityControls,
@@ -348,9 +365,9 @@ export const createOxlintConfig = ({
         hasReactCompiler: project.hasReactCompiler,
         hasReactNativeWorkspace: project.hasReactNativeWorkspace,
         rootDirectory: settingsRootDirectory,
-        ...(jsxRuntimeStockDirectories !== undefined &&
+        ...(stockJsxRuntimeDirectories !== undefined &&
         enabledReactDoctorRules["react-doctor/no-array-index-as-key"] !== undefined
-          ? { [JSX_RUNTIME_STOCK_DIRECTORIES_SETTING]: jsxRuntimeStockDirectories }
+          ? { [JSX_RUNTIME_STOCK_DIRECTORIES_SETTING]: stockJsxRuntimeDirectories }
           : {}),
         // The framework-capability vocabulary, available to any rule via
         // `hasCapability`. Sorted so equivalent projects hash identically

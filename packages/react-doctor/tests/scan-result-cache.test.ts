@@ -446,11 +446,13 @@ export class StencilPanel {
     expect(createScanResultCache(projectDirectory).lookup(key)).toBeNull();
   });
 
-  it("uses the same compiler decision in native lint and per-file cache replay", async () => {
-    const file = "src/nested/Items.tsx";
-    const projectDirectory = setupReactProject(tempDirectory, "frozen-jsx-config", {
-      files: {
-        [file]: `
+  it.each(["physical", "linked"])(
+    "uses the same compiler decision in native lint and per-file cache replay for a %s project",
+    async (projectPath) => {
+      const file = "src/nested/Items.tsx";
+      const physicalProject = setupReactProject(tempDirectory, "frozen-jsx-config", {
+        files: {
+          [file]: `
           const rows = [{ title: "Menu", items: ["Home", "Settings"] }];
           const Items = () => (
             <section>
@@ -463,32 +465,38 @@ export class StencilPanel {
           );
           export function App() { return <Items />; }
         `,
-      },
-    });
-    const configPath = path.join(projectDirectory, "src/nested/tsconfig.app.json");
-    const project = buildTestProject({ rootDirectory: projectDirectory });
-    const scan = async (afterObservation?: () => void) => {
-      const diagnostics = await runOxlint({
-        rootDirectory: projectDirectory,
-        project,
-        perFileLintCacheEnabled: true,
-        sidecarLintCacheEnabled: true,
-        onJsxRuntimeConfigSnapshot: afterObservation,
-        userConfig: { rules: { "react-doctor/no-array-index-as-key": "warn" } },
+        },
       });
-      return diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
-    };
+      const projectDirectory =
+        projectPath === "linked" ? path.join(tempDirectory, "linked-project") : physicalProject;
+      if (projectDirectory !== physicalProject) {
+        fs.symlinkSync(physicalProject, projectDirectory, "junction");
+      }
+      const configPath = path.join(projectDirectory, "src/nested/tsconfig.app.json");
+      const project = buildTestProject({ rootDirectory: projectDirectory });
+      const scan = async (afterObservation?: () => void) => {
+        const diagnostics = await runOxlint({
+          rootDirectory: projectDirectory,
+          project,
+          perFileLintCacheEnabled: true,
+          sidecarLintCacheEnabled: true,
+          onJsxRuntimeConfigSnapshot: afterObservation,
+          userConfig: { rules: { "react-doctor/no-array-index-as-key": "warn" } },
+        });
+        return diagnostics.filter(({ rule }) => rule === "no-array-index-as-key");
+      };
 
-    expect(
-      await scan(() => {
-        fs.writeFileSync(configPath, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
-      }),
-    ).toHaveLength(0);
-    const configured = await scan();
-    expect(configured).toHaveLength(1);
-    expect(await scan(() => fs.unlinkSync(configPath))).toEqual(configured);
-    expect(await scan()).toHaveLength(0);
-  });
+      expect(
+        await scan(() => {
+          fs.writeFileSync(configPath, '{ "compilerOptions": { "jsxImportSource": "preact" } }');
+        }),
+      ).toHaveLength(0);
+      const configured = await scan();
+      expect(configured).toHaveLength(1);
+      expect(await scan(() => fs.unlinkSync(configPath))).toEqual(configured);
+      expect(await scan()).toHaveLength(0);
+    },
+  );
 
   it("bounds JSX compiler discovery to the materialized Git tree", () => {
     const materializedRoot = path.join(tempDirectory, "snapshot");

@@ -24,7 +24,9 @@ it.each([
 ])(
   "distinguishes imported $hook callbacks that capture render state",
   ({ fixture, providerFilename, original, replacement }) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rd-fuzz-imported-setter-"));
+    const directory = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "rd-fuzz-imported-setter-")),
+    );
     try {
       fs.cpSync(new URL(fixture, import.meta.url), directory, {
         recursive: true,

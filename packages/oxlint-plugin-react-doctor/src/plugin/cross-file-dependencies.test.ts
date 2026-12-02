@@ -1641,3 +1641,22 @@ it("records React provider inputs for a shared window timeout", () => {
   );
   expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
 });
+
+describe("exhaustive-deps verified Boolean branches", () => {
+  it("bypasses the sidecar cache only for a supported named-route candidate", () => {
+    const fixture = `
+      import * as React from "react";
+      export function View({ config: { enabled }, entries }: any) {
+        React.useEffect(() => { if (enabled && entries.length) consume(entries); }, []);
+        return null;
+      }
+    `;
+    const candidate = writeFixtureFile("verified-boolean-branch.tsx", fixture);
+    const ordinary = writeFixtureFile(
+      "ordinary-boolean-branch.tsx",
+      fixture.replace("enabled &&", "enabled ||"),
+    );
+    expect(collectFor(candidate, ["exhaustive-deps"])).toBeNull();
+    expect(collectFor(ordinary, ["exhaustive-deps"])).not.toBeNull();
+  });
+});

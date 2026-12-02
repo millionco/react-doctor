@@ -11,3 +11,6 @@ export const LITERAL_JSON_TEXT_UNSAFE_PROPERTY_NAMES: ReadonlySet<string> = new 
   "__lookupGetter__",
   "__lookupSetter__",
 ]);
+
+export const MEMBER_ALIAS_SMALL_COMPONENT_COUNT = 1;
+export const MEMBER_ALIAS_LARGE_COMPONENT_COUNT = 8;

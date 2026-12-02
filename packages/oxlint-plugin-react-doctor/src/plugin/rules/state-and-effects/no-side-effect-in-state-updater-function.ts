@@ -68,6 +68,7 @@ import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
 import { getOwnedStructuredCloneWrites } from "./utils/get-owned-structured-clone-writes.js";
+import { getUnreachableUpdaterHelperBranch } from "./utils/get-unreachable-updater-helper-branch.js";
 
 import { isOwnedLocalFactoryPropertyWrite } from "./utils/is-owned-local-factory-property-write.js";
 
@@ -2594,12 +2595,24 @@ const collectExecutedFunctions = (
     [updaterFunction, new Set()],
   ]);
   const resolveEntryExclusions = createStateUpdaterEntryExclusionResolver(context);
+  const isInlineArrowUpdater =
+    isNodeOfType(invocationReferenceNode, "CallExpression") &&
+    invocationReferenceNode.arguments[0] === updaterFunction &&
+    isNodeOfType(updaterFunction, "ArrowFunctionExpression");
   let entryAnalysisFailed = false;
   const enqueueFunction = (functionNode: EsTreeNode, call?: EsTreeNode): void => {
     let exclusions: ReadonlySet<EsTreeNode> = new Set();
     if (allowEntryExclusions && call && !entryAnalysisFailed) {
       try {
         exclusions = resolveEntryExclusions(call, functionNode);
+        if (isInlineArrowUpdater) {
+          const unreachableBranch = getUnreachableUpdaterHelperBranch(
+            functionNode,
+            updaterFunction,
+            context.scopes,
+          );
+          if (unreachableBranch) exclusions = new Set([...exclusions, unreachableBranch]);
+        }
       } catch {
         entryAnalysisFailed = true;
       }

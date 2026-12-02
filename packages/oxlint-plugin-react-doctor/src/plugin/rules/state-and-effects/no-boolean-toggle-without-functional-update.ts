@@ -1,3 +1,4 @@
+import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
 import type { FunctionCfg } from "../../semantic/control-flow-graph.js";
 import { collectReturnedCleanupFunctions } from "../../utils/collect-returned-cleanup-functions.js";
 import { defineRule } from "../../utils/define-rule.js";
@@ -44,6 +45,13 @@ const TIMER_CLEANUP_NAME_BY_REGISTRATION_NAME = new Map([
   ["setImmediate", "clearImmediate"],
   ["setInterval", "clearInterval"],
   ["setTimeout", "clearTimeout"],
+]);
+
+const NATIVE_TIMER_PROVIDER_BY_RECEIVER = new Map([
+  ["globalThis", "web-or-node"],
+  ["window", "web"],
+  ["self", "web"],
+  ["global", "node"],
 ]);
 
 const EFFECT_HOOK_NAMES = new Set(["useEffect", "useInsertionEffect", "useLayoutEffect"]);
@@ -698,6 +706,51 @@ const getSoleCallbackExpression = (callback: EsTreeNode): EsTreeNode | null => {
   return expression ? stripParenExpression(expression) : null;
 };
 
+const UNVERIFIED_TIMER_HOST_NAMES = new Set(["document", "module", "process", "require"]);
+const mayLoadAnotherTimerProviderByScope = new WeakMap<ScopeAnalysis, boolean>();
+
+const mayLoadAnotherTimerProvider = (scopes: ScopeAnalysis): boolean => {
+  const cached = mayLoadAnotherTimerProviderByScope.get(scopes);
+  if (cached !== undefined) return cached;
+  let mayLoad = false;
+  const explicitProviders = new Set<string>();
+  walkAst(scopes.rootScope.node, (node) => {
+    if (mayLoad) return false;
+    if (isNodeOfType(node, "ImportDeclaration")) {
+      mayLoad = node.importKind !== "type" && node.source.value !== "react";
+    } else if (
+      isNodeOfType(node, "ExportNamedDeclaration") ||
+      isNodeOfType(node, "ExportAllDeclaration")
+    ) {
+      mayLoad = Boolean(node.source && node.exportKind !== "type");
+    } else if (isNodeOfType(node, "Identifier") && scopes.isGlobalReference(node)) {
+      const provider = NATIVE_TIMER_PROVIDER_BY_RECEIVER.get(node.name);
+      if (provider && provider !== "web-or-node") explicitProviders.add(provider);
+      mayLoad = UNVERIFIED_TIMER_HOST_NAMES.has(node.name) || explicitProviders.size > 1;
+    } else {
+      mayLoad =
+        isNodeOfType(node, "ImportExpression") || isNodeOfType(node, "TSImportEqualsDeclaration");
+    }
+  });
+  mayLoadAnotherTimerProviderByScope.set(scopes, mayLoad);
+  return mayLoad;
+};
+
+const nativeTimerReceiversShareProvider = (
+  scheduledReceiver: string,
+  clearedReceiver: string,
+): boolean => {
+  const scheduledProvider = NATIVE_TIMER_PROVIDER_BY_RECEIVER.get(scheduledReceiver);
+  const clearedProvider = NATIVE_TIMER_PROVIDER_BY_RECEIVER.get(clearedReceiver);
+  return (
+    scheduledProvider !== undefined &&
+    clearedProvider !== undefined &&
+    (scheduledProvider === clearedProvider ||
+      scheduledProvider === "web-or-node" ||
+      clearedProvider === "web-or-node")
+  );
+};
+
 const registrationHasInterchangeableTimerCleanup = (
   registration: EsTreeNodeOfType<"CallExpression">,
   effectCall: EsTreeNodeOfType<"CallExpression">,
@@ -767,7 +820,9 @@ const registrationHasInterchangeableTimerCleanup = (
   return Boolean(
     scheduledTimer &&
     clearedTimer &&
-    scheduledTimer.realm === clearedTimer.realm &&
+    (scheduledTimer.realm === clearedTimer.realm ||
+      (nativeTimerReceiversShareProvider(scheduledTimer.realm, clearedTimer.realm) &&
+        !mayLoadAnotherTimerProvider(context.scopes))) &&
     ((scheduledTimer.name === "setTimeout" && clearedTimer.name === "clearInterval") ||
       (scheduledTimer.name === "setInterval" && clearedTimer.name === "clearTimeout")),
   );

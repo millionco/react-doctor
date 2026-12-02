@@ -261,6 +261,67 @@ describe("scan result cache", () => {
     expect(await cacheKey(projectDirectory, baseOptions())).not.toBeNull();
   });
 
+  it.each(["react-doctor/react-in-jsx-scope", "react/react-in-jsx-scope", "react-in-jsx-scope"])(
+    "bypasses whole-scan replay for Electron renderer compiler reads with %s enabled",
+    async (ruleKey) => {
+      const projectDirectory = setupReactProject(tempDirectory, "electron-renderer-cache", {
+        files: {
+          "src/renderer/src/App.jsx": "export const App = () => <main />;",
+          "electron.vite.config.mjs": "export default {};",
+        },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const options = baseOptions({ lint: true, adoptExistingLintConfig: false });
+      expect(await cacheKey(projectDirectory, options)).not.toBeNull();
+      expect(
+        await cacheKey(
+          projectDirectory,
+          options,
+          VERSION,
+          null,
+          createScanResultCacheInvocationState(),
+          {
+            rules: { [ruleKey]: "warn" },
+          },
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it("bypasses replay when Electron can adopt external lint rules", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "electron-adopted-lint", {
+      files: {
+        "src/renderer/src/App.jsx": "export const App = () => <main />;",
+        "electron.vite.config.mjs": "export default {};",
+        ".oxlintrc.json": "{}",
+      },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).toBeNull();
+    expect(
+      await cacheKey(projectDirectory, baseOptions({ lint: true, adoptExistingLintConfig: false })),
+    ).not.toBeNull();
+  });
+
+  it("keeps ordinary projects cacheable with the JSX scope rule enabled", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "ordinary-jsx-scope-cache", {
+      files: { "src/App.jsx": "export const App = () => <main />;" },
+    });
+    initGitRepo(projectDirectory, { commit: true });
+    expect(
+      await cacheKey(
+        projectDirectory,
+        baseOptions({ lint: true }),
+        VERSION,
+        null,
+        createScanResultCacheInvocationState(),
+        {
+          rules: { "react-doctor/react-in-jsx-scope": "warn" },
+        },
+      ),
+    ).not.toBeNull();
+  });
+
   it("separates contextual, line, and deletion-only scopes", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "contextual-cache", {
       files: { "src/App.tsx": "export const App = () => <div />;\n" },

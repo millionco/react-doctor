@@ -1,5 +1,6 @@
 import { isPrivateImportedPrimitiveIterable } from "./utils/is-private-imported-primitive-iterable.js";
 import { lstatSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { getSourceRootCompilerConfigs } from "./utils/get-source-root-compiler-configs.js";
 import { collectDisabledTerminalGuardDependencies } from "./rules/react-builtins/exhaustive-deps-disabled-terminal-state.js";
 import {
@@ -1000,11 +1001,25 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
   if (hasReactMemoImport) resolveModulePath(absoluteFilePath, "react");
 };
 
-const collectDirectTypeScriptJsxDependencies: CrossFileDependencyCollector = ({
+const collectJsxScopeDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   sourceText,
 }) => {
   if (hasAutomaticTypeScriptJsxPragma(sourceText)) resolveDirectTypeScriptJsxRoot(absoluteFilePath);
+  if (!absoluteFilePath.endsWith(".jsx")) return;
+  let directory = dirname(absoluteFilePath);
+  while (dirname(directory) !== directory) {
+    const parent = dirname(directory);
+    if (
+      basename(directory).toLowerCase() === "renderer" &&
+      basename(parent).toLowerCase() === "src"
+    ) {
+      const config = normalizeFilename(join(dirname(parent), "electron.vite.config.mjs"));
+      recordExistenceProbe(config);
+      if (lstatSync(config, { throwIfNoEntry: false }) !== undefined) return false;
+    }
+    directory = parent;
+  }
 };
 
 const collectHydrationBrowserGuardDependencies: CrossFileDependencyCollector = (input) => {
@@ -1236,7 +1251,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["no-unguarded-browser-global-at-module-scope", collectBrowserGuardDependencies],
     ["no-unguarded-browser-global-in-render-or-hook-init", collectBrowserRenderGuardDependencies],
     ["prefer-dynamic-import", collectNearestManifestDependencies],
-    ["react-in-jsx-scope", collectDirectTypeScriptJsxDependencies],
+    ["react-in-jsx-scope", collectJsxScopeDependencies],
     ["rendering-hydration-mismatch-time", collectNearestManifestDependencies],
     ["rendering-hydration-no-flicker", collectEffectValueHelperDependencies],
     ["rerender-memo-with-default-value", collectForwardedHookDependencies],

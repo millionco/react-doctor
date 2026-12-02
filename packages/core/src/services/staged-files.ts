@@ -87,6 +87,7 @@ export class StagedFiles extends Context.Service<
                 checkedAncestorConfigNames,
                 jsxCompilerPaths,
               }),
+            readSnapshotPaths: () => git.snapshotFilePaths(directory),
             readContent: (relativePath) =>
               git.showStagedContent(directory, relativePath, {
                 maxBufferBytes: GIT_SHOW_MAX_BUFFER_BYTES,

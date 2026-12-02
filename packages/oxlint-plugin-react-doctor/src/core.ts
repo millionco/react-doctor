@@ -120,3 +120,16 @@ export type { OxlintRuleSeverity } from "./types.js";
 
 export { hasPotentialSplitGenerationReactSource } from "./plugin/utils/has-potential-split-generation-react-proof.js";
 export { collectStencilClassAttributeByteOffsets } from "./plugin/utils/is-stencil-component-jsx.js";
+
+export {
+  bindSelectedDelegatedClassIntervalProviders,
+  DELEGATED_CLASS_INTERVAL_SNAPSHOT_INPUTS,
+  hasSupportedDelegatedIntervalManifest,
+} from "./plugin/utils/bind-selected-delegated-class-interval-providers.js";
+export { readStockDelegatedClassIntervalProviders } from "./plugin/utils/has-stock-delegated-class-interval-providers.js";
+export {
+  captureCrossFileProbes,
+  recordContentProbe,
+  recordDirectoryProbe,
+  recordRealpathProbe,
+} from "./plugin/utils/cross-file-probe-recorder.js";

@@ -1,4 +1,5 @@
 import { toNormalizedRelativePath } from "../../utils/to-normalized-relative-path.js";
+import type { NativeLintEvidenceRef } from "./native-lint-evidence.js";
 import { spawnOxlint } from "./spawn-oxlint.js";
 import * as path from "node:path";
 import {
@@ -107,6 +108,7 @@ export interface SpawnLintBatchesInput {
    */
   readonly concurrency?: number;
   readonly spawnSlots?: OxlintSpawnSlotsHandle;
+  readonly nativeLintEvidence?: NativeLintEvidenceRef;
 }
 
 interface BatchPassOutcome {
@@ -312,6 +314,7 @@ export const spawnLintBatches = async (input: SpawnLintBatchesInput): Promise<Di
             outputMaxBytes: outputMaxBytes ?? OXLINT_OUTPUT_MAX_BYTES,
             maxWorkers: requestedConcurrency,
             filesystemCacheEpoch: input.spawnSlots?.filesystemCacheEpoch ?? null,
+            nativeLintEvidence: input.nativeLintEvidence,
             abortSignal: signal,
             onStart,
           });

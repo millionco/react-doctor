@@ -429,6 +429,58 @@ describe("scan result cache", () => {
     expect(cache.lookup(key)?.diagnostics).toEqual([diagnostic(projectDirectory)]);
   });
 
+  it("reuses unrelated baseline results for delegated interval-shaped source", async () => {
+    const filename = "App.jsx";
+    const projectDirectory = setupReactProject(tempDirectory, "ordinary-delegated-interval-cache", {
+      skipTsConfig: true,
+      files: {
+        [filename]: `import { createRoot } from "react-dom/client";
+export const start = () => window.setInterval(() => {}, 100);
+export const stop = (timer) => window.clearInterval(timer);
+`,
+      },
+    });
+    initGitRepo(projectDirectory);
+    const ref = commitAll(projectDirectory, "Record an unrelated React 19 baseline");
+    const options = baseOptions({
+      lint: true,
+      supplyChain: false,
+      includePaths: [filename],
+      baseline: { ref, baseFiles: [filename], headFiles: [filename] },
+    });
+    const key = await cacheKey(projectDirectory, options);
+    if (key === null) throw new Error("the ordinary baseline did not receive a scan cache key");
+    const payload = basePayload(projectDirectory, {
+      diagnostics: [
+        { ...diagnostic(projectDirectory), filePath: path.join(projectDirectory, filename) },
+      ],
+      analyzedFiles: [filename],
+      scannedFilePaths: [filename],
+      jsxRuntimeConfigSnapshot: [],
+    });
+    createScanResultCache(projectDirectory).store(key, payload);
+
+    expect(await cacheKey(projectDirectory, options)).toBe(key);
+    expect(createScanResultCache(projectDirectory).lookup(key)?.diagnostics).toEqual(
+      payload.diagnostics,
+    );
+
+    fs.writeFileSync(
+      path.join(projectDirectory, "package.json"),
+      JSON.stringify({
+        name: "qualified-delegated-interval-cache",
+        dependencies: { react: "18.3.1", "react-dom": "18.3.1", scheduler: "0.23.2" },
+      }),
+    );
+    commitAll(projectDirectory, "Select the qualified package manifest");
+    expect(await cacheKey(projectDirectory, options)).toBeNull();
+
+    const fullKey = await cacheKey(projectDirectory, { ...options, baseline: null });
+    if (fullKey === null) throw new Error("the qualified full scan did not receive a cache key");
+    createScanResultCache(projectDirectory).store(fullKey, payload);
+    expect(createScanResultCache(projectDirectory).lookup(fullKey)).toBeNull();
+  });
+
   it("skips whole-result storage when a Stencil compiler collector cannot fingerprint the file", () => {
     const directory = setupReactProject(tempDirectory, "stencil-compiler-cache", {
       files: {

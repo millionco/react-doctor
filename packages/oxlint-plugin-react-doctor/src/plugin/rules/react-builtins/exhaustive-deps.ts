@@ -6,6 +6,7 @@ import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-ref
 import { isSymbolReadOnly } from "../../utils/is-symbol-read-only.js";
 import { resolveImportedApiReference } from "../../utils/resolve-imported-api-reference.js";
 import { collectBrowserEffectForwardingCandidates } from "../../utils/collect-browser-effect-forwarding-candidates.js";
+import { collectConfiguredHookForwardingCandidates } from "../../utils/collect-configured-hook-forwarding-candidates.js";
 import * as path from "node:path";
 import { getReactDoctorStringSetting } from "../../utils/get-react-doctor-setting.js";
 import { getFreshCallbackCoveredBindings } from "./exhaustive-deps-fresh-callback-coverage.js";
@@ -3372,7 +3373,7 @@ const isCoveredDirectMemoCall = (
 };
 type ForwardedEffectCall = EsTreeNodeOfType<"CallExpression">;
 
-interface BrowserEffectAnalysis {
+interface EffectForwardingAnalysis {
   readonly uncheckedCallers: Set<ForwardedEffectCall>;
   readonly fallbackReports: Array<() => void>;
 }
@@ -3457,16 +3458,22 @@ If the missing value is recreated every render, move it inside the hook or stabi
     const isAutoDependenciesHook = (hookName: string): boolean =>
       settings.experimental_autoDependenciesHooks.includes(hookName);
 
-    const forwardingAnalyses: BrowserEffectAnalysis[] = [];
-    const forwardingByCaller = new Map<ForwardedEffectCall, BrowserEffectAnalysis>();
-    const forwardingByInnerCall = new Map<ForwardedEffectCall, BrowserEffectAnalysis>();
+    const forwardingAnalyses: EffectForwardingAnalysis[] = [];
+    const forwardingByCaller = new Map<ForwardedEffectCall, EffectForwardingAnalysis>();
+    const forwardingByInnerCall = new Map<ForwardedEffectCall, EffectForwardingAnalysis>();
 
     return {
       Program() {
         if (!shouldUseCuratedBehavior) return;
-        for (const candidate of collectBrowserEffectForwardingCandidates(context.scopes)) {
-          if (HOOKS_REQUIRING_DEPS_MATCH.has(candidate.name)) continue;
-          const analysis: BrowserEffectAnalysis = {
+        const browserCandidates = collectBrowserEffectForwardingCandidates(context.scopes).filter(
+          ({ name }) => !HOOKS_REQUIRING_DEPS_MATCH.has(name),
+        );
+        const configuredCandidates = collectConfiguredHookForwardingCandidates(
+          context.scopes,
+          additionalHooksRegex,
+        ).filter(({ name }) => !HOOKS_REQUIRING_DEPS_MATCH.has(name));
+        for (const candidate of [...browserCandidates, ...configuredCandidates]) {
+          const analysis: EffectForwardingAnalysis = {
             uncheckedCallers: new Set(candidate.callers),
             fallbackReports: [],
           };

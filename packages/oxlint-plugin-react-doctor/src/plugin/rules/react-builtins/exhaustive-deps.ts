@@ -32,6 +32,7 @@ import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-targe
 import { findLiteralIndexDependencyCoverage } from "../../utils/find-literal-index-dependency-coverage.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { resolveExactLocalFunction } from "../../utils/resolve-exact-local-function.js";
+import { resolveLocalObjectSpreadDependencyKeys } from "../../utils/resolve-local-object-spread-dependency-keys.js";
 import { closureCaptures } from "../../semantic/closure-captures.js";
 import { collectMemoizedCallbackCoveredDependencies } from "../../utils/collect-memoized-callback-covered-dependencies.js";
 import type {
@@ -932,6 +933,7 @@ const collectCaptureDepKeys = (
   allowGuardedRecordCaptures = false,
   ignoreCaptureReference?: (identifier: EsTreeNode) => boolean,
   memoRefGetter?: MemoRefGetterCaptureOptions,
+  dependencyArray?: EsTreeNode,
 ): CaptureCollection => {
   const keys = new Set<string>();
   const projectedLiterals = privateLiteralReads
@@ -1145,6 +1147,15 @@ const collectCaptureDepKeys = (
       );
       if (tokenInput !== null) {
         keys.add(tokenInput);
+        continue;
+      }
+      const spreadDependencyKeys = resolveLocalObjectSpreadDependencyKeys({
+        reference,
+        scopes,
+        dependencyArray,
+      });
+      if (spreadDependencyKeys) {
+        for (const spreadDependencyKey of spreadDependencyKeys) keys.add(spreadDependencyKey);
         continue;
       }
       const identitySourceKeys =
@@ -3904,6 +3915,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
                   hasStockProvider: hasStockMemoRefGetterProvider,
                 }
               : undefined,
+            shouldUseCuratedBehavior ? depsArgument : undefined,
           );
         const {
           keys: captureKeys,

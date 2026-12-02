@@ -46,8 +46,10 @@ export {
 export {
   captureReactStateProviderSnapshot,
   isCurrentReactStateProviderSnapshot,
+  mayUseIdentityUpdaterReactProvider,
   mayUseReactStateProvider,
   hasNamedReactCallbackRefImports,
+  hasNamedReactStateImport,
   REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
   REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
   REACT_STATE_PROVIDER_STOCK_FILES_SETTING,

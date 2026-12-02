@@ -16,7 +16,7 @@ const implicitSource = "export default function Settings() { return <main />; }"
 const projectDirectories: string[] = [];
 
 const fixture = (source = implicitSource, overrides: Readonly<Record<string, string>> = {}) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "classic-remix-jsx-"));
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "classic-remix-jsx-"));
   projectDirectories.push(directory);
   const files = {
     "package.json": JSON.stringify({

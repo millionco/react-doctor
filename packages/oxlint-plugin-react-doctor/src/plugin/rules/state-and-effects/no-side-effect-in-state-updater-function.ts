@@ -67,6 +67,7 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
+import { getOwnedGuardedNestedCopyWrite } from "./utils/get-owned-guarded-nested-copy-write.js";
 import { getOwnedStructuredCloneWrites } from "./utils/get-owned-structured-clone-writes.js";
 import { getUnreachableUpdaterHelperBranch } from "./utils/get-unreachable-updater-helper-branch.js";
 
@@ -2764,6 +2765,7 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
         if (!updaterArgument || isNodeOfType(updaterArgument, "SpreadElement")) return;
         const updaterFunction = resolveLocalFunction(updaterArgument, context);
         if (!updaterFunction) return;
+        const ownedCopyWrite = getOwnedGuardedNestedCopyWrite(updaterFunction, node, context);
         const ownedCloneWrites = getOwnedStructuredCloneWrites(
           updaterFunction,
           node,
@@ -2801,6 +2803,7 @@ export const noSideEffectInStateUpdaterFunction = defineRule({
             );
             if (
               propertyWrite &&
+              propertyWrite !== ownedCopyWrite &&
               !privateReduceWrites.has(propertyWrite) &&
               !ownedCloneWrites?.has(propertyWrite)
             ) {

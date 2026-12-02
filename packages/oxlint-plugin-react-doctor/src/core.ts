@@ -57,7 +57,10 @@ export {
 } from "./plugin/utils/react-state-provider-snapshot.js";
 export {
   hasAlternateInstalledReactProvider,
+  hasOmittedReactHostOverride,
   hasStockInstalledReactJsxRuntime,
+  mayUseGuardedNestedCopyReactHost,
+  resolveSnapshotReactHostOrigin,
 } from "./plugin/utils/has-alternate-installed-react-provider.js";
 export {
   getSelectedJsxConfigExtendsPaths,

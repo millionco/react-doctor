@@ -120,6 +120,7 @@ export const createCrossFileClosureSnapshot = (
         ruleIds.push("no-prop-callback-in-effect", "no-effect-chain");
       if (
         sourceText.includes("useEffect") ||
+        sourceText.includes("useCallback") ||
         sourceText.includes("\\u") ||
         mayUseMemoRefGetterProvider(sourceText)
       ) {

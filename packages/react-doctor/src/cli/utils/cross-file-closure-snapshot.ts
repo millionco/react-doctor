@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { readRealpathIdentity } from "@react-doctor/core";
 import {
   collectCrossFileDependencyProbes,
+  mayUseDeferredDocumentListener,
   mayUseReactStateProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -94,7 +95,8 @@ export const createCrossFileClosureSnapshot = (
       if (bytes === null) return null;
       const sourceText = bytes.toString("utf8");
       const ruleIds: string[] = [];
-      if (mayUseReactStateProvider(sourceText)) ruleIds.push("effect-needs-cleanup");
+      if (mayUseReactStateProvider(sourceText) || mayUseDeferredDocumentListener(sourceText))
+        ruleIds.push("effect-needs-cleanup");
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
         ruleIds.push("no-prop-callback-in-effect");
       if (ruleIds.length === 0) continue;

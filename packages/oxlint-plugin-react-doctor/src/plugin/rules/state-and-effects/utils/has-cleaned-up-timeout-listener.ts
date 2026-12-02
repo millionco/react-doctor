@@ -1,8 +1,12 @@
+import { collectPatternNames } from "../../../utils/collect-pattern-names.js";
 import type { EsTreeNode } from "../../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "../../../utils/find-transparent-expression-root.js";
 import { getDirectConstInitializer } from "../../../utils/get-direct-const-initializer.js";
+import { getImportDeclarationForSymbol } from "../../../utils/get-import-declaration-for-symbol.js";
+import { getImportedName } from "../../../utils/get-imported-name.js";
+import { hasConfiguredReactImportOverride } from "../../../utils/has-configured-react-import-override.js";
 import { getStaticPropertyKeyName } from "../../../utils/get-static-property-key-name.js";
 import { getStaticPropertyName } from "../../../utils/get-static-property-name.js";
 import { isFunctionLike } from "../../../utils/is-function-like.js";
@@ -84,6 +88,32 @@ const isNativeGlobalIdentifier = (
   context.scopes.isGlobalReference(expression) &&
   isProvenUnmodifiedGlobalNamespaceReference(expression, name, context.scopes, undefined, true);
 
+const hasGlobalTimerPatternWrite = (node: EsTreeNode, context: RuleContext): boolean => {
+  if (
+    !isNodeOfType(node, "AssignmentExpression") &&
+    !isNodeOfType(node, "ForOfStatement") &&
+    !isNodeOfType(node, "ForInStatement")
+  )
+    return false;
+  const target = stripParenExpression(node.left);
+  if (
+    !isNodeOfType(target, "Identifier") &&
+    !isNodeOfType(target, "ArrayPattern") &&
+    !isNodeOfType(target, "ObjectPattern")
+  )
+    return false;
+  const names = new Set<string>();
+  collectPatternNames(target, names, stripParenExpression);
+  let scope = context.scopes.scopeFor(target);
+  while (names.has("setTimeout") || names.has("clearTimeout")) {
+    if (scope.symbolsByName.has("setTimeout")) names.delete("setTimeout");
+    if (scope.symbolsByName.has("clearTimeout")) names.delete("clearTimeout");
+    if (!scope.parent) return names.has("setTimeout") || names.has("clearTimeout");
+    scope = scope.parent;
+  }
+  return false;
+};
+
 const hasClosedDocumentReferences = (
   documentReferences: readonly EsTreeNode[],
   context: RuleContext,
@@ -101,6 +131,7 @@ const hasClosedDocumentReferences = (
     if (
       isNodeOfType(node, "ThisExpression") ||
       isNodeOfType(node, "WithStatement") ||
+      hasGlobalTimerPatternWrite(node, context) ||
       (isNodeOfType(node, "MemberExpression") &&
         DOCUMENT_ACCESSOR_NAMES.has(getStaticPropertyName(node) ?? "")) ||
       (isNodeOfType(node, "Identifier") &&
@@ -198,6 +229,57 @@ const readGuardedListenerRelease = (
   );
 };
 
+const hasResourceDisposalBefore = (
+  block: EsTreeNodeOfType<"BlockStatement">,
+  before: EsTreeNode,
+  context: RuleContext,
+): boolean =>
+  block.body.some((statement) => {
+    if (statement.range[0] >= before.range[0] || !isNodeOfType(statement, "VariableDeclaration"))
+      return false;
+    if (statement.kind === "await using") return true;
+    if (statement.kind !== "using") return false;
+    return statement.declarations.some(({ init }) => {
+      const value = init ? stripParenExpression(init) : null;
+      return !(
+        (isNodeOfType(value, "Literal") && value.raw === "null") ||
+        (isNodeOfType(value, "Identifier") &&
+          value.name === "undefined" &&
+          context.scopes.isGlobalReference(value)) ||
+        (isNodeOfType(value, "UnaryExpression") && value.operator === "void")
+      );
+    });
+  });
+
+const isNamedReactEffect = (
+  effectBody: EsTreeNodeOfType<"BlockStatement">,
+  context: RuleContext,
+): boolean => {
+  const callback = findEnclosingFunction(effectBody);
+  if (!callback) return false;
+  const expression = findTransparentExpressionRoot(callback);
+  const call = expression.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments[0] !== expression ||
+    !isNodeOfType(call.callee, "Identifier")
+  )
+    return false;
+  const binding = context.scopes.symbolFor(call.callee);
+  const specifier = binding?.declarationNode;
+  if (!binding || !isNodeOfType(specifier, "ImportSpecifier") || specifier.importKind === "type")
+    return false;
+  const imported = getImportDeclarationForSymbol(binding);
+  const name = getImportedName(specifier);
+  return (
+    imported?.source.value === "react" &&
+    imported.importKind !== "type" &&
+    (name === "useEffect" || name === "useLayoutEffect" || name === "useInsertionEffect") &&
+    !hasConfiguredReactImportOverride(context.filename, "react")
+  );
+};
+
 export const hasCleanedUpTimeoutListener = (
   effectBody: EsTreeNodeOfType<"BlockStatement">,
   registration: EsTreeNodeOfType<"CallExpression">,
@@ -246,8 +328,6 @@ export const hasCleanedUpTimeoutListener = (
   ) {
     return false;
   }
-  const capture = readStaticListenerCapture(registration, effectBody, scheduler, context);
-  if (capture === null) return false;
   const timerDeclarator = findTransparentExpressionRoot(scheduler).parent;
   const timerDeclaration = timerDeclarator?.parent;
   if (
@@ -256,13 +336,35 @@ export const hasCleanedUpTimeoutListener = (
     !isNodeOfType(timerDeclaration, "VariableDeclaration") ||
     timerDeclaration.kind !== "const" ||
     timerDeclaration.declarations.length !== 1 ||
-    timerDeclaration.parent !== effectBody
+    !isNodeOfType(timerDeclaration.parent, "BlockStatement")
   ) {
     return false;
   }
-  const declarationIndex = effectBody.body.findIndex((statement) => statement === timerDeclaration);
+  const setupBlock = timerDeclaration.parent;
+  const branch = setupBlock === effectBody ? null : setupBlock.parent;
+  if (setupBlock !== effectBody) {
+    if (
+      !isNodeOfType(branch, "IfStatement") ||
+      branch.parent !== effectBody ||
+      branch.consequent !== setupBlock ||
+      branch.alternate
+    )
+      return false;
+    const condition = stripParenExpression(branch.test);
+    if (
+      !isNodeOfType(condition, "Identifier") ||
+      !context.scopes.symbolFor(condition) ||
+      hasResourceDisposalBefore(effectBody, branch, context) ||
+      !isNamedReactEffect(effectBody, context)
+    )
+      return false;
+  }
+  if (hasResourceDisposalBefore(setupBlock, timerDeclaration, context)) return false;
+  const declarationIndex = setupBlock.body.findIndex((statement) => statement === timerDeclaration);
   if (declarationIndex < 0) return false;
-  const cleanupReturn = effectBody.body[declarationIndex + 1];
+  const cleanupReturn = setupBlock.body[declarationIndex + 1];
+  const capture = readStaticListenerCapture(registration, setupBlock, scheduler, context);
+  if (capture === null) return false;
   const cleanup =
     isNodeOfType(cleanupReturn, "ReturnStatement") && cleanupReturn.argument
       ? stripParenExpression(cleanupReturn.argument)
@@ -295,7 +397,7 @@ export const hasCleanedUpTimeoutListener = (
     ? readGuardedListenerRelease(
         releaseStatement,
         activationStatement,
-        effectBody,
+        setupBlock,
         scheduler,
         context,
       )
@@ -303,7 +405,7 @@ export const hasCleanedUpTimeoutListener = (
   const releaseCallee = release ? stripParenExpression(release.callee) : null;
   if (
     !release ||
-    readStaticListenerCapture(release, effectBody, scheduler, context) !== capture ||
+    readStaticListenerCapture(release, setupBlock, scheduler, context) !== capture ||
     !isNodeOfType(releaseCallee, "MemberExpression") ||
     releaseCallee.optional ||
     getStaticPropertyName(releaseCallee) !== "removeEventListener"
@@ -329,7 +431,7 @@ export const hasCleanedUpTimeoutListener = (
   return Boolean(
     handlerSymbol &&
     context.scopes.symbolFor(releasedHandler) === handlerSymbol &&
-    isDirectEffectDeclaration(handlerSymbol.declarationNode, effectBody, scheduler) &&
+    isDirectEffectDeclaration(handlerSymbol.declarationNode, setupBlock, scheduler) &&
     isNodeOfType(handlerInitializer, "ArrowFunctionExpression") &&
     handlerInitializer.params.length === 0 &&
     handlerSymbol.references.length === 2 &&
@@ -340,7 +442,7 @@ export const hasCleanedUpTimeoutListener = (
     isPairedNativeReceiver(
       stripParenExpression(registrationCallee.object),
       stripParenExpression(releaseCallee.object),
-      effectBody,
+      setupBlock,
       scheduler,
       context,
     ),

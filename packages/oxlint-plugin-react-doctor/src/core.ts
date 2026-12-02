@@ -112,3 +112,4 @@ export type { Rule, RuleExecution, RuleFramework, RuleSeverity } from "./plugin/
 export type { OxlintRuleSeverity } from "./types.js";
 
 export { hasPotentialSplitGenerationReactSource } from "./plugin/utils/has-potential-split-generation-react-proof.js";
+export { mayUseDeferredDocumentListener } from "./plugin/utils/may-use-deferred-document-listener.js";

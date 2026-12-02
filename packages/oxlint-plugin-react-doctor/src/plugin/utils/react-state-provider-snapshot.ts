@@ -82,6 +82,12 @@ const mayUseCallbackRefReactStateProvider = (source: string): boolean =>
   source.includes("<") &&
   (source.includes("addEventListener") || source.includes("\\u"));
 
+export const mayUseNativeMeasurementHelper = (source: string): boolean =>
+  source.includes("import") &&
+  source.includes("<") &&
+  ((source.includes("getBoundingClientRect") && source.includes("useRef")) ||
+    source.includes("\\"));
+
 export const mayUseNativeSearchParamsMemo = (source: string): boolean =>
   source.includes("import") &&
   source.includes("new") &&
@@ -90,6 +96,7 @@ export const mayUseNativeSearchParamsMemo = (source: string): boolean =>
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseFixedLiteralJsxReduction(source) ||
   mayUseCallbackRefReactStateProvider(source) ||
+  mayUseNativeMeasurementHelper(source) ||
   mayUseClosedContextualCollectionCleanup(source) ||
   mayUseNativeSearchParamsMemo(source);
 
@@ -114,11 +121,28 @@ export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImp
   return hookNames.has("useCallback") && hookNames.has("useRef");
 };
 
+export const hasNamedReactMeasurementImports = (imports: ReadonlyArray<StaticImport>): boolean => {
+  const names = new Set<string>();
+  for (const entry of imports) {
+    if (entry.moduleRequest.value !== "react") continue;
+    for (const binding of entry.entries) {
+      if (!binding.isType && binding.importName.name) names.add(binding.importName.name);
+    }
+  }
+  return names.has("useRef") && (names.has("useEffect") || names.has("useLayoutEffect"));
+};
+
 export const getReactProviderMaterializationKind = (
   source: string,
   imports?: ReadonlyArray<StaticImport>,
 ): "react" | "jsx" | null => {
-  if (mayUseFixedLiteralJsxReduction(source)) return "jsx";
+  if (
+    mayUseFixedLiteralJsxReduction(source) ||
+    (mayUseNativeMeasurementHelper(source) &&
+      (imports === undefined || hasNamedReactMeasurementImports(imports)))
+  ) {
+    return "jsx";
+  }
   if (
     mayUseCallbackRefReactStateProvider(source) &&
     (imports === undefined || hasNamedReactCallbackRefImports(imports))
@@ -198,7 +222,9 @@ export const captureReactStateProviderSnapshot = (
           filename,
           stock: hasStockReactProvider(filename, scope),
           jsxDialect:
-            mayUseCallbackRefReactStateProvider(source) || mayUseFixedLiteralJsxReduction(source)
+            mayUseCallbackRefReactStateProvider(source) ||
+            mayUseNativeMeasurementHelper(source) ||
+            mayUseFixedLiteralJsxReduction(source)
               ? resolveStockReactJsxDialect(filename, scope)
               : undefined,
         });

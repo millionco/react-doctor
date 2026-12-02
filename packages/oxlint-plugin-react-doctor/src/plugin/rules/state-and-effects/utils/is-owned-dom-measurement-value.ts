@@ -3,15 +3,24 @@ import { HTML_TAGS } from "../../../constants/html-tags.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../../semantic/scope-analysis.js";
 import type { EsTreeNode } from "../../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
+import { findProgramRoot } from "../../../utils/find-program-root.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
 import { findTransparentExpressionRoot } from "../../../utils/find-transparent-expression-root.js";
 import { getDirectConstInitializer } from "../../../utils/get-direct-const-initializer.js";
 import { getJsxAttributeName } from "../../../utils/get-jsx-attribute-name.js";
 import { getNodeStartIndex } from "../../../utils/get-node-start-index.js";
+import { getSingleReturnExpression } from "../../../utils/get-single-return-expression.js";
+import { hasCompleteSymbolReferences } from "../../../utils/has-complete-symbol-references.js";
+import { hasJsxRuntimePragma } from "../../../utils/has-jsx-runtime-pragma.js";
+import { hasOpaqueIntrinsicAccess } from "../../../utils/has-opaque-intrinsic-access.js";
+import { isDirectNamedReactHookCall } from "../../../utils/is-direct-named-react-hook-call.js";
 import { getStaticPropertyName } from "../../../utils/get-static-property-name.js";
 import { isNodeOfType } from "../../../utils/is-node-of-type.js";
 import { isReactApiCall } from "../../../utils/is-react-api-call.js";
 import { LAYOUT_MEASUREMENT_MEMBER_NAMES } from "../../../utils/reads-post-mount-value.js";
+import { resolveReactRefCurrentOriginSymbol } from "../../../utils/react-ref-origin.js";
+import { getStockReactStateJsxDialect } from "../../../utils/react-state-provider-snapshot.js";
+import type { RuleContext } from "../../../utils/rule-context.js";
 import { resolveJsxElementType } from "../../../utils/resolve-jsx-element-type.js";
 import { resolveReactUseStatePair } from "../../../utils/resolve-react-use-state-pair.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
@@ -27,6 +36,23 @@ const RECTANGLE_COORDINATE_NAMES: ReadonlySet<string> = new Set([
   "width",
   "x",
   "y",
+]);
+
+const MEASUREMENT_RUNTIME_GLOBALS: ReadonlySet<string> = new Set([
+  "DOMRect",
+  "DOMRectReadOnly",
+  "Element",
+  "HTMLElement",
+  "HTMLDivElement",
+  "Object",
+  "Reflect",
+  "document",
+  "global",
+  "globalThis",
+  "module",
+  "require",
+  "self",
+  "window",
 ]);
 
 const isPlainStateEventHandler = (
@@ -140,6 +166,159 @@ const resolveEffectLocalValue = (
     current = stripParenExpression(initializer);
   }
   return current;
+};
+
+const hasClosedMeasurementRuntime = (
+  program: EsTreeNodeOfType<"Program">,
+  helperCall: EsTreeNodeOfType<"CallExpression">,
+  rectangleMethod: EsTreeNodeOfType<"MemberExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (
+    program.body.some(
+      (node) =>
+        (isNodeOfType(node, "ImportDeclaration") &&
+          node.importKind !== "type" &&
+          (node.source.value !== "react" ||
+            node.specifiers.length === 0 ||
+            node.specifiers.some((specifier) => !isNodeOfType(specifier, "ImportSpecifier")))) ||
+        isNodeOfType(node, "TSImportEqualsDeclaration") ||
+        (isNodeOfType(node, "ExportAllDeclaration") && node.exportKind !== "type") ||
+        (isNodeOfType(node, "ExportNamedDeclaration") && node.source && node.exportKind !== "type"),
+    ) ||
+    hasOpaqueIntrinsicAccess(program, scopes, { protectedGlobalNames: MEASUREMENT_RUNTIME_GLOBALS })
+  ) {
+    return false;
+  }
+  let hasOpenRuntime = false;
+  walkAst(program, (node) => {
+    if (hasOpenRuntime) return false;
+    if (
+      isNodeOfType(node, "ImportExpression") ||
+      isNodeOfType(node, "WithStatement") ||
+      isNodeOfType(node, "NewExpression") ||
+      isNodeOfType(node, "TaggedTemplateExpression") ||
+      (isNodeOfType(node, "Identifier") &&
+        MEASUREMENT_RUNTIME_GLOBALS.has(node.name) &&
+        scopes.isGlobalReference(node))
+    ) {
+      hasOpenRuntime = true;
+      return false;
+    }
+    if (
+      !isNodeOfType(node, "CallExpression") ||
+      node === helperCall ||
+      (!node.optional && stripParenExpression(node.callee) === rectangleMethod) ||
+      isDirectNamedReactHookCall(node, "useEffect", scopes) ||
+      isDirectNamedReactHookCall(node, "useLayoutEffect", scopes) ||
+      isDirectNamedReactHookCall(node, "useRef", scopes) ||
+      isDirectNamedReactHookCall(node, "useState", scopes)
+    ) {
+      return;
+    }
+    const state = resolveReactUseStatePair(node.callee, scopes);
+    hasOpenRuntime =
+      node.optional || !isDirectNamedReactHookCall(state?.declarator.init, "useState", scopes);
+  });
+  return !hasOpenRuntime;
+};
+
+export const isOwnedDomMeasurementHelperValue = (
+  expression: EsTreeNode,
+  effectCall: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean => {
+  const scopes = context.scopes;
+  const invocation = stripParenExpression(expression);
+  if (
+    !isNodeOfType(invocation, "CallExpression") ||
+    invocation.optional ||
+    !isNodeOfType(invocation.callee, "Identifier") ||
+    invocation.arguments.length !== 1
+  ) {
+    return false;
+  }
+  const effectCallback = effectCall.arguments[0];
+  if (
+    !effectCallback ||
+    findEnclosingFunction(invocation) !== stripParenExpression(effectCallback)
+  ) {
+    return false;
+  }
+  const callee = invocation.callee;
+  const symbol = scopes.symbolFor(callee);
+  const initializer = symbol && getDirectConstInitializer(symbol);
+  const helper = initializer && stripParenExpression(initializer);
+  const program = findProgramRoot(invocation);
+  if (
+    !symbol ||
+    !program ||
+    symbol.declarationNode.parent?.parent !== program ||
+    symbol.references.length !== 1 ||
+    symbol.references[0].identifier !== callee ||
+    symbol.references[0].flag !== "read" ||
+    !isNodeOfType(helper, "ArrowFunctionExpression") ||
+    helper.async ||
+    helper.params.length !== 1 ||
+    !isNodeOfType(helper.params[0], "Identifier") ||
+    getNodeStartIndex(helper) >= getNodeStartIndex(invocation)
+  ) {
+    return false;
+  }
+  const returnValue = getSingleReturnExpression(helper);
+  const coordinate = returnValue && stripParenExpression(returnValue);
+  if (!isNodeOfType(coordinate, "MemberExpression") || coordinate.optional) return false;
+  const coordinateName = getStaticPropertyName(coordinate);
+  if (coordinateName === null || !RECTANGLE_COORDINATE_NAMES.has(coordinateName)) return false;
+  const rectangleCall = stripParenExpression(coordinate.object);
+  if (!isNodeOfType(rectangleCall, "CallExpression") || rectangleCall.optional) return false;
+  const rectangleMethod = getRectangleCallMember(rectangleCall);
+  if (!rectangleMethod?.computed || rectangleMethod.optional) return false;
+  const parameter = scopes.symbolFor(helper.params[0]);
+  if (!parameter || scopes.symbolFor(stripParenExpression(rectangleMethod.object)) !== parameter) {
+    return false;
+  }
+
+  const [argument] = invocation.arguments;
+  const receiver = stripParenExpression(argument);
+  if (
+    !isNodeOfType(receiver, "MemberExpression") ||
+    receiver.optional ||
+    getStaticPropertyName(receiver) !== "current"
+  ) {
+    return false;
+  }
+  const ref = resolveReactRefCurrentOriginSymbol(receiver, scopes);
+  const refInitializer = ref && getDirectConstInitializer(ref);
+  if (
+    !ref ||
+    !isNodeOfType(refInitializer, "CallExpression") ||
+    refInitializer.arguments.length !== 1 ||
+    !isDirectNamedReactHookCall(refInitializer, "useRef", scopes) ||
+    (!isDirectNamedReactHookCall(effectCall, "useEffect", scopes) &&
+      !isDirectNamedReactHookCall(effectCall, "useLayoutEffect", scopes)) ||
+    !hasCompleteSymbolReferences(symbol, program, scopes) ||
+    !hasCompleteSymbolReferences(ref, program, scopes) ||
+    !isIntrinsicElementRefReceiver(receiver, scopes, {
+      allowsAttachment: (element) =>
+        isUnmodifiedHtmlTree(element.parent ?? element, scopes, element),
+      allowsAncestor: (tree, attachedBranch) =>
+        isUnmodifiedHtmlTree(tree, scopes, null, attachedBranch),
+      allowsElementValue: (value) => value === argument,
+      allowsElementMember: isMeasurementMemberUse,
+    }) ||
+    !hasClosedMeasurementRuntime(program, invocation, rectangleMethod, scopes)
+  ) {
+    return false;
+  }
+  const sourceText = context.sourceCode?.getText?.();
+  const filename = context.filename;
+  return Boolean(
+    filename &&
+    sourceText &&
+    !hasJsxRuntimePragma({ program, filename, sourceText }) &&
+    getStockReactStateJsxDialect(context) === "automatic",
+  );
 };
 
 export const isOwnedDomMeasurementValue = (

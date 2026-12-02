@@ -11,6 +11,7 @@ import { killUnadoptedOxlintWorkers } from "./oxlint-worker-prespawn.js";
 import type { OxlintWorkerPool, OxlintWorkerProbeRequest } from "./oxlint-worker-pool.js";
 import { resolveOxlintWorkerRuntime } from "./resolve-oxlint-worker-runtime.js";
 import type { OxlintWorkerRuntime } from "./resolve-oxlint-worker-runtime.js";
+import type { NativeLintEvidenceRef } from "./native-lint-evidence.js";
 import { spawnOxlint } from "./spawn-oxlint.js";
 
 export interface RunOxlintJobInput {
@@ -24,6 +25,7 @@ export interface RunOxlintJobInput {
   readonly filesystemCacheEpoch: number | null;
   readonly abortSignal?: AbortSignal;
   readonly onStart?: () => void;
+  readonly nativeLintEvidence?: NativeLintEvidenceRef;
 }
 
 // Stands in for the oxlint binary slot of a probe job's timeline `args`, so
@@ -90,6 +92,7 @@ export const runOxlintJob = async (input: RunOxlintJobInput): Promise<string> =>
       input.outputMaxBytes,
       input.abortSignal,
       input.onStart,
+      input.nativeLintEvidence,
     );
   const pool = resolveSharedPool(input.nodeBinaryPath, input.maxWorkers);
   if (pool === null || !pool.isAvailable()) return runLegacySpawn();
@@ -102,6 +105,7 @@ export const runOxlintJob = async (input: RunOxlintJobInput): Promise<string> =>
       outputMaxBytes: input.outputMaxBytes,
       filesystemCacheEpoch: input.filesystemCacheEpoch,
       abortSignal: input.abortSignal,
+      nativeLintEvidence: input.nativeLintEvidence,
       onStart: () => {
         startedAt = Date.now();
         input.onStart?.();

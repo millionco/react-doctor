@@ -1,4 +1,5 @@
 import os from "node:os";
+import { setNativeLintEvidence } from "../runners/oxlint/native-lint-evidence.js";
 import * as path from "node:path";
 import { NODE_COMPILE_CACHE_DIR_NAME } from "../constants.js";
 
@@ -32,6 +33,7 @@ export const buildOxlintChildEnv = (sourceEnv: NodeJS.ProcessEnv): NodeJS.Proces
     childEnv.REACT_DOCTOR_OXLINT_NODE_OPTIONS_PRESENT = "1";
   }
 
+  setNativeLintEvidence(childEnv, undefined);
   childEnv.BROWSERSLIST = "defaults";
   childEnv.BROWSERSLIST_IGNORE_OLD_DATA = "true";
   delete childEnv.BROWSERSLIST_CONFIG;

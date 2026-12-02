@@ -1,8 +1,14 @@
+import { revalidateNativeLintEvidenceRef } from "./runners/oxlint/observe-native-lint-evidence.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { OXLINT_WORKER_JOB_END_MARKER, REACT_DOCTOR_PLUGIN_RESET_HOOK_KEY } from "./constants.js";
+import type { NativeLintEvidenceRef } from "./runners/oxlint/native-lint-evidence.js";
+import {
+  isNativeLintEvidenceRef,
+  setNativeLintEvidence,
+} from "./runners/oxlint/native-lint-evidence.js";
 import { classifyExistenceAnswer } from "./utils/classify-existence-answer.js";
 import { collectFileProbeTrace } from "./utils/collect-file-probe-trace.js";
 import { createFilesystemCacheEpochGate } from "./utils/create-filesystem-cache-epoch-gate.js";
@@ -12,6 +18,7 @@ export interface OxlintWorkerJobMessage {
   readonly id: number;
   readonly cwd: string;
   readonly argumentsList: ReadonlyArray<string>;
+  readonly nativeLintEvidence?: NativeLintEvidenceRef;
   /**
    * Scan invocation the job belongs to. The filesystem is treated as frozen
    * for one invocation, so plugin caches survive between its jobs and are
@@ -184,6 +191,7 @@ const isJobMessage = (message: unknown): message is OxlintWorkerJobMessage =>
   typeof message.cwd === "string" &&
   "argumentsList" in message &&
   Array.isArray(message.argumentsList) &&
+  (!("nativeLintEvidence" in message) || isNativeLintEvidenceRef(message.nativeLintEvidence)) &&
   "filesystemCacheEpoch" in message &&
   (message.filesystemCacheEpoch === null || typeof message.filesystemCacheEpoch === "number");
 
@@ -237,6 +245,7 @@ const runJob = async (internals: OxlintInternals, job: OxlintWorkerJobMessage): 
     if (filesystemCacheEpochGate.shouldReset(job.filesystemCacheEpoch)) {
       resetPluginFilesystemCaches();
     }
+    setNativeLintEvidence(process.env, revalidateNativeLintEvidenceRef(job.nativeLintEvidence));
     internals.createWorkspace(workspaceUri);
     const didPass = await internals.lint(
       job.argumentsList,
@@ -252,6 +261,7 @@ const runJob = async (internals: OxlintInternals, job: OxlintWorkerJobMessage): 
   } catch (error) {
     errorMessage = error instanceof Error ? (error.stack ?? error.message) : String(error);
   } finally {
+    setNativeLintEvidence(process.env, undefined);
     internals.destroyWorkspace(workspaceUri);
     internals.workspaces?.delete(workspaceUri);
     leaveJobWorkingDirectory();

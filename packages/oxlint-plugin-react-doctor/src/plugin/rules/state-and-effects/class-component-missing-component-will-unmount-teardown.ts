@@ -20,6 +20,8 @@ import {
   isNamespaceImportFromModule,
 } from "../../utils/find-import-source-for-name.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { readPrivateDelegatedIntervalExport } from "../../utils/read-private-delegated-interval-export.js";
+import { hasOwnedDelegatedClassIntervalShape } from "./utils/has-owned-delegated-class-interval-shape.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getClosedGlobalTimerCall } from "../../utils/get-closed-global-timer-call.js";
@@ -3397,6 +3399,19 @@ export const classComponentMissingComponentWillUnmountTeardown = defineRule({
           })();
           if (!isUndisposedByExistingChecks) return false;
           if (mountHazard.isAcquiredAfterSuspension) return true;
+          const delegatedExport =
+            memberName === "componentDidMount" ? readPrivateDelegatedIntervalExport(context) : null;
+          if (
+            delegatedExport &&
+            hasOwnedDelegatedClassIntervalShape({
+              hazard: mountHazard.node,
+              classBody: node,
+              scopes: context.scopes,
+              exportName: delegatedExport,
+              resolveMethod: (name) => getOwnSynchronousMethod(node, name),
+            })
+          )
+            return false;
           const callee = stripParenExpression(mountHazard.node.callee);
           if (
             !isNodeOfType(callee, "MemberExpression") ||

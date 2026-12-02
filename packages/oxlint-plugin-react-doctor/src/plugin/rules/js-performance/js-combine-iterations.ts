@@ -401,7 +401,7 @@ export const jsCombineIterations = defineRule({
           return;
         if (isSmallLiteralArrayRootedChain(innerCall.callee.object, context.scopes)) return;
         if (isStringSplitRootedChain(innerCall.callee.object)) return;
-        if (callbackNeedsCompletedIterationArray(node.arguments[0], outerMethod, context)) return;
+        if (callbackNeedsCompletedIterationArray(node, outerMethod, context)) return;
 
         if (
           OPTIONAL_WRAPPER_METHOD_NAMES.has(innerMethod) &&

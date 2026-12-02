@@ -1580,3 +1580,19 @@ export const Panel = () => <PanelContext.Provider value={null}><button>Toggle</b
     },
   );
 });
+
+it("records React provider inputs for a shared window timeout", () => {
+  writeFixtureFile("package.json", JSON.stringify({ dependencies: { react: "19.2.7" } }));
+  const entry = writeFixtureFile(
+    "src/App.tsx",
+    'import { useEffect } from "react"; useEffect(() => { clearTimeout(handle); setTimeout(run, 10); window.addEventListener("focus", run); return () => window.removeEventListener("focus", run); }, []);',
+  );
+  const configFile = fixturePath("src/tsconfig.json");
+  expect(fs.existsSync(configFile)).toBe(false);
+  expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
+  writeFixtureFile(
+    "src/tsconfig.json",
+    JSON.stringify({ compilerOptions: { paths: { react: ["./provider"] } } }),
+  );
+  expect(collectFor(entry, ["effect-needs-cleanup"])?.contentPaths.has(configFile)).toBe(true);
+});

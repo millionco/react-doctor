@@ -15,6 +15,7 @@ import {
   hasAlternateInstalledReactProvider,
   hasAlternateReactHookProvider,
   hasStockInstalledReactJsxRuntime,
+  hasStockBatchedReactDomClient,
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
   hasNamedReactCallbackRefImports,
@@ -117,7 +118,6 @@ import { isNodeOfType } from "./utils/is-node-of-type.js";
 import { isReactApiCall } from "./utils/is-react-api-call.js";
 import { isReactHookName } from "./utils/is-react-hook-name.js";
 import { mayReadNativeMeasurementGraph } from "./utils/may-read-native-measurement-graph.js";
-import { hasStockBatchedReactDomClient } from "./utils/has-alternate-installed-react-provider.js";
 import { collectJsxRuntimeImports } from "./utils/collect-jsx-runtime-imports.js";
 import { hasPreactJsxConfig } from "./utils/preact-jsx-config.js";
 import { normalizeFilename } from "./utils/normalize-filename.js";
@@ -457,6 +457,23 @@ const collectParentSnapshotProviderDependencies: CrossFileDependencyCollector = 
   ) {
     hasAlternateInstalledReactProvider(input.absoluteFilePath);
     hasAlternateInstalledReactProvider(input.absoluteFilePath, "react-dom");
+  }
+};
+
+const collectPairedEmptyResetProviderDependencies: CrossFileDependencyCollector = (input) => {
+  const entries = flattenImportEntries(input.staticImports);
+  if (
+    !entries.some(
+      (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
+    )
+  ) {
+    return;
+  }
+  const reactNames = new Set(
+    entries.filter((entry) => entry.source === "react").map((entry) => entry.exportedName),
+  );
+  if (["useEffect", "useMemo", "useState"].every((name) => reactNames.has(name))) {
+    hasStockBatchedReactDomClient(input.absoluteFilePath);
   }
 };
 
@@ -1250,6 +1267,7 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["effect-observer-needs-disconnect", collectEffectValueHelperDependencies],
     ["effect-listener-cleanup-reference-mismatch", collectEffectValueHelperDependencies],
     ["no-prop-callback-in-effect", collectParentSnapshotProviderDependencies],
+    ["no-effect-chain", collectPairedEmptyResetProviderDependencies],
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
     ["no-effect-chain", () => undefined],
     ["rules-of-hooks", collectImportedHookDependencies],

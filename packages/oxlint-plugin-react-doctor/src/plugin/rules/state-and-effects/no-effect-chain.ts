@@ -54,6 +54,7 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { createUnreachableMountEffectProof } from "./is-unreachable-mount-prop-reset.js";
 import { collectUseStateBindings } from "./utils/collect-use-state-bindings.js";
+import { hasClosedPairedEmptyReset } from "./utils/has-closed-paired-empty-reset.js";
 import { isCleanupReturn } from "./utils/is-cleanup-return.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
 import { isNoOpCleanupFunction } from "./utils/effect/is-no-op-cleanup-function.js";
@@ -2793,6 +2794,13 @@ export const noEffectChain = defineRule({
               continue;
             }
             if (
+              hasClosedPairedEmptyReset(
+                writerEffect.node,
+                readerEffect.node,
+                componentBody,
+                writtenStateSymbolId,
+                context,
+              ) ||
               !canStateWriteReachReaderWork(
                 writtenName,
                 writerEffect,

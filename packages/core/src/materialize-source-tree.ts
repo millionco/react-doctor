@@ -12,6 +12,7 @@ import {
   hasConfiguredReactImportOverrideAbove,
   hasNamedReactCallbackRefImports,
   hasStockInstalledReactJsxRuntime,
+  mayUseGuardedNestedCopyReactHost,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
@@ -117,6 +118,7 @@ export const materializeSourceTree = (input: {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
     const reactProviderFiles: string[] = [];
+    const guardedCopySources: string[] = [];
     const omittedHeadRuntimeConfigs = new Set<string>();
     let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
@@ -137,7 +139,12 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
-      if (input.readSnapshotConfig && mayUseNamedReactStateProvider(candidateTargetPath, content)) {
+      const mayUseGuardedCopy = mayUseGuardedNestedCopyReactHost(content);
+      if (mayUseGuardedCopy) guardedCopySources.push(relativePath);
+      if (
+        input.readSnapshotConfig &&
+        (mayUseGuardedCopy || mayUseNamedReactStateProvider(candidateTargetPath, content))
+      ) {
         reactProviderFiles.push(relativePath);
       }
       if (!input.readSnapshotConfig || !mayNeedJsxRuntimeConfiguration(content)) continue;
@@ -236,6 +243,8 @@ export const materializeSourceTree = (input: {
         sourceDirectory,
         resolvedTempDirectory,
         new Set([...projectDirectories, ...resolutionDirectories]),
+        input.readSnapshotConfig === undefined,
+        guardedCopySources,
       ),
     );
     if (reactProviderFiles.length > 0 && input.readSnapshotConfig) {

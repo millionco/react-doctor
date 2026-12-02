@@ -56,7 +56,10 @@ export {
 } from "./plugin/utils/react-state-provider-snapshot.js";
 export {
   hasAlternateInstalledReactProvider,
+  hasOmittedReactHostOverride,
   hasStockInstalledReactJsxRuntime,
+  mayUseGuardedNestedCopyReactHost,
+  resolveSnapshotReactHostOrigin,
 } from "./plugin/utils/has-alternate-installed-react-provider.js";
 export { getSelectedJsxConfigExtendsPaths } from "./plugin/utils/resolve-tsconfig-alias.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";

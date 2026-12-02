@@ -755,7 +755,11 @@ describe("no-array-index-as-key external store collector", () => {
       'import { useSyncExternalStore } from "use-sync-external-store/shim";',
     );
     const config = fixturePath("next.config.mjs");
-    const missingShim = fixturePath("src/node_modules/use-sync-external-store");
+    const missingShim = path.join(
+      path.dirname(fs.realpathSync(file)),
+      "node_modules",
+      "use-sync-external-store",
+    );
 
     const trace = collectFor(file, ["no-array-index-as-key"]);
     expect(trace?.existencePaths.has(config)).toBe(true);

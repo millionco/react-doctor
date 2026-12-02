@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
-import launchMembers from "./stock-typescript59-launch-members.json" with { type: "json" };
+import { hasStockTypeScriptLaunchMembers } from "./has-stock-typescript-launch-members.js";
 import { readDeclaredViteSelection } from "./read-vite-project-selection.js";
 import {
   readBoundedViteEnvCallback,
@@ -110,12 +109,7 @@ const hasStockTypeScriptLauncher = (root: string): boolean => {
   recordExistenceProbe(launcher);
   recordRealpathProbe(launcher);
   if (!hasExpectedNpmLauncher(launcher, "../typescript/bin/tsc")) return false;
-  for (const [member, expected] of Object.entries(launchMembers)) {
-    const content = read(path.join(packageRoot, member));
-    if (content === null || createHash("sha256").update(content).digest("hex") !== expected)
-      return false;
-  }
-  return true;
+  return hasStockTypeScriptLaunchMembers(packageRoot);
 };
 export const readStandaloneVite7TscSelection = (
   filename: string,

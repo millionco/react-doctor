@@ -1,5 +1,5 @@
 import { APIError, Sandbox } from "@vercel/sandbox";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { cleanupEvaluationSandboxes } from "../src/cleanup-evaluation-sandboxes.js";
 
 const CONTROL_PLANE_TEST_TIMEOUT_MS = 5;
@@ -19,7 +19,11 @@ const mockSandboxes = () => {
   );
   vi.spyOn(Sandbox, "get").mockResolvedValue(sandbox);
 };
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+});
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   deleteSandbox.mockReset();
 });
@@ -42,22 +46,30 @@ describe("cleanupEvaluationSandboxes", () => {
   });
   it("times out a never-settling sandbox list", async () => {
     vi.spyOn(Sandbox, "list").mockImplementation(() => new Promise<never>(() => undefined));
-    await expect(cleanup(CONTROL_PLANE_TEST_TIMEOUT_MS)).rejects.toThrow(
+    const cleanupAssertion = expect(cleanup(CONTROL_PLANE_TEST_TIMEOUT_MS)).rejects.toThrow(
       "Timed out listing Vercel sandboxes for cleanup",
     );
+    await vi.advanceTimersByTimeAsync(CONTROL_PLANE_TEST_TIMEOUT_MS);
+    await cleanupAssertion;
   });
   it("rejects when sandbox recovery never settles", async () => {
     mockSandboxes();
     vi.mocked(Sandbox.get).mockImplementation(() => new Promise<never>(() => undefined));
-    await expect(cleanup(CONTROL_PLANE_TEST_TIMEOUT_MS)).rejects.toThrow(
+    const cleanupAssertion = expect(cleanup(CONTROL_PLANE_TEST_TIMEOUT_MS)).rejects.toThrow(
       "Failed to clean up 1 Vercel sandboxes",
     );
+    await vi.advanceTimersByTimeAsync(CONTROL_PLANE_TEST_TIMEOUT_MS);
+    await cleanupAssertion;
+    expect(Sandbox.get).toHaveBeenCalledOnce();
   });
   it("rejects when sandbox deletion never settles", async () => {
     mockSandboxes();
     deleteSandbox.mockImplementation(() => new Promise<never>(() => undefined));
-    await expect(cleanup(CONTROL_PLANE_TEST_TIMEOUT_MS)).rejects.toThrow(
+    const cleanupAssertion = expect(cleanup(CONTROL_PLANE_TEST_TIMEOUT_MS)).rejects.toThrow(
       "Failed to clean up 1 Vercel sandboxes",
     );
+    await vi.advanceTimersByTimeAsync(CONTROL_PLANE_TEST_TIMEOUT_MS);
+    await cleanupAssertion;
+    expect(deleteSandbox).toHaveBeenCalledOnce();
   });
 });

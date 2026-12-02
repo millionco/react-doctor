@@ -11,6 +11,7 @@ import {
   type ReactStateProviderScope,
   hasConfiguredReactImportOverrideAbove,
   hasNamedReactCallbackRefImports,
+  mayUseFixedLiteralJsxReduction,
   hasStockInstalledReactJsxRuntime,
   mayUseGuardedNestedCopyReactHost,
   mayUseReactStateProvider,
@@ -140,14 +141,21 @@ export const materializeSourceTree = (input: {
       });
       materializedFiles.push(relativePath);
       const mayUseGuardedCopy = mayUseGuardedNestedCopyReactHost(content);
+      const mayUseLiteralReduction = mayUseFixedLiteralJsxReduction(content);
       if (mayUseGuardedCopy) guardedCopySources.push(relativePath);
       if (
         input.readSnapshotConfig &&
-        (mayUseGuardedCopy || mayUseNamedReactStateProvider(candidateTargetPath, content))
+        (mayUseGuardedCopy ||
+          mayUseLiteralReduction ||
+          mayUseNamedReactStateProvider(candidateTargetPath, content))
       ) {
         reactProviderFiles.push(relativePath);
       }
-      if (!input.readSnapshotConfig || !mayNeedJsxRuntimeConfiguration(content)) continue;
+      if (
+        !input.readSnapshotConfig ||
+        (!mayUseLiteralReduction && !mayNeedJsxRuntimeConfiguration(content))
+      )
+        continue;
       for (const ancestor of ancestorDirectories(path.dirname(candidateTargetPath), {
         includeStart: true,
       })) {

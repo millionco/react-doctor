@@ -46,6 +46,7 @@ export {
 export {
   captureReactStateProviderSnapshot,
   isCurrentReactStateProviderSnapshot,
+  mayUseFixedLiteralJsxReduction,
   mayUseReactStateProvider,
   hasNamedReactCallbackRefImports,
   REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,

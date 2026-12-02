@@ -15,7 +15,9 @@ import {
 } from "./utils/has-alternate-installed-react-provider.js";
 import {
   hasNamedReactCallbackRefImports,
+  mayUseFixedLiteralJsxReduction,
   mayUseReactStateProvider,
+  resolveStockReactJsxDialect,
 } from "./utils/react-state-provider-snapshot.js";
 import { findEnclosingFunction } from "./utils/find-enclosing-function.js";
 import { isImportedHttpMiddlewareAdapter } from "./rules/react-builtins/utils/is-imported-http-middleware-adapter.js";
@@ -1005,6 +1007,7 @@ const collectNoArrayIndexAsKeyDependencies: CrossFileDependencyCollector = (inpu
   collectInheritedStringTokenDependencies(input);
   const { absoluteFilePath, staticImports, sourceText } = input;
   if (mayNeedJsxRuntimeConfiguration(sourceText)) hasConfiguredJsxRuntime(absoluteFilePath);
+  if (mayUseFixedLiteralJsxReduction(sourceText)) resolveStockReactJsxDialect(absoluteFilePath);
   const hasReactMemoImport = staticImports.some(
     ({ moduleRequest, entries }) =>
       moduleRequest.value === "react" &&

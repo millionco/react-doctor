@@ -427,6 +427,30 @@ describe("effect-needs-cleanup provider dependency collection", () => {
 });
 
 describe("no-array-index-as-key collector", () => {
+  it("keeps map runtime configuration probes when literal reduction selects an unknown JSX dialect", () => {
+    writeFixtureFile("tsconfig.json", JSON.stringify({ extends: "./missing-config.json" }));
+    const view = writeFixtureFile(
+      "App.tsx",
+      `
+        export const MapLegend = () => ["alpha"].map((tone, index) => <span key={index}>{tone}</span>);
+        export function ReduceLegend() {
+          return ["alpha"].reduce((items, tone, index) => {
+            items.push(<span key={index}>{tone}</span>);
+            return items;
+          }, []);
+        }
+      `,
+    );
+    const traces = [
+      collectFor(view, ["no-array-index-as-key"]),
+      collectFor(view, ["no-array-index-as-key"]),
+    ];
+    for (const trace of traces) {
+      expect(trace?.existencePaths.has(fixturePath("vite.config.ts"))).toBe(true);
+    }
+    expect(traces[1]).toEqual(traces[0]);
+  });
+
   it("only bypasses replay for files that might use the cross-file Embla proof", () => {
     const source = writeFixtureFile("src/Rows.tsx", "export const labels = ['a', 'b'];");
     const focal = writeFixtureFile(

@@ -51,10 +51,14 @@ const hasStockReactProvider = (
     verifiedCompilerConfigs,
   ) && !hasAlternateInstalledReactProvider(filename, "react", scope?.rootDirectory);
 
+export const mayUseFixedLiteralJsxReduction = (source: string): boolean =>
+  source.includes("<") && source.includes("reduce") && source.includes("push");
+
 export const mayUseReactStateProvider = (source: string): boolean =>
-  source.includes("import") &&
-  source.includes("<") &&
-  (source.includes("addEventListener") || source.includes("\\u"));
+  mayUseFixedLiteralJsxReduction(source) ||
+  (source.includes("import") &&
+    source.includes("<") &&
+    (source.includes("addEventListener") || source.includes("\\u")));
 
 export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImport>): boolean => {
   const hookNames = new Set<string>();
@@ -67,7 +71,7 @@ export const hasNamedReactCallbackRefImports = (imports: ReadonlyArray<StaticImp
   return hookNames.has("useCallback") && hookNames.has("useRef");
 };
 
-const getStockJsxDialect = (
+export const resolveStockReactJsxDialect = (
   filename: string | undefined,
   scope?: ReactStateProviderScope,
 ): SelectedReactJsxDialect => {
@@ -107,7 +111,7 @@ export const captureReactStateProviderSnapshot = (
         decisions.push({
           filename,
           stock,
-          jsxDialect: getStockJsxDialect(filename, scope),
+          jsxDialect: resolveStockReactJsxDialect(filename, scope),
         });
       }
     } catch {
@@ -126,7 +130,7 @@ export const isCurrentReactStateProviderSnapshot = (
     const currentStock = hasStockReactProvider(filename);
     return (
       currentStock === stock &&
-      (jsxDialect === undefined || getStockJsxDialect(filename) === jsxDialect)
+      (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect)
     );
   });
 };
@@ -176,7 +180,7 @@ export const getStockReactStateJsxDialect = (context: RuleContext): SelectedReac
   );
   if (automaticFiles === undefined && classicFiles === undefined) {
     resetManifestCaches();
-    return getStockJsxDialect(context.filename);
+    return resolveStockReactJsxDialect(context.filename);
   }
   const automatic =
     automaticFiles !== undefined &&

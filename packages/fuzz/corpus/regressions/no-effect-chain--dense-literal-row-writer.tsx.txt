@@ -1,0 +1,22 @@
+const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+import { useEffect, useState } from 'react';
+const makeUi = (route) => ({ route, detail: {} });
+export function Panel({ route, density, incoming, replacementKey, inspect }) {
+  const [ui, setUi] = useState(() => makeUi(route));
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (ui.route !== route) setUi(makeUi(route));
+  }, [route, ui.route]);
+  useEffect(() => {
+    setUi((previous) => {
+      if (previous.route !== route) return previous;
+      const detail = {};
+      for (const row of [{ key: 'layout', value: 'compact' }]) {
+        if (owns(detail, row.key)) continue;
+        detail[row.key] = row.value;
+      }
+      return { ...previous, detail };
+    });
+  }, [density, route]);
+  return <button onClick={() => setUi((previous) => ({ ...previous, detail: {} }))}>{String(preview)}</button>;
+}

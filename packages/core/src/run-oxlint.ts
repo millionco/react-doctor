@@ -635,6 +635,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         stockReactStateJsxRuntimeFiles,
         stockReactStateJsxRuntimeClassicFiles,
         stencilClassicJsxFiles,
+        browserHtmlLintFiles: preparedLintSources.browserHtmlLintFiles,
         severityControls,
         adoptedSettings,
         userPlugins,

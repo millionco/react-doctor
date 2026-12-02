@@ -111,6 +111,7 @@ export const createCrossFileClosureSnapshot = (
         (sourceText.includes("for") && sourceText.includes("of")) ||
         sourceText.includes("node:timers") ||
         (sourceText.includes("class") && sourceText.includes("watch")) ||
+        (sourceText.includes("on") && sourceText.includes("off")) ||
         sourceText.includes("\\")
       ) {
         ruleIds.push("effect-needs-cleanup");

@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { collectPrivateFluentEventRegistrations } from "../../utils/collect-private-fluent-event-registrations.js";
 import { isPrivateImportedPrimitiveIterable } from "../../utils/is-private-imported-primitive-iterable.js";
 import { getSingleInlineArrowExpression } from "../../utils/get-single-inline-arrow-expression.js";
 import { getFunctionExportNames } from "../../utils/get-function-export-names.js";
@@ -18309,7 +18310,14 @@ export const effectNeedsCleanup = defineRule({
         );
         if (usages.length === 0) return;
 
-        const firstUsage = findFirstUsageWithoutCleanup(callback, usages, context);
+        const coveredRegistrations = new Set(
+          collectPrivateFluentEventRegistrations(callback, context),
+        );
+        const unprovenUsages =
+          coveredRegistrations.size === 0
+            ? usages
+            : usages.filter((usage) => !coveredRegistrations.has(usage.node));
+        const firstUsage = findFirstUsageWithoutCleanup(callback, unprovenUsages, context);
         if (!firstUsage) return;
         const resourceNoun = RESOURCE_NOUN_BY_KIND[firstUsage.kind];
         const hookName = getCalleeName(node) ?? "effect";

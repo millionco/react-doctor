@@ -10,7 +10,7 @@ import {
   REACT_IMPORT_SNAPSHOT_COMPILER_NAMES,
   type ReactStateProviderScope,
   hasConfiguredReactImportOverrideAbove,
-  hasNamedReactCallbackRefImports,
+  getReactProviderMaterializationKind,
   hasStockInstalledReactJsxRuntime,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
@@ -32,16 +32,18 @@ import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
 import { materializeReactProviderLinks } from "./utils/materialize-react-provider-links.js";
 
-const mayUseNamedReactStateProvider = (filename: string, source: string): boolean => {
-  if (!mayUseReactStateProvider(source)) return false;
+const readReactProviderMaterializationKind = (filename: string, source: string) => {
+  if (!mayUseReactStateProvider(source)) return null;
   try {
     const parsed = parseSync(filename, source);
-    return (
-      parsed.errors.some((error) => error.severity === "Error") ||
-      hasNamedReactCallbackRefImports(parsed.module.staticImports)
+    return getReactProviderMaterializationKind(
+      source,
+      parsed.errors.some((error) => error.severity === "Error")
+        ? undefined
+        : parsed.module.staticImports,
     );
   } catch {
-    return true;
+    return getReactProviderMaterializationKind(source);
   }
 };
 
@@ -117,6 +119,7 @@ export const materializeSourceTree = (input: {
     const materializedFiles: string[] = [];
     const unmaterializedFiles: string[] = [];
     const reactProviderFiles: string[] = [];
+    const reactProviderJsxFiles = new Set<string>();
     const omittedHeadRuntimeConfigs = new Set<string>();
     let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
@@ -137,8 +140,10 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
-      if (input.readSnapshotConfig && mayUseNamedReactStateProvider(candidateTargetPath, content)) {
-        reactProviderFiles.push(relativePath);
+      if (input.readSnapshotConfig) {
+        const providerKind = readReactProviderMaterializationKind(candidateTargetPath, content);
+        if (providerKind) reactProviderFiles.push(relativePath);
+        if (providerKind === "jsx") reactProviderJsxFiles.add(relativePath);
       }
       if (!input.readSnapshotConfig || !mayNeedJsxRuntimeConfiguration(content)) continue;
       for (const ancestor of ancestorDirectories(path.dirname(candidateTargetPath), {
@@ -247,22 +252,32 @@ export const materializeSourceTree = (input: {
         ...JSX_ONLY_RUNTIME_CONFIG_FILENAMES,
       ];
       for (const relativePath of reactProviderFiles) {
+        const checkJsx = reactProviderJsxFiles.has(relativePath);
+        const configNames = checkJsx
+          ? jsxProviderConfigNames
+          : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES;
         const sourceDirectory = path.dirname(path.resolve(resolvedTempDirectory, relativePath));
         for (const ancestor of ancestorDirectories(sourceDirectory, { includeStart: true })) {
           const subdirectory = path
             .relative(resolvedTempDirectory, ancestor)
             .split(path.sep)
             .join("/");
-          for (const configName of jsxProviderConfigNames) {
+          for (const configName of configNames) {
             const configPath = path.posix.join(subdirectory, configName);
             configPaths.add(configPath);
-            if (compilerNames.has(configName)) jsxCompilerPaths.add(configPath);
+            if (checkJsx && compilerNames.has(configName)) jsxCompilerPaths.add(configPath);
           }
           if (ancestor === resolvedTempDirectory) break;
         }
       }
       const selectedConfigs = yield* input
-        .readSnapshotConfig(configPaths, jsxProviderConfigNames, jsxCompilerPaths)
+        .readSnapshotConfig(
+          configPaths,
+          reactProviderJsxFiles.size > 0
+            ? jsxProviderConfigNames
+            : LINT_MODULE_RESOLUTION_CONFIG_FILENAMES,
+          reactProviderJsxFiles.size > 0 ? jsxCompilerPaths : undefined,
+        )
         .pipe(Effect.orElseSucceed(() => null));
       yield* Effect.sync(() => {
         const markUnverified = (directory: string) => {
@@ -311,14 +326,15 @@ export const materializeSourceTree = (input: {
           fs.writeFileSync(path.join(directory, UNVERIFIED_JSX_CONFIG_SNAPSHOT_FILENAME), "");
         };
         if (
-          selectedJsxCompilerConfigs === undefined ||
-          selectedConfigs.hasUnverifiedJsxConfigAncestor ||
-          hasUnprojectedPrimaryCompilerConfig(input.directory) ||
-          hasConfiguredJsxRuntimeAbove(input.directory, omittedOriginalConfigs)
+          reactProviderJsxFiles.size > 0 &&
+          (selectedJsxCompilerConfigs === undefined ||
+            selectedConfigs.hasUnverifiedJsxConfigAncestor ||
+            hasUnprojectedPrimaryCompilerConfig(input.directory) ||
+            hasConfiguredJsxRuntimeAbove(input.directory, omittedOriginalConfigs))
         ) {
           markJsxUnverified(resolvedTempDirectory);
         }
-        for (const relativePath of reactProviderFiles) {
+        for (const relativePath of reactProviderJsxFiles) {
           const original = path.resolve(originalRoot, relativePath);
           if (!hasStockInstalledReactJsxRuntime(original)) {
             markJsxUnverified(path.dirname(path.resolve(resolvedTempDirectory, relativePath)));

@@ -110,7 +110,7 @@ export const createCrossFileClosureSnapshot = (
         ruleIds.push("effect-needs-cleanup");
       }
       if (sourceText.includes("react-dom/client") || sourceText.includes("\\"))
-        ruleIds.push("no-prop-callback-in-effect");
+        ruleIds.push("no-prop-callback-in-effect", "no-effect-chain");
       if (sourceText.includes("useEffect") || sourceText.includes("\\u")) {
         ruleIds.push("exhaustive-deps");
       }

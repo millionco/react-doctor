@@ -676,8 +676,8 @@ export class StencilPanel {
   it("invalidates cached parent snapshot results when their React renderer resolution changes", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "snapshot-renderer-closure", {
       files: {
-        ".gitignore": "/src/report/tsconfig.json\n/src/report/package.json\n",
-        "src/report/App.tsx": String.raw`import { createElement } from "react";
+        ".gitignore": "/src/report/tsconfig.json\n/src/report/package.json\nnode_modules/\n",
+        "src/report/App.tsx": String.raw`import { createElement, useEffect, useState } from "react";
 import { createRoot } from "react-dom\x2fclient";
 const Report = () => null;
 createRoot(document.body).render(createElement(Report, { committed: "ready" }));`,
@@ -702,6 +702,25 @@ createRoot(document.body).render(createElement(Report, { committed: "ready" }));
     store();
     expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(resolver);
     expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(manifest);
+
+    for (const installedPackage of ["react", "react-dom"]) {
+      const providerDirectory = path.join(ownerDirectory, "node_modules", installedPackage);
+      expect(lookup()?.crossFileClosureSnapshot?.existencePaths).toContain(providerDirectory);
+      fs.mkdirSync(providerDirectory, { recursive: true });
+      fs.writeFileSync(
+        path.join(providerDirectory, "package.json"),
+        JSON.stringify({ name: installedPackage, version: "0.0.0" }),
+      );
+      expect(await cacheKey(projectDirectory, options)).toBe(key);
+      expect(lookup()).toBeNull();
+      store();
+      expect(lookup()?.crossFileClosureSnapshot?.contentPaths).toContain(
+        path.join(providerDirectory, "package.json"),
+      );
+      fs.rmSync(providerDirectory, { recursive: true });
+      expect(lookup()).toBeNull();
+      store();
+    }
 
     fs.writeFileSync(resolver, '{"compilerOptions":{"paths":{"react-dom/client":["./renderer"]}}}');
     expect(await cacheKey(projectDirectory, options)).toBe(key);

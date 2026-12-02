@@ -855,6 +855,82 @@ describe("intrinsic callback-ref listener cleanup on detach", () => {
     beforeReset: 'attached.current.removeEventListener("wheel", onWheel, true);',
   };
 
+  const fixedHostAlias = {
+    beforeBinding: 'const Host = ("div" as const);',
+    render: "<Host ref={bind} />",
+  };
+
+  it.each([
+    ["clears one paired listener on a fixed host alias", fixedHostAlias, 0],
+    [
+      "clears two paired listeners on a fixed host alias",
+      { ...secondListener, ...fixedHostAlias },
+      0,
+    ],
+    [
+      "keeps the warning for a component shadowing an intrinsic alias",
+      {
+        ...secondListener,
+        ...fixedHostAlias,
+        imports: 'const Host = "div";',
+        beforeBinding: "const Host = chooseHost();",
+      },
+      1,
+    ],
+    [
+      "keeps the warning for a mutable host",
+      { ...secondListener, ...fixedHostAlias, beforeBinding: 'let Host = "div";' },
+      1,
+    ],
+    [
+      "keeps the warning for a custom-element string",
+      { ...secondListener, ...fixedHostAlias, beforeBinding: 'const Host = "custom-panel";' },
+      1,
+    ],
+    [
+      "keeps the warning for a ref override",
+      { ...secondListener, ...fixedHostAlias, render: "<Host ref={bind} {...rows} />" },
+      1,
+    ],
+    [
+      "keeps the warning for a mismatched capture flag",
+      {
+        ...secondListener,
+        ...fixedHostAlias,
+        beforeReset: 'attached.current.removeEventListener("wheel", onWheel, false);',
+      },
+      1,
+    ],
+    [
+      "keeps the warning for a missing listener release",
+      { ...secondListener, ...fixedHostAlias, beforeReset: "" },
+      1,
+    ],
+  ])("%s", (_name, options, diagnosticCount) => {
+    const filename = "/authored/native-ref-listener/host-alias.tsx";
+    const result = runRule(effectNeedsCleanup, makeComponent(options), {
+      filename,
+      settings: {
+        "react-doctor": {
+          reactStateProviderStockFiles: [filename],
+          reactStateJsxRuntimeStockFiles: [filename],
+        },
+      },
+    });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(diagnosticCount);
+  });
+
+  it("requires stock JSX evidence even for one paired listener on a fixed host alias", () => {
+    const filename = "/authored/native-ref-listener/alternate-renderer/host-alias.tsx";
+    const result = runRule(effectNeedsCleanup, makeComponent(fixedHostAlias), {
+      filename,
+      settings: { "react-doctor": { reactStateJsxRuntimeStockFiles: [] } },
+    });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
   const namedFactoryImport = 'import { createElement } from "react";';
   const moduleFactory = `function makeHost(type, props, ...children) {
     return createElement(type, {...props}, ...children);

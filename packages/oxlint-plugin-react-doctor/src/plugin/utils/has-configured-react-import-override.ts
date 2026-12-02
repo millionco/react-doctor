@@ -287,3 +287,11 @@ export const mayUseClosedExternalStoreCleanup = (sourceText: string): boolean =>
 export const mayUseClosedSetCleanup = (sourceText: string): boolean =>
   (sourceText.includes("watch") && sourceText.includes("class")) ||
   mayUseClosedExternalStoreCleanup(sourceText);
+
+export const mayUseSharedWindowTimeoutCleanup = (sourceText: string): boolean =>
+  (sourceText.includes("useEffect") &&
+    sourceText.includes("setTimeout") &&
+    sourceText.includes("clearTimeout") &&
+    sourceText.includes("addEventListener") &&
+    sourceText.includes("removeEventListener")) ||
+  sourceText.includes("\\");

@@ -103,6 +103,7 @@ import {
   mayUseSharedWindowTimeoutCleanup,
   mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUsePrivateMappedTimeoutCleanup,
+  mayUseTokenizedStringDependency,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -953,8 +954,9 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
     (entry) => entry.source === "react",
   );
   if (
-    reactImports.some((entry) => entry.exportedName === "useRef") &&
-    reactImports.some((entry) => entry.exportedName === "useCallback")
+    (reactImports.some((entry) => entry.exportedName === "useRef") &&
+      reactImports.some((entry) => entry.exportedName === "useCallback")) ||
+    (mayUseTokenizedStringDependency(input.sourceText) && reactImports.length > 0)
   ) {
     hasOrdinaryReactResolution(input.absoluteFilePath);
   }

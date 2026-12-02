@@ -1375,6 +1375,17 @@ export const collectCrossFileDependencyProbes = (input: {
     }
   }
 
+  if (
+    input.ruleIds.includes("no-array-index-as-key") &&
+    staticImports.some(
+      (entry) =>
+        entry.moduleRequest.value === "@react-three/drei" &&
+        entry.entries.some((binding) => !binding.isType),
+    )
+  ) {
+    return null;
+  }
+
   let canCache = true;
   const collectorInput: CrossFileDependencyCollectorInput = {
     absoluteFilePath,

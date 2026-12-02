@@ -89,6 +89,7 @@ import {
   mayUseConciseObserverCleanup,
   mayUseGuardedRefCallback,
   mayUseSharedWindowTimeoutCleanup,
+  mayUsePrivateMappedTimeoutCleanup,
 } from "./utils/has-configured-react-import-override.js";
 import type { CrossFileProbeTrace } from "./utils/cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./utils/es-tree-node.js";
@@ -337,8 +338,10 @@ const collectEffectCleanupDependencies: CrossFileDependencyCollector = (input) =
     hasConfiguredReactJsxOverride(input.absoluteFilePath);
   }
   if (
-    mayUseClosedSetCleanup(input.sourceText) &&
-    flattenImportEntries(input.staticImports).some(({ source }) => source === "react")
+    (usesReactEffect && mayUseSharedWindowTimeoutCleanup(input.sourceText)) ||
+    ((mayUseClosedSetCleanup(input.sourceText) ||
+      mayUsePrivateMappedTimeoutCleanup(input.sourceText)) &&
+      imports.some(({ source }) => source === "react"))
   ) {
     hasAlternateReactHookProvider(input.absoluteFilePath);
   }

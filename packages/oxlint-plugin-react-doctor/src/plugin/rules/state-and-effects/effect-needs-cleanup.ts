@@ -11641,6 +11641,301 @@ const hasReturnedClassListenerCleanup = (
   );
 };
 
+const isFiniteTimerNumber = (node: EsTreeNode | null | undefined): boolean =>
+  isNodeOfType(node, "Literal") && typeof node.value === "number" && Number.isFinite(node.value);
+
+const isMappedTimerSkip = (statement: EsTreeNode | undefined): boolean =>
+  isNodeOfType(statement, "IfStatement") &&
+  statement.alternate == null &&
+  isNodeOfType(statement.consequent, "ReturnStatement") &&
+  statement.consequent.argument == null;
+
+const isMappedTimerValue = (node: EsTreeNode, context: RuleContext): boolean =>
+  isNodeOfType(node, "Literal") ||
+  (isNodeOfType(node, "Identifier") && context.scopes.symbolFor(node) !== null);
+
+const hasPassiveMappedTimerCallback = (callback: EsTreeNode, context: RuleContext): boolean => {
+  if (!isFunctionLike(callback) || callback.async || callback.generator || callback.params.length) {
+    return false;
+  }
+  const isPassiveExpression = (node: EsTreeNode): boolean => {
+    const value = stripParenExpression(node);
+    if (isMappedTimerValue(value, context)) return true;
+    if (
+      !isNodeOfType(value, "AssignmentExpression") ||
+      value.operator !== "=" ||
+      !isNodeOfType(value.left, "Identifier") ||
+      !isMappedTimerValue(stripParenExpression(value.right), context)
+    ) {
+      return false;
+    }
+    const target = context.scopes.symbolFor(value.left);
+    return target?.kind === "let" || target?.kind === "var";
+  };
+  const body = callback.body;
+  if (!isNodeOfType(body, "BlockStatement")) return isPassiveExpression(body);
+  return body.body.every((statement) => {
+    if (isNodeOfType(statement, "ExpressionStatement"))
+      return isPassiveExpression(statement.expression);
+    return (
+      isNodeOfType(statement, "ReturnStatement") &&
+      (statement.argument == null || isPassiveExpression(statement.argument))
+    );
+  });
+};
+
+const returnsEveryMappedTimeoutHandle = (
+  mapper: EsTreeNode,
+  scheduled: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (!isFunctionLike(mapper) || mapper.async || mapper.generator || mapper.params.length !== 1)
+    return false;
+  const [delay] = mapper.params;
+  if (!isNodeOfType(delay, "Identifier")) return false;
+  const delaySymbol = context.scopes.symbolFor(delay);
+  if (
+    !delaySymbol ||
+    !hasCompleteSymbolReferences(delaySymbol, context.scopes.rootScope.node, context.scopes)
+  )
+    return false;
+
+  let returned: EsTreeNode | null | undefined = mapper.body;
+  if (isNodeOfType(mapper.body, "BlockStatement")) {
+    const body = mapper.body.body;
+    const returnStatement = body.at(-1);
+    if (body.length > 2 || !isNodeOfType(returnStatement, "ReturnStatement")) return false;
+    if (body.length === 2) {
+      const [skip] = body;
+      if (
+        !isNodeOfType(skip, "IfStatement") ||
+        !isMappedTimerSkip(skip) ||
+        !isNodeOfType(skip.test, "BinaryExpression") ||
+        (skip.test.operator !== "===" && skip.test.operator !== "!==") ||
+        !isNodeOfType(skip.test.left, "Identifier") ||
+        context.scopes.symbolFor(skip.test.left) !== delaySymbol ||
+        !isFiniteTimerNumber(skip.test.right)
+      ) {
+        return false;
+      }
+    }
+    returned = returnStatement.argument;
+  }
+  if (
+    !returned ||
+    stripParenExpression(returned) !== scheduled ||
+    !isExactGlobalTimerCall(scheduled, "setTimeout", context)
+  ) {
+    return false;
+  }
+  const [callback, wait, ...extra] = scheduled.arguments;
+  return (
+    !extra.length &&
+    Boolean(
+      callback &&
+      isAstNode(callback) &&
+      (isNodeOfType(callback, "ArrowFunctionExpression") ||
+        isNodeOfType(callback, "FunctionExpression")) &&
+      hasPassiveMappedTimerCallback(callback, context) &&
+      (isFiniteTimerNumber(wait) ||
+        (isNodeOfType(wait, "Identifier") && context.scopes.symbolFor(wait) === delaySymbol)),
+    )
+  );
+};
+
+const getSingleMappedTimerExpression = (body: EsTreeNode): EsTreeNode | null => {
+  if (!isNodeOfType(body, "BlockStatement")) return stripParenExpression(body);
+  const [statement] = body.body;
+  return body.body.length === 1 && isNodeOfType(statement, "ExpressionStatement")
+    ? stripParenExpression(statement.expression)
+    : null;
+};
+
+const readExactMappedTimeoutClear = (
+  cleanup: EsTreeNode,
+  handles: SymbolDescriptor,
+  context: RuleContext,
+) => {
+  if (!isFunctionLike(cleanup) || cleanup.async || cleanup.generator || cleanup.params.length)
+    return null;
+  const traversal = getSingleMappedTimerExpression(cleanup.body);
+  if (!isNodeOfType(traversal, "CallExpression") || traversal.optional) return null;
+  const access = traversal.callee;
+  const [visit, ...extra] = traversal.arguments;
+  if (
+    extra.length ||
+    !isNodeOfType(access, "MemberExpression") ||
+    access.computed ||
+    access.optional ||
+    !isNodeOfType(access.property, "Identifier") ||
+    access.property.name !== "forEach" ||
+    !isNodeOfType(access.object, "Identifier") ||
+    handles.references.length !== 1 ||
+    handles.references[0].identifier !== access.object ||
+    !isNodeOfType(visit, "ArrowFunctionExpression") ||
+    visit.async ||
+    visit.params.length !== 1
+  ) {
+    return null;
+  }
+  const [handle] = visit.params;
+  if (!isNodeOfType(handle, "Identifier")) return null;
+  const handleSymbol = context.scopes.symbolFor(handle);
+  if (!handleSymbol) return null;
+  let release = getSingleMappedTimerExpression(visit.body);
+  if (isNodeOfType(release, "LogicalExpression")) {
+    if (
+      release.operator !== "&&" ||
+      !isNodeOfType(release.left, "Identifier") ||
+      context.scopes.symbolFor(release.left) !== handleSymbol
+    )
+      return null;
+    release = stripParenExpression(release.right);
+  }
+  if (!release || !isExactGlobalTimerCall(release, "clearTimeout", context)) return null;
+  const [argument, ...otherArguments] = release.arguments;
+  return !otherArguments.length &&
+    isNodeOfType(argument, "Identifier") &&
+    context.scopes.symbolFor(argument) === handleSymbol
+    ? release
+    : null;
+};
+
+const hasClosedMappedTimerProviders = (
+  effect: EsTreeNode,
+  timer: EsTreeNodeOfType<"CallExpression">,
+  clear: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean => {
+  const call = effect.parent;
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.arguments[0] !== effect ||
+    !isDirectNamedReactApiCall(call, "useEffect", context.scopes) ||
+    !context.filename ||
+    !isAbsolute(context.filename)
+  ) {
+    return false;
+  }
+  if (!hasClosedReactValueImports(context.scopes)) return false;
+  let closed = true;
+  walkAst(context.scopes.rootScope.node, (node) => {
+    if (!closed || isKeyedDraftTypeReference(node)) return false;
+    if (
+      isNodeOfType(node, "ThisExpression") ||
+      isNodeOfType(node, "TSDeclareFunction") ||
+      ((isNodeOfType(node, "VariableDeclaration") ||
+        isNodeOfType(node, "ClassDeclaration") ||
+        isNodeOfType(node, "TSEnumDeclaration") ||
+        isNodeOfType(node, "TSModuleDeclaration")) &&
+        node.declare) ||
+      (isNodeOfType(node, "Identifier") &&
+        context.scopes.isGlobalReference(node) &&
+        node !== timer.callee &&
+        node !== clear.callee)
+    ) {
+      closed = false;
+      return false;
+    }
+    if (isNodeOfType(node, "MemberExpression") || isNodeOfType(node, "Property")) {
+      const key = getStaticPropertyKeyName(node, {
+        allowComputedString: true,
+        stringifyNonStringLiterals: true,
+      });
+      closed =
+        (!node.computed || key !== null) &&
+        key !== "constructor" &&
+        key !== "prototype" &&
+        key !== "__proto__" &&
+        key !== "__lookupGetter__" &&
+        key !== "__lookupSetter__";
+    }
+  });
+  return closed && !hasConfiguredReactHookOverride(context.filename);
+};
+
+const hasClosedMappedNativeTimeoutCleanup = (
+  effect: EsTreeNode,
+  usage: SubscribeLikeUsage,
+  context: RuleContext,
+): boolean => {
+  if (
+    usage.kind !== "timer" ||
+    usage.registrationVerbName !== "setTimeout" ||
+    !isNodeOfType(usage.node, "CallExpression") ||
+    !isFunctionLike(effect) ||
+    effect.async ||
+    effect.generator ||
+    effect.params.length ||
+    !isNodeOfType(effect.body, "BlockStatement")
+  ) {
+    return false;
+  }
+  const mapper = findEnclosingFunction(usage.node);
+  const mapping = mapper ? findCollectionMappingCall(mapper) : null;
+  if (
+    !mapper ||
+    !isNodeOfType(mapping, "CallExpression") ||
+    mapping.optional ||
+    mapping.arguments.length !== 1
+  )
+    return false;
+  const access = mapping.callee;
+  if (
+    !isNodeOfType(access, "MemberExpression") ||
+    access.computed ||
+    access.optional ||
+    !isNodeOfType(access.property, "Identifier") ||
+    access.property.name !== "map" ||
+    !isNodeOfType(access.object, "ArrayExpression") ||
+    !access.object.elements.length ||
+    !access.object.elements.every(isFiniteTimerNumber) ||
+    !returnsEveryMappedTimeoutHandle(mapper, usage.node, context)
+  ) {
+    return false;
+  }
+  const statements = effect.body.body;
+  const [declaration, returned] = statements.slice(-2);
+  if (
+    !statements
+      .slice(0, -2)
+      .every(
+        (statement) =>
+          isNodeOfType(statement, "IfStatement") &&
+          isMappedTimerSkip(statement) &&
+          (isNodeOfType(statement.test, "Identifier") || isNodeOfType(statement.test, "Literal")),
+      ) ||
+    !isNodeOfType(declaration, "VariableDeclaration") ||
+    declaration.kind !== "const" ||
+    declaration.declarations.length !== 1 ||
+    !isNodeOfType(returned, "ReturnStatement") ||
+    !returned.argument
+  ) {
+    return false;
+  }
+  const [binding] = declaration.declarations;
+  if (
+    binding.init !== mapping ||
+    !isNodeOfType(binding.id, "Identifier") ||
+    !isPrivatePlainConstIdentifier(binding.id, context)
+  ) {
+    return false;
+  }
+  const handles = context.scopes.symbolFor(binding.id);
+  if (
+    !handles ||
+    !hasCompleteSymbolReferences(handles, context.scopes.rootScope.node, context.scopes)
+  ) {
+    return false;
+  }
+  const clear = readExactMappedTimeoutClear(
+    stripParenExpression(returned.argument),
+    handles,
+    context,
+  );
+  return clear !== null && hasClosedMappedTimerProviders(effect, usage.node, clear, context);
+};
+
 const findFirstUsageWithoutCleanup = (
   callback: EsTreeNode,
   usages: ReadonlyArray<SubscribeLikeUsage>,
@@ -11649,6 +11944,7 @@ const findFirstUsageWithoutCleanup = (
   for (const usage of usages) {
     if (
       !effectHasCleanupForUsage(callback, usage, context, usages) &&
+      !hasClosedMappedNativeTimeoutCleanup(callback, usage, context) &&
       !hasSplitLifecycleCleanup(callback, usage, context) &&
       !hasReturnedMotionScrollDisposer(callback, usage.node, context) &&
       !hasReturnedLocalListenerCleanup(callback, usage, context) &&

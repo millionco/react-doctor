@@ -22,7 +22,9 @@ const overlay = (variant: string): void => {
 };
 
 beforeEach(() => {
-  projectDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "native-measurement-project-"));
+  projectDirectory = fs.mkdtempSync(
+    path.join(fs.realpathSync(os.tmpdir()), "native-measurement-project-"),
+  );
   __clearParseSourceFileCacheForTests();
   resetManifestCaches();
   overlay("measured-native");

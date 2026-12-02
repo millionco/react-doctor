@@ -27,6 +27,7 @@ import { isOnlyCalledInEffect } from "./utils/is-only-called-in-effect.js";
 import { isStableEffectCallbackDependency } from "./utils/is-stable-effect-callback-dependency.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
@@ -394,24 +395,24 @@ export const noAdjustStateOnPropChange = defineRule({
         if (!analysis) return;
         const dependencyReferences = getEffectDepsRefs(analysis, node);
         if (!dependencyReferences) return;
-        const hasPropDependency = dependencyReferences.some(
-          (dependency) =>
-            !isState(analysis, dependency) &&
-            !isStableEffectCallbackDependency(dependency.identifier, node, context.scopes) &&
+        const hasPropDependency = dependencyReferences.some((reference) => {
+          const identifier = reference.identifier as unknown as EsTreeNode;
+          const isDirectDependency =
+            findTransparentExpressionRoot(identifier).parent === node.arguments[1];
+          return (
+            !isState(analysis, reference, { allowNamedPreactUseState: isDirectDependency }) &&
+            !isStableEffectCallbackDependency(reference.identifier, node, context.scopes) &&
             !(
-              isNodeOfType(dependency.identifier, "Identifier") &&
-              isStableProjectedEffectDependency(dependency.identifier, node, context.scopes)
+              isNodeOfType(reference.identifier, "Identifier") &&
+              isStableProjectedEffectDependency(reference.identifier, node, context.scopes)
             ) &&
-            getUpstreamRefs(analysis, dependency).some(
-              (reference) =>
-                isProp(analysis, reference) && !isOnlyCalledInEffect(reference, node, analysis),
+            getUpstreamRefs(analysis, reference).some(
+              (upstream) =>
+                isProp(analysis, upstream) && !isOnlyCalledInEffect(upstream, node, analysis),
             ) &&
-            !isImportedIndependentStateField(
-              dependency.identifier as unknown as EsTreeNode,
-              context,
-              importedProviderScopes,
-            ),
-        );
+            !isImportedIndependentStateField(identifier, context, importedProviderScopes)
+          );
+        });
         if (!hasPropDependency) return;
         const facts = collectEffectStateWriteFacts(analysis, context, node, context.filename, {
           evaluatesForwardedWritesAtCallSite: true,

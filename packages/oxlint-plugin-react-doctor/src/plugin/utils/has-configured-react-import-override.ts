@@ -87,6 +87,8 @@ const hasManifestOverride = (
       packageNames.includes(manifest.name) &&
       manifest.exports !== undefined) ||
     [manifest?.browser, manifest?.overrides, manifest?.resolutions].some(isNonemptyMap) ||
+    ((additionalSource === "react" || additionalSource === "react-dom/client") &&
+      [manifest?.babel, manifest?.source].some(isNonemptyMap)) ||
     (checkSelfReference &&
       typeof alias === "object" &&
       alias !== null &&
@@ -129,7 +131,7 @@ const hasConfiguredReactImportOverrideInDirectory = (
 ): boolean => {
   // HACK: a Vite config may replace React through its resolver without changing the import.
   const runtimeFilenames =
-    additionalSource === "react"
+    additionalSource === "react" || additionalSource === "react-dom/client"
       ? REACT_RUNTIME_CONFIG_FILENAMES
       : additionalSource
         ? RUNTIME_BUILD_CONFIG_FILENAMES

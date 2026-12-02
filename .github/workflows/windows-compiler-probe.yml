@@ -1,0 +1,26 @@
+name: Windows compiler probe
+
+on:
+  push:
+    branches: [codex/ci-windows-compiler-2655]
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      REACT_DOCTOR_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.18.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: pnpm --filter oxlint-plugin-react-doctor exec vp test run react-in-jsx-scope build-source-project-index --testTimeout 120000 --maxWorkers 3

@@ -9,6 +9,7 @@ import {
 import { attachParentReferences } from "./attach-parent-references.js";
 import { recordContentProbe } from "./cross-file-probe-recorder.js";
 import type { EsTreeNode } from "./es-tree-node.js";
+import { normalizeFilename } from "./normalize-filename.js";
 
 // oxc's default transfer hands the AST over as one JSON string that
 // `JSON.parse` rebuilds on first `.program` access; raw transfer deserializes
@@ -130,7 +131,9 @@ export const parseSourceFile = (
   language: ReturnType<typeof resolveLang> = resolveLang(absoluteFilePath),
   shouldSkipCache = false,
 ): EsTreeNode | null => {
-  const cacheKey = `${absoluteFilePath}\u0000${language}`;
+  const cacheFilePath =
+    process.platform === "win32" ? normalizeFilename(absoluteFilePath) : absoluteFilePath;
+  const cacheKey = `${cacheFilePath}\u0000${language}`;
   // Declaration files are constant-null regardless of the filesystem (absent,
   // present, any size — every branch below lands on `null`), so they are not
   // a dependency and record no probe. Everything else records its content

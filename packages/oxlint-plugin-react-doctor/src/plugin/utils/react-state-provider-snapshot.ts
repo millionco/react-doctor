@@ -58,6 +58,25 @@ const hasStockReactProvider = (
 export const mayUseFixedLiteralJsxReduction = (source: string): boolean =>
   source.includes("<") && source.includes("reduce") && source.includes("push");
 
+const MEMO_REF_GETTER_HOOKS = ["useRef", "useMemo", "useCallback"];
+
+export const mayUseMemoRefGetterProvider = (source: string): boolean =>
+  source.includes("import") &&
+  (source.includes("\\") || MEMO_REF_GETTER_HOOKS.every((name) => source.includes(name)));
+
+export const hasNamedMemoRefGetterImports = (
+  staticImports: ReadonlyArray<StaticImport>,
+): boolean => {
+  const named = new Set<string>();
+  for (const entry of staticImports) {
+    if (entry.moduleRequest.value !== "react") continue;
+    for (const binding of entry.entries) {
+      if (!binding.isType && binding.importName.name) named.add(binding.importName.name);
+    }
+  }
+  return MEMO_REF_GETTER_HOOKS.every((name) => named.has(name));
+};
+
 const mayUseCallbackRefReactStateProvider = (source: string): boolean =>
   source.includes("import") &&
   source.includes("<") &&
@@ -101,8 +120,10 @@ export const getReactProviderMaterializationKind = (
     return "jsx";
   }
   if (
-    mayUseIdentityUpdaterReactProvider(source) &&
-    (imports === undefined || hasNamedReactStateImport(imports))
+    (mayUseIdentityUpdaterReactProvider(source) &&
+      (imports === undefined || hasNamedReactStateImport(imports))) ||
+    (mayUseMemoRefGetterProvider(source) &&
+      (imports === undefined || hasNamedMemoRefGetterImports(imports)))
   ) {
     return "react";
   }
@@ -164,7 +185,10 @@ export const captureReactStateProviderSnapshot = (
               ? resolveStockReactJsxDialect(filename, scope)
               : undefined,
         });
-      } else if (mayUseIdentityUpdaterReactProvider(source)) {
+      } else if (
+        mayUseIdentityUpdaterReactProvider(source) ||
+        mayUseMemoRefGetterProvider(source)
+      ) {
         decisions.push({ filename, stock: hasStockReactProvider(filename, scope) });
       }
     } catch {

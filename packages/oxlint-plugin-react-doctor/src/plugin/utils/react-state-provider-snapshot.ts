@@ -82,10 +82,16 @@ const mayUseCallbackRefReactStateProvider = (source: string): boolean =>
   source.includes("<") &&
   (source.includes("addEventListener") || source.includes("\\u"));
 
+export const mayUseNativeSearchParamsMemo = (source: string): boolean =>
+  source.includes("import") &&
+  source.includes("new") &&
+  ((source.includes("URLSearchParams") && source.includes("toString")) || source.includes("\\u"));
+
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseFixedLiteralJsxReduction(source) ||
   mayUseCallbackRefReactStateProvider(source) ||
-  mayUseClosedContextualCollectionCleanup(source);
+  mayUseClosedContextualCollectionCleanup(source) ||
+  mayUseNativeSearchParamsMemo(source);
 
 export const mayUseIdentityUpdaterReactProvider = (source: string): boolean =>
   source.includes("import") && (source.includes("useState") || source.includes("\\u"));
@@ -124,6 +130,17 @@ export const getReactProviderMaterializationKind = (
       (imports === undefined || hasNamedReactStateImport(imports))) ||
     (mayUseMemoRefGetterProvider(source) &&
       (imports === undefined || hasNamedMemoRefGetterImports(imports)))
+  ) {
+    return "react";
+  }
+  if (
+    mayUseNativeSearchParamsMemo(source) &&
+    (imports === undefined ||
+      imports.some(
+        ({ moduleRequest, entries }) =>
+          moduleRequest.value === "react" &&
+          entries.some(({ importName, isType }) => !isType && importName.name === "useMemo"),
+      ))
   ) {
     return "react";
   }

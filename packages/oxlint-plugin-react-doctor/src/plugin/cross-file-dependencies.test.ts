@@ -61,6 +61,45 @@ const collectFor = (absoluteFilePath: string, ruleIds: ReadonlyArray<string>) =>
 
 const fixturePath = (relativePath: string): string => path.join(temporaryDirectory, relativePath);
 
+describe("no-pass-data-to-parent stock editor cache admission", () => {
+  const sourceFor = (usage: string, extra = "") => `
+    import { useEffect as effect, useMemo, useRef, useState } from "react";
+    import EasyMDE from "easymde";
+
+    export function EditorChild({ onAvailable, expose }) {
+      const host = useRef(null);
+      const [wrapper, setWrapper] = useState(null);
+      effect(() => {
+        if (!host.current) return;
+        const instance = new EasyMDE({ element: host.current });
+        setWrapper(instance);
+        return () => instance.toTextArea();
+      }, []);
+      const editor = useMemo(() => { return wrapper?.codemirror; }, [wrapper?.codemirror]);
+      ${usage}
+      ${extra}
+      return <textarea ref={host} />;
+    }
+  `;
+
+  it.each([
+    "effect(() => { if (editor) onAvailable?.(editor); }, [editor, onAvailable]);",
+    "const notify = () => { if (editor) onAvailable?.(editor); }; effect(notify, [notify]);",
+  ])("refreshes a locally owned projection passed through an effect: %s", (usage) => {
+    const sourcePath = writeFixtureFile("src/EditorChild.tsx", sourceFor(usage));
+    expect(collectFor(sourcePath, ["no-pass-data-to-parent"])).toBeNull();
+  });
+
+  it.each([
+    ["effect(() => { if (editor) editor.focus(); }, [editor]);", ""],
+    ["const notify = () => onAvailable(editor);", ""],
+    ["effect(() => onAvailable(editor), [editor, onAvailable]);", "expose(wrapper);"],
+  ])("reuses an ordinary trace when the handoff shape is absent: %s", (usage, extra) => {
+    const sourcePath = writeFixtureFile("src/EditorChild.tsx", sourceFor(usage, extra));
+    expect(collectFor(sourcePath, ["no-pass-data-to-parent"])).not.toBeNull();
+  });
+});
+
 describe("no-effect-chain React provider dependencies", () => {
   it("tracks identity updater and paired empty reset inputs through one rule", () => {
     const sourcePath = writeFixtureFile(

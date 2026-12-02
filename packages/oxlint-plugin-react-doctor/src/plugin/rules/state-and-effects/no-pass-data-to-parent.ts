@@ -67,6 +67,7 @@ import { isProvenUnmodifiedBooleanCall } from "./utils/is-proven-unmodified-bool
 import { FIRST_ARGUMENT_INDEX, SINGLE_PAYLOAD_DEFINITION_COUNT } from "./utils/effect/constants.js";
 import { createCancellationRegistrationProof } from "./utils/create-cancellation-registration-proof.js";
 import { getOwnedAbortSignalCommandProof } from "./utils/is-owned-abort-signal-command.js";
+import { isOwnedStockEditorHandoff } from "./utils/is-owned-stock-editor-handoff.js";
 import type { OwnedAbortSignalCommandProof } from "./utils/is-owned-abort-signal-command.js";
 
 // 1:1 port of upstream `src/rules/no-pass-data-to-parent.js`, narrowed to
@@ -1993,6 +1994,14 @@ export const noPassDataToParent = defineRule({
                   ),
               ),
             );
+          }
+
+          if (
+            !hasWrapperDataExpansion &&
+            callExpr.arguments.length === 1 &&
+            isOwnedStockEditorHandoff(callExpr.arguments[0], node, context)
+          ) {
+            continue;
           }
 
           let hasSafeBooleanPayload: boolean | undefined;

@@ -141,6 +141,7 @@ export type { Rule, RuleExecution, RuleFramework, RuleSeverity } from "./plugin/
 export type { OxlintRuleSeverity } from "./types.js";
 
 export { hasPotentialCallerEventListSource } from "./plugin/utils/has-potential-caller-event-list-proof.js";
+export { mayUseOwnedStockEditorHandoff } from "./plugin/rules/state-and-effects/utils/is-owned-stock-editor-handoff.js";
 export { hasPotentialSplitGenerationReactSource } from "./plugin/utils/has-potential-split-generation-react-proof.js";
 export { collectStencilClassAttributeByteOffsets } from "./plugin/utils/is-stencil-component-jsx.js";
 export { mayUseDeferredDocumentListener } from "./plugin/utils/may-use-deferred-document-listener.js";

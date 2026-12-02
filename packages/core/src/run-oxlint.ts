@@ -3,6 +3,7 @@ import os from "node:os";
 import * as path from "node:path";
 import { createDelegatedClassIntervalEvidence } from "./runners/oxlint/create-delegated-class-interval-evidence.js";
 import {
+  APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS,
   CROSS_FILE_DEPENDENCY_COLLECTORS,
   CROSS_FILE_RULE_IDS,
   captureJsxRuntimeConfigSnapshot,
@@ -596,6 +597,22 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
       return [...filenames].sort();
     };
     const stockReactStateProviderFiles = stockProviderLintFiles(stockReactStateProviders);
+    const appendOnlyExternalStoreStockFiles = Object.fromEntries(
+      Object.entries(APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS).map(([source, setting]) => [
+        setting,
+        stockProviderLintFiles(
+          new Set(
+            reactStateProviderSnapshot.flatMap((decision) =>
+              decision.externalStoreProviders?.some(
+                (provider) => provider.stock && provider.source === source,
+              )
+                ? [decision.filename]
+                : [],
+            ),
+          ),
+        ),
+      ]),
+    );
     const stockReactStateJsxRuntimeFiles = stockProviderLintFiles(
       stockJsxRuntimeFiles("automatic"),
     );
@@ -659,6 +676,7 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         projectIndexModuleSources,
         jsxRuntimeStockDirectories,
         stockReactStateProviderFiles,
+        appendOnlyExternalStoreStockFiles,
         stockReactStateJsxRuntimeFiles,
         stockReactStateJsxRuntimeClassicFiles,
         stencilClassicJsxFiles,

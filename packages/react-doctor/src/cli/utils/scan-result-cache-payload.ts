@@ -152,7 +152,16 @@ const OPTIONAL_CACHED_SCAN_PAYLOAD_FIELDS: ReadonlyArray<CachedScanPayloadFieldV
           (entry.jsxDialect === undefined ||
             entry.jsxDialect === "automatic" ||
             entry.jsxDialect === "classic" ||
-            entry.jsxDialect === "unknown"),
+            entry.jsxDialect === "unknown") &&
+          (entry.externalStoreProviders === undefined ||
+            (Array.isArray(entry.externalStoreProviders) &&
+              entry.externalStoreProviders.every(
+                (provider) =>
+                  isRecord(provider) &&
+                  (provider.source === "react" ||
+                    provider.source === "use-sync-external-store/shim") &&
+                  typeof provider.stock === "boolean",
+              ))),
       ),
   },
 ];

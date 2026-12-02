@@ -1,5 +1,5 @@
 import { EFFECT_HOOK_NAMES } from "../constants/react.js";
-import type { StaticImport } from "oxc-parser";
+import { parseSync, type StaticImport } from "oxc-parser";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getReactDoctorOptionalStringArraySetting } from "./get-react-doctor-setting.js";
@@ -20,6 +20,16 @@ import {
   type SelectedReactJsxDialect,
 } from "./resolve-tsconfig-alias.js";
 import type { RuleContext } from "./rule-context.js";
+import {
+  EXTERNAL_STORE_SHIM_SOURCE,
+  hasSupportedExternalStorePhysicalProvider,
+  isSupportedExternalStoreProvider,
+} from "../rules/correctness/utils/is-supported-external-store-provider.js";
+import {
+  hasOnlyStaticNextCompilerConfig,
+  type ExternalStoreProviderSelection,
+} from "./has-only-static-next-compiler-config.js";
+import { isPathInside } from "./is-path-inside.js";
 
 export const REACT_STATE_PROVIDER_STOCK_FILES_SETTING = "reactStateProviderStockFiles";
 export const REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING = "reactStateJsxRuntimeStockFiles";
@@ -27,10 +37,21 @@ export const STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING = "stencilClassicJsxSnap
 export const REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING =
   "reactStateJsxRuntimeClassicStockFiles";
 
+export const APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS = {
+  react: "appendOnlyReactExternalStoreStockFiles",
+  [EXTERNAL_STORE_SHIM_SOURCE]: "appendOnlyShimExternalStoreStockFiles",
+} as const;
+
+export interface ExternalStoreProviderDecision {
+  readonly source: keyof typeof APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS;
+  readonly stock: boolean;
+}
+
 export interface ReactStateProviderDecision {
   readonly filename: string;
   readonly stock: boolean;
   readonly jsxDialect?: SelectedReactJsxDialect;
+  readonly externalStoreProviders?: ReadonlyArray<ExternalStoreProviderDecision>;
 }
 
 export type ReactStateProviderSnapshot = ReadonlyArray<ReactStateProviderDecision>;
@@ -40,6 +61,7 @@ export interface ReactStateProviderScope {
   readonly omittedRuntimeConfigs?: ReadonlySet<string>;
   readonly selectedJsxCompilerConfigs?: SelectedJsxCompilerConfigs;
   readonly stencilClassicJsxFiles?: ReadonlySet<string>;
+  readonly externalStoreProviderSelection?: ExternalStoreProviderSelection;
 }
 
 const hasStockReactProvider = (
@@ -92,6 +114,52 @@ export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseCallbackRefReactStateProvider(source) ||
   mayUseClosedContextualCollectionCleanup(source) ||
   mayUseNativeSearchParamsMemo(source);
+
+export const mayUseAppendOnlyExternalStoreProvider = (source: string): boolean =>
+  source.includes("import") &&
+  (source.includes("\\") || (source.includes("useSyncExternalStore") && source.includes("map")));
+
+const getExternalStoreProviderDecisions = (
+  filename: string,
+  source: string,
+  scope?: ReactStateProviderScope,
+): ReadonlyArray<ExternalStoreProviderDecision> | undefined => {
+  if (!/\.[cm]?[jt]sx?$/i.test(filename) || !mayUseAppendOnlyExternalStoreProvider(source)) return;
+  const parsed = parseSync(filename, source);
+  if (parsed.errors.some(({ severity }) => severity === "Error")) return;
+  const providers = new Set<ExternalStoreProviderDecision["source"]>();
+  for (const { moduleRequest, entries } of parsed.module.staticImports) {
+    const provider = moduleRequest.value;
+    if (
+      (provider === "react" || provider === EXTERNAL_STORE_SHIM_SOURCE) &&
+      entries.some(
+        ({ isType, importName }) => !isType && importName.name === "useSyncExternalStore",
+      )
+    ) {
+      providers.add(provider);
+    }
+  }
+  if (providers.size === 0) return;
+  if (scope === undefined) {
+    return [...providers].map((provider) => ({
+      source: provider,
+      stock: isSupportedExternalStoreProvider(filename, provider),
+    }));
+  }
+  const selection = scope.externalStoreProviderSelection;
+  const configuredFilename =
+    selection && isPathInside(filename, scope.rootDirectory)
+      ? path.resolve(selection.originalRoot, path.relative(scope.rootDirectory, filename))
+      : undefined;
+  const hasStockConfig =
+    configuredFilename !== undefined &&
+    hasOnlyStaticNextCompilerConfig(configuredFilename, selection);
+  return [...providers].map((provider) => ({
+    source: provider,
+    stock:
+      hasStockConfig && hasSupportedExternalStorePhysicalProvider(configuredFilename, provider),
+  }));
+};
 
 export const mayUseIdentityUpdaterReactProvider = (source: string): boolean =>
   source.includes("import") && (source.includes("useState") || source.includes("\\u"));
@@ -193,6 +261,7 @@ export const captureReactStateProviderSnapshot = (
     if (!/\.(?:[cm]?[jt]sx?|astro|html|svelte|vue)$/i.test(filename)) continue;
     try {
       const source = fs.readFileSync(filename, "utf8");
+      const externalStoreProviders = getExternalStoreProviderDecisions(filename, source, scope);
       if (mayUseReactStateProvider(source)) {
         decisions.push({
           filename,
@@ -201,12 +270,18 @@ export const captureReactStateProviderSnapshot = (
             mayUseCallbackRefReactStateProvider(source) || mayUseFixedLiteralJsxReduction(source)
               ? resolveStockReactJsxDialect(filename, scope)
               : undefined,
+          externalStoreProviders,
         });
       } else if (
         mayUseIdentityUpdaterReactProvider(source) ||
-        mayUseMemoRefGetterProvider(source)
+        mayUseMemoRefGetterProvider(source) ||
+        externalStoreProviders !== undefined
       ) {
-        decisions.push({ filename, stock: hasStockReactProvider(filename, scope) });
+        decisions.push({
+          filename,
+          stock: hasStockReactProvider(filename, scope),
+          externalStoreProviders,
+        });
       }
     } catch {
       // Keep the existing warning if an importer cannot be read.
@@ -220,11 +295,15 @@ export const isCurrentReactStateProviderSnapshot = (
   snapshot: ReactStateProviderSnapshot,
 ): boolean => {
   resetManifestCaches();
-  return snapshot.every(({ filename, stock, jsxDialect }) => {
+  return snapshot.every(({ filename, stock, jsxDialect, externalStoreProviders }) => {
     const currentStock = hasStockReactProvider(filename);
     return (
       currentStock === stock &&
-      (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect)
+      (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect) &&
+      (externalStoreProviders?.every(
+        ({ source, stock }) => isSupportedExternalStoreProvider(filename, source) === stock,
+      ) ??
+        true)
     );
   });
 };
@@ -249,6 +328,18 @@ const matchesConfiguredStockFile = (
     stockFileSets.set(stockFiles, stockFileSet);
   }
   return stockFileSet.has(path.normalize(context.filename));
+};
+
+export const hasStockAppendOnlyExternalStoreProvider = (
+  context: RuleContext,
+  source: string,
+): boolean => {
+  if (source !== "react" && source !== EXTERNAL_STORE_SHIM_SOURCE) return false;
+  return matchesConfiguredStockFile(
+    context,
+    APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS[source],
+    (filename) => isSupportedExternalStoreProvider(filename, source),
+  );
 };
 
 export const hasStockReactStateProvider = (context: RuleContext): boolean =>

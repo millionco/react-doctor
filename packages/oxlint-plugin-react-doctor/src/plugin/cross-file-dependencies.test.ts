@@ -727,6 +727,51 @@ it("tracks the imported handler provider and its unresolved React remap", () => 
   expect(trace?.contentPaths.has(unrelated)).toBe(false);
 });
 
+describe("no-array-index-as-key external store collector", () => {
+  it("records the existing and possible nearer importing manifests on warm reads", () => {
+    const manifest = writeFixtureFile("package.json", '{"name":"fixture"}');
+    const file = writeFixtureFile(
+      "src/Root.tsx",
+      'import { useSyncExternalStore } from "use-sync-external-store/shim";',
+    );
+    const nearerManifest = fixturePath("src/package.json");
+
+    collectFor(file, ["no-array-index-as-key"]);
+    const warm = collectFor(file, ["no-array-index-as-key"]);
+    expect(warm?.contentPaths.has(manifest)).toBe(true);
+    expect(warm?.existencePaths.has(nearerManifest)).toBe(true);
+
+    writeFixtureFile("src/package.json", '{"name":"browser","browser":{"react":"./react.js"}}');
+    resetManifestCaches();
+    const changed = collectFor(file, ["no-array-index-as-key"]);
+    expect(changed?.contentPaths.has(nearerManifest)).toBe(true);
+    expect(changed?.contentPaths.has(manifest)).toBe(false);
+  });
+
+  it("records compiler configuration and nearer shim package candidates", () => {
+    writeFixtureFile("package.json", '{"name":"fixture"}');
+    const file = writeFixtureFile(
+      "src/Root.tsx",
+      'import { useSyncExternalStore } from "use-sync-external-store/shim";',
+    );
+    const config = fixturePath("next.config.mjs");
+    const missingShim = fixturePath("src/node_modules/use-sync-external-store");
+
+    const trace = collectFor(file, ["no-array-index-as-key"]);
+    expect(trace?.existencePaths.has(config)).toBe(true);
+    expect(trace?.existencePaths.has(missingShim)).toBe(true);
+    expect(trace?.realpathPaths.has(file)).toBe(true);
+    expect(trace?.realpathPaths.has(missingShim)).toBe(true);
+
+    writeFixtureFile(
+      "next.config.mjs",
+      'export default { turbopack: { resolveAlias: { "use-sync-external-store/shim": "./local" } } };',
+    );
+    const after = collectFor(file, ["no-array-index-as-key"]);
+    expect(after?.contentPaths.has(config)).toBe(true);
+  });
+});
+
 describe("effect value helper collectors", () => {
   const affectedRuleIds = [
     "client-passive-event-listeners",

@@ -52,8 +52,10 @@ export {
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "./plugin/utils/has-configured-react-import-override.js";
 export {
+  APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS,
   captureReactStateProviderSnapshot,
   hasNamedMemoRefGetterImports,
+  mayUseAppendOnlyExternalStoreProvider,
   mayUseMemoRefGetterProvider,
   isCurrentReactStateProviderSnapshot,
   mayUseIdentityUpdaterReactProvider,
@@ -79,6 +81,10 @@ export {
   getSelectedJsxConfigExtendsPaths,
   hasConfiguredClassicJsxFactory,
 } from "./plugin/utils/resolve-tsconfig-alias.js";
+export {
+  EXTERNAL_STORE_RUNTIME_CONFIG_FILENAMES,
+  type ExternalStoreProviderSelection,
+} from "./plugin/utils/has-only-static-next-compiler-config.js";
 export { CROSS_FILE_RULE_IDS } from "./plugin/constants/cross-file-rule-ids.js";
 export {
   JSX_BUILD_CONFIG_FILENAMES,

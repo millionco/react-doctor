@@ -383,6 +383,17 @@ export const mayUseQualifiedSharedWindowTimeoutCleanup = (sourceText: string): b
     sourceText.includes("useState")) ||
     sourceText.includes("\\"));
 
+export const mayUseClosedLoadingDismissal = (sourceText: string): boolean =>
+  sourceText.includes("finally") &&
+  sourceText.includes("import") &&
+  ((sourceText.includes("react-dom/client") &&
+    sourceText.includes("createRoot") &&
+    sourceText.includes("createElement") &&
+    sourceText.includes("useRef") &&
+    sourceText.includes("useState") &&
+    sourceText.includes("onClick")) ||
+    sourceText.includes("\\"));
+
 export const mayUsePrivateMappedTimeoutCleanup = (sourceText: string): boolean =>
   (sourceText.includes("useEffect") &&
     sourceText.includes("setTimeout") &&

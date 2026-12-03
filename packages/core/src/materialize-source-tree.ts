@@ -22,6 +22,7 @@ import {
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
   mayUseMemoRefGetterProvider,
+  mayUseClosedLoadingDismissal,
   mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
@@ -198,7 +199,8 @@ export const materializeSourceTree = (input: {
       const mayUseLiteralReduction = mayUseFixedLiteralJsxReduction(content);
       const needsPhysicalReactProvider =
         mayUseGuardedNestedCopyReactHost(content) ||
-        mayUseQualifiedSharedWindowTimeoutCleanup(content);
+        mayUseQualifiedSharedWindowTimeoutCleanup(content) ||
+        mayUseClosedLoadingDismissal(content);
       if (needsPhysicalReactProvider) physicalReactProviderFiles.push(relativePath);
       if (input.readSnapshotConfig) {
         const providerKind = readReactProviderMaterializationKind(candidateTargetPath, content);

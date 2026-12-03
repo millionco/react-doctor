@@ -225,3 +225,104 @@ describe("no-effect-event-in-deps binding identity", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 });
+
+describe("replacing an Effect Event dependency before the hook", () => {
+  it.each([
+    ["a module callback", "stored = noop;", "useEffect(() => stored(), [stored]);", 0],
+    ["an inline ordinary function", "stored = () => 1;", "useEffect(() => stored(), [stored]);", 0],
+    [
+      "a useMemo dependency",
+      "stored = noop;",
+      "const sampled = useMemo(() => stored, [stored]);",
+      0,
+    ],
+    ["no replacement", "", "useEffect(() => stored(), [stored]);", 1],
+    [
+      "an optional replacement",
+      "if (enabled) stored = noop;",
+      "useEffect(() => stored(), [stored]);",
+      1,
+    ],
+    [
+      "an opaque returned value",
+      "stored = pick(stored);",
+      "useEffect(() => stored(), [stored]);",
+      1,
+    ],
+    ["a late replacement", "", "useEffect(() => stored(), [stored]); stored = noop;", 1],
+    ["a logical write", "stored ||= noop;", "useEffect(() => stored(), [stored]);", 1],
+    [
+      "a second destructuring write",
+      "const original = stored; stored = noop; [stored] = [original];",
+      "useEffect(() => stored(), [stored]);",
+      1,
+    ],
+    [
+      "a second loop-target write",
+      "const original = stored; stored = noop; for (stored of [original]) {}",
+      "useEffect(() => stored(), [stored]);",
+      1,
+    ],
+    [
+      "a shadow of the ordinary callback",
+      "const noop = stored; stored = noop;",
+      "useEffect(() => stored(), [stored]);",
+      1,
+    ],
+    [
+      "a shadow of the Effect Event binding",
+      "{ let stored = noop; stored = noop; }",
+      "useEffect(() => stored(), [stored]);",
+      1,
+    ],
+  ])("handles %s", (_name, replacement, hook, expected) => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent, useMemo } from "react";
+      const noop = () => 0;
+      export function Panel({ enabled, pick }) {
+        let stored = useEffectEvent(() => Number(enabled));
+        ${replacement}
+        ${hook}
+        return <div />;
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(expected);
+  });
+});
+
+describe("replacement callable storage", () => {
+  it("preserves the warning for a directly exported callable that CommonJS can replace", () => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent } from "react";
+      export const fallback = () => {};
+      export function Panel() {
+        let stored = useEffectEvent(() => {});
+        exports.fallback = stored;
+        stored = fallback;
+        useEffect(() => stored(), [stored]);
+        return null;
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("preserves the warning for a TypeScript namespace-exported callable", () => {
+    const result = runTsx(`
+      import { useEffect, useEffectEvent } from "react";
+      namespace Components {
+        export const fallback = () => {};
+        export function Panel() {
+          let stored = useEffectEvent(() => {});
+          (Components as any).fallback = stored;
+          stored = fallback;
+          useEffect(() => stored(), [stored]);
+          return null;
+        }
+      }
+    `);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});

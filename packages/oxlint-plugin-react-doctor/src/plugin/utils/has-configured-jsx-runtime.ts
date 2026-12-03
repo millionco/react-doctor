@@ -128,7 +128,10 @@ export const hasConfiguredJsxRuntimeInManifest = (source: string): boolean => {
 };
 
 export const mayNeedJsxRuntimeConfiguration = (source: string): boolean =>
-  source.includes("<") && (source.includes("map") || source.includes("\\u"));
+  source.includes("<") &&
+  (source.includes("map") ||
+    source.includes("\\u") ||
+    (source.includes("useState") && source.includes("currentTarget")));
 
 const hasConfiguredJsxRuntimeFiles = (
   directory: string,

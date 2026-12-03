@@ -87,12 +87,14 @@ const getPrimitiveChangeProp = (
   expression: EsTreeNode,
   program: EsTreeNode,
   scopes: ScopeAnalysis,
+  requireNativeControl: boolean,
 ): string | null => {
   if (
     isNodeOfType(expression, "JSXIdentifier") &&
     (expression.name === "input" || expression.name === "textarea")
   )
     return "onChange";
+  if (requireNativeControl) return null;
   let root = expression;
   let member: string | null = null;
   if (isNodeOfType(expression, "MemberExpression")) {
@@ -130,8 +132,9 @@ const getForwardedChangeProp = (
   expression: EsTreeNode,
   program: EsTreeNode,
   scopes: ScopeAnalysis,
+  requireNativeControl: boolean,
 ): string | null => {
-  const direct = getPrimitiveChangeProp(expression, program, scopes);
+  const direct = getPrimitiveChangeProp(expression, program, scopes, requireNativeControl);
   if (direct) return direct;
   if (
     (!isNodeOfType(expression, "FunctionDeclaration") &&
@@ -185,7 +188,7 @@ const getForwardedChangeProp = (
   const returned = returnedExpression ? stripParenExpression(returnedExpression) : null;
   if (!isNodeOfType(returned, "JSXElement")) return null;
   const opening = returned.openingElement;
-  const changeProp = getPrimitiveChangeProp(opening.name, program, scopes);
+  const changeProp = getPrimitiveChangeProp(opening.name, program, scopes, requireNativeControl);
   if (!changeProp) return null;
   const spread = opening.attributes.at(-1);
   const restSymbol = scopes.symbolFor(rest.argument);
@@ -236,6 +239,7 @@ const getForwardedChangeProp = (
 export const getControlledInputChangeProp = (
   opening: EsTreeNodeOfType<"JSXOpeningElement">,
   context: RuleContext,
+  requireNativeControl: boolean,
 ): string | null => {
   if (
     opening.attributes.some(
@@ -249,7 +253,12 @@ export const getControlledInputChangeProp = (
     return null;
   const program = findProgramRoot(opening);
   if (!program) return null;
-  const direct = getPrimitiveChangeProp(opening.name, program, context.scopes);
+  const direct = getPrimitiveChangeProp(
+    opening.name,
+    program,
+    context.scopes,
+    requireNativeControl,
+  );
   if (direct) return direct;
   if (!isNodeOfType(opening.name, "JSXIdentifier")) return null;
   const symbol = context.scopes.symbolFor(opening.name);
@@ -275,6 +284,7 @@ export const getControlledInputChangeProp = (
   let providerSourceText = context.sourceCode?.getText?.() ?? "";
   const imported = getImportDeclarationForSymbol(symbol);
   if (imported) {
+    if (requireNativeControl) return null;
     const name = getImportedName(symbol.declarationNode);
     if (
       !name ||
@@ -324,5 +334,5 @@ export const getControlledInputChangeProp = (
     )
   )
     return null;
-  return getForwardedChangeProp(expression, providerProgram, providerScopes);
+  return getForwardedChangeProp(expression, providerProgram, providerScopes, requireNativeControl);
 };

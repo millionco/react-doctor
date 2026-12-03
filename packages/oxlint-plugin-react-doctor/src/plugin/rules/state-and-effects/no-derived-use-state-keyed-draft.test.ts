@@ -265,6 +265,53 @@ describe("no-derived-useState — keyed editable drafts preserve same-identity e
     );
   });
 
+  it.each(["input", "textarea"])("accepts the current target of a native %s", (element) => {
+    checkDraft(
+      withControl(
+        `<${element} value={draft} onChange={event=>setDraft(event.currentTarget.value)}/>`,
+      ),
+      0,
+    );
+  });
+
+  it("retains a warning for currentTarget with a configured JSX factory", () => {
+    writeFixture(
+      "tsconfig.json",
+      JSON.stringify({ compilerOptions: { jsx: "react", jsxFactory: "renderTag" } }),
+    );
+    checkDraft(
+      withControl("<input value={draft} onChange={event=>setDraft(event.currentTarget.value)}/>"),
+      1,
+    );
+  });
+
+  it("retains a warning when the React event target is from an imported control", () => {
+    checkDraft(
+      withControl(
+        "<BaseInput value={draft} onChange={event=>setDraft(event.currentTarget.value)}/>",
+        "import {Input as BaseInput} from '@base-ui/react/input';\n",
+      ),
+      1,
+    );
+  });
+
+  it.each(["event.currentTarget?.value", "event.other.value"])(
+    "retains a warning for a different or optional event value: %s",
+    (value) => {
+      checkDraft(withControl(`<input value={draft} onChange={event=>setDraft(${value})}/>`), 1);
+    },
+  );
+
+  it("accepts the current target when a closed wrapper forwards to a native textarea", () => {
+    checkDraft(
+      withControl(
+        "<FieldArea value={draft} onChange={event=>setDraft(event.currentTarget.value)}/>",
+        "const FieldArea=({className,...props})=><textarea className={className} {...props}/>;\n",
+      ),
+      0,
+    );
+  });
+
   it("accepts a private native wrapper forwarding the remaining props", () => {
     checkDraft(
       withControl(
@@ -313,6 +360,20 @@ describe("no-derived-useState — keyed editable drafts preserve same-identity e
         "import {FieldInput} from './field-input';\n",
       ),
       0,
+    );
+  });
+
+  it("retains a warning when the current target comes through an imported wrapper", () => {
+    writeFixture(
+      "src/field-area.tsx",
+      "export const FieldArea=({className,...props})=><textarea className={className} {...props}/>;",
+    );
+    checkDraft(
+      withControl(
+        "<FieldArea value={draft} onChange={event=>setDraft(event.currentTarget.value)}/>",
+        "import {FieldArea} from './field-area';\n",
+      ),
+      1,
     );
   });
 

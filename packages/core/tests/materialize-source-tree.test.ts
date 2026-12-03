@@ -328,7 +328,17 @@ export function useRegistry() {
     }
   });
 
-  it("projects compiler configuration from the selected Git revision and index", async () => {
+  it.each([
+    {
+      reason: "a mapped JSX list",
+      source: "export const App = () => <p>{rows.map(row => row)}</p>;\n",
+    },
+    {
+      reason: "a keyed editor reading the current target",
+      source:
+        'import {useState} from "react"; export const Editor = ({record}) => { const [draft, setDraft] = useState(record.label); return <input value={draft} onChange={event => setDraft(event.currentTarget.value)} />; };\n',
+    },
+  ])("projects selected compiler configuration for $reason", async ({ source }) => {
     const runGit = (...args: string[]): string =>
       execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" });
     const sourcePath = "packages/[app]/src/app.tsx";
@@ -337,10 +347,7 @@ export function useRegistry() {
     const selectedConfig = '{"extends":"./missing-compiler-options.json"}\n';
     runGit("init", "-q");
     fs.mkdirSync(path.dirname(path.join(directory, sourcePath)), { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, sourcePath),
-      "export const App = () => <p>{rows.map(row => row)}</p>;\n",
-    );
+    fs.writeFileSync(path.join(directory, sourcePath), source);
     fs.writeFileSync(configFilename, selectedConfig);
     runGit("add", ".");
     runGit(

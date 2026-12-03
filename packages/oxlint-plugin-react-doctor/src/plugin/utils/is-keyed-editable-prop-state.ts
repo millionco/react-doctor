@@ -15,6 +15,7 @@ import { getImportedName } from "./get-imported-name.js";
 import { getStaticKeyName } from "./get-static-key-name.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
+import { hasStockJsxRuntime } from "./has-configured-jsx-runtime.js";
 import { hasOrdinaryKeyedDraftReactProvider } from "./has-ordinary-keyed-draft-react-provider.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { isReactApiCall } from "./is-react-api-call.js";
@@ -137,11 +138,10 @@ const isEditedFromControl = (
     !hasUniqueAttributes(opening)
   )
     return false;
-  const changeProp = getControlledInputChangeProp(opening, context);
+  const changeProp = getJsxAttributeName(attribute.name);
   const value = getAttributeValue(getAuthoritativeJsxAttribute(opening.attributes, "value"));
   if (
-    !changeProp ||
-    getJsxAttributeName(attribute.name) !== changeProp ||
+    (changeProp !== "onChange" && changeProp !== "onValueChange") ||
     context.scopes.symbolFor(value ?? opening) !== state ||
     context.scopes.symbolFor(reference) !== setter
   )
@@ -159,6 +159,7 @@ const isEditedFromControl = (
     fallback.value === ""
   )
     argument = stripParenExpression(argument.left);
+  let requireNativeControl = false;
   if (changeProp === "onChange") {
     if (
       !isNodeOfType(argument, "MemberExpression") ||
@@ -169,18 +170,18 @@ const isEditedFromControl = (
     )
       return false;
     const target = stripParenExpression(argument.object);
-    if (
-      !isNodeOfType(target, "MemberExpression") ||
-      target.computed ||
-      target.optional ||
-      getStaticPropertyName(target) !== "target"
-    )
+    if (!isNodeOfType(target, "MemberExpression") || target.computed || target.optional)
       return false;
+    const eventProperty = getStaticPropertyName(target);
+    if (eventProperty !== "target" && eventProperty !== "currentTarget") return false;
+    requireNativeControl = eventProperty === "currentTarget";
+    if (requireNativeControl && !hasStockJsxRuntime(context)) return false;
     argument = stripParenExpression(target.object);
   }
   return (
     isNodeOfType(argument, "Identifier") &&
-    context.scopes.symbolFor(argument) === context.scopes.symbolFor(handler.params[0])
+    context.scopes.symbolFor(argument) === context.scopes.symbolFor(handler.params[0]) &&
+    getControlledInputChangeProp(opening, context, requireNativeControl) === changeProp
   );
 };
 

@@ -175,6 +175,44 @@ describe("no-eager-new-in-use-state-initializer", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
+  it.each([
+    "false ? new Untaken() : 0",
+    "true ? 0 : new Untaken()",
+    "false && new Untaken()",
+    "true || new Untaken()",
+    "false ?? new Untaken()",
+    "-0 && new Untaken()",
+    "0n && new Untaken()",
+    "0n ?? new Untaken()",
+    '"" && new Untaken()',
+    "(void effect()) && new Untaken()",
+  ])("does not report an unreachable constructor in %s", (initializer) => {
+    const result = run(`import { useState } from "react";
+      export const Editor = () => useState(${initializer});`);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["false ? new Untaken() : new Reached()", "Reached"],
+    ["(false && new Untaken(), new Reached(), new Later())", "Reached"],
+    ["(new Reached(), false) ? new Untaken() : null", "Reached"],
+    ["(void new Reached()) && new Untaken()", "Reached"],
+    ["-0 || new Reached()", "Reached"],
+    ["1n && new Reached()", "Reached"],
+    ["(void 0) ?? new Reached()", "Reached"],
+    ["(NaN as number) ?? new Reached()", "Reached"],
+    ["undefined ?? new Reached()", "Reached"],
+    ["props?.ready && new Reached()", "Reached"],
+    ["props.ready ? new Reached() : new Other()", "Reached"],
+  ])("reports the first possibly evaluated constructor in %s", (initializer, constructor) => {
+    const result = run(`import { useState } from "react";
+      export const Editor = (props, undefined, NaN) => useState(${initializer});`);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]?.message).toContain(`new ${constructor}()`);
+  });
+
   it("reports only the first constructor in a multi-branch initializer", () => {
     const result = run(`import { useState } from "react";
       export const Editor = ({ mode }) =>

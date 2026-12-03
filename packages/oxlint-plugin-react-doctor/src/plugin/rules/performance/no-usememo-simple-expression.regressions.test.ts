@@ -201,6 +201,30 @@ describe("performance/no-usememo-simple-expression — regressions", () => {
       );
     });
 
+    it("stays silent when a computed method can mutate the memoized receiver", () => {
+      expectSilent(
+        'function C({ x }) { const memo = useMemo(() => [x], [x]); const add = () => memo["push"](x); return <button onClick={add}>{memo.length}</button>; }',
+      );
+      expectSilent(
+        'function C({ x }) { const memo = useMemo(() => [x], [x]); const key = "reverse"; const reverse = () => memo[key]?.(); return <button onClick={reverse}>{memo.length}</button>; }',
+      );
+      expectSilent(
+        "function C({ x }) { const memo = useMemo(() => [x], [x]); const key = `fill`; const fill = () => memo[key](x); return <button onClick={fill}>{memo.length}</button>; }",
+      );
+      expectSilent(
+        "function C({ x, method }) { const memo = useMemo(() => [x], [x]); const call = () => memo[method](x); return <button onClick={call}>{memo.length}</button>; }",
+      );
+    });
+
+    it("still flags a statically selected nonmutating computed method", () => {
+      expectFires(
+        'function C({ x }) { const memo = useMemo(() => [x], [x]); return <p>{memo["slice"]().length}</p>; }',
+      );
+      expectFires(
+        "function C({ x }) { const memo = useMemo(() => [x], [x]); const key = `slice`; return <p>{memo[key]().length}</p>; }",
+      );
+    });
+
     it("stays silent on identity-consuming reads (call arg, comparison, template, alias, JSX child/spread)", () => {
       expectSilent(
         "function C({ x }) { const memo = useMemo(() => [x], [x]); track(memo); return null; }",

@@ -4,6 +4,7 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { isImportedFromModule } from "../../utils/find-import-source-for-name.js";
 import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getResolvedStaticPropertyName } from "../../utils/get-resolved-static-property-name.js";
 import { isCanonicalReactNamespaceName } from "../../utils/is-canonical-react-namespace-name.js";
 import { isHookCall } from "../../utils/is-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -84,7 +85,7 @@ const isTrivialContainerLiteral = (node: EsTreeNode | null): boolean => {
 // `value[0] = x`, `delete value.a`, `value.count++`) is NOT a plain
 // read: it makes the memo's cross-render persistence observable, so
 // rebuilding the literal inline would change behavior.
-const isNonEscapingRead = (identifier: EsTreeNode): boolean => {
+const isNonEscapingRead = (identifier: EsTreeNode, scopes: ScopeAnalysis): boolean => {
   const readRoot = findTransparentExpressionRoot(identifier);
   const memberNode = readRoot.parent;
   if (!isNodeOfType(memberNode, "MemberExpression") || memberNode.object !== readRoot) {
@@ -99,13 +100,15 @@ const isNonEscapingRead = (identifier: EsTreeNode): boolean => {
   if (isNodeOfType(memberUseParent, "UnaryExpression") && memberUseParent.operator === "delete") {
     return false;
   }
-  const isMutatingMethodCall =
-    isNodeOfType(memberUseParent, "CallExpression") &&
-    memberUseParent.callee === memberUse &&
-    !memberNode.computed &&
-    isNodeOfType(memberNode.property, "Identifier") &&
-    MUTATING_ARRAY_METHODS.has(memberNode.property.name);
-  return !isMutatingMethodCall;
+  if (!isNodeOfType(memberUseParent, "CallExpression") || memberUseParent.callee !== memberUse) {
+    return true;
+  }
+
+  // A computed call can mutate the memoized receiver, just like a dot call.
+  const methodName = getResolvedStaticPropertyName(memberNode, scopes, {
+    allowConstTemplateLiteral: true,
+  });
+  return methodName !== null && !MUTATING_ARRAY_METHODS.has(methodName);
 };
 
 // Decide whether the memoized container's referential identity is ever
@@ -134,7 +137,7 @@ const isMemoIdentityUnused = (
   const symbol = scopes.symbolFor(bindingTarget);
   if (!symbol) return false;
   return symbol.references.every(
-    (reference) => reference.flag === "read" && isNonEscapingRead(reference.identifier),
+    (reference) => reference.flag === "read" && isNonEscapingRead(reference.identifier, scopes),
   );
 };
 

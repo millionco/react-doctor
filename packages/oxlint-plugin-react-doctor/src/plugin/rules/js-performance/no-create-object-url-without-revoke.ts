@@ -1,4 +1,5 @@
 import { resolveReactRefSymbol } from "../../utils/react-ref-origin.js";
+import { resolveDetachedDownloadClick } from "./resolve-detached-download-click.js";
 import { isInClosedBooleanCallbackDeadBranch } from "../../utils/is-in-closed-boolean-callback-dead-branch.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { getEffectCallback } from "../../utils/get-effect-callback.js";
@@ -1197,18 +1198,25 @@ const isGuaranteedScheduledRevoke = (
     ),
   );
   if (!isDirectGlobalScheduler && !isGlobalObjectScheduler) return false;
+  const schedulingSite =
+    context.cfg.enclosingFunction(schedulerCall) === executionBoundary
+      ? schedulerCall
+      : isUrlMethodCall(createCall, "createObjectURL", context.scopes, true) &&
+          isUrlMethodCall(revokeCall, "revokeObjectURL", context.scopes, true)
+        ? resolveDetachedDownloadClick(createCall, schedulerCall, revokeCall, context.scopes)
+        : null;
   return (
-    context.cfg.enclosingFunction(schedulerCall) === executionBoundary &&
+    schedulingSite !== null &&
     context.cfg.isUnconditionalFromEntry(revokeCall) &&
     isNodeReachableWithinFunction(revokeCall, context) &&
     bindingValueRemainsCurrentAtConsumer(
       producedValue,
       createCall,
-      schedulerCall,
+      schedulingSite,
       context.scopes,
     ) &&
     consumerIsGuaranteedAfterResult(
-      schedulerCall,
+      schedulingSite,
       createCall,
       producedValue,
       executionBoundary,

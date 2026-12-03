@@ -214,6 +214,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "no-unknown-property",
       "only-export-components",
       "prefer-dynamic-import",
+      "r3f-no-state-in-pointer-move",
       "react-in-jsx-scope",
       "react-router-csp-nonce-consistency",
       "react-router-descendant-routes-require-splat",

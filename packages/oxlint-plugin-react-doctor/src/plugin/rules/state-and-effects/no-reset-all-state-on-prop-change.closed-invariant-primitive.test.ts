@@ -5,11 +5,11 @@ import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { noResetAllStateOnPropChange } from "./no-reset-all-state-on-prop-change.js";
-import { isClosedInvariantBooleanReset } from "./utils/is-closed-invariant-boolean-reset.js";
+import { isClosedInvariantPrimitiveReset } from "./utils/is-closed-invariant-primitive-reset.js";
 
 const certificateProbe = defineRule({
-  id: "closed-invariant-boolean-reset-probe",
-  title: "Closed Boolean reset certificate probe",
+  id: "closed-invariant-primitive-reset-probe",
+  title: "Closed primitive reset certificate probe",
   severity: "warn",
   recommendation: "Probe the closed Boolean reset certificate.",
   create: (context) => ({
@@ -33,7 +33,7 @@ const certificateProbe = defineRule({
         return isNodeOfType(consequent, "ExpressionStatement") ? consequent.expression : null;
       });
       if (
-        isClosedInvariantBooleanReset({
+        isClosedInvariantPrimitiveReset({
           context,
           owner,
           effectCall,
@@ -41,7 +41,7 @@ const certificateProbe = defineRule({
           setterCalls,
         })
       ) {
-        context.report({ node, message: "Closed Boolean reset certificate accepted." });
+        context.report({ node, message: "Closed primitive reset certificate accepted." });
       }
     },
   }),
@@ -563,5 +563,52 @@ describe("closed invariant Boolean resets", () => {
     );
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toEqual([]);
+  });
+});
+
+describe("closed invariant strict primitive resets", () => {
+  const check = (initial: string, guard: string, beforeReset = "") =>
+    runRule(
+      noResetAllStateOnPropChange,
+      `import { useEffect, useState } from "react";
+       export function Editor({ itemId, invalidate }) {
+         const [value, setValue] = useState(${initial});
+         useEffect(() => {
+           ${beforeReset}
+           if (${guard}) setValue(${initial});
+         }, [itemId]);
+         return <output>{value ? "present" : "empty"}</output>;
+       }`,
+      { filename: "editor.tsx" },
+    );
+
+  it.each([
+    ["false", "value === false"],
+    ["true", "true === value"],
+    ["1", "value === 1"],
+    ['"idle"', '"idle" === value'],
+    ["null", "value === null"],
+  ])("accepts the closed guard %s (%s)", (initial, guard) => {
+    const result = check(initial, guard);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["1", "value !== 1"],
+    ["1", "value == 1"],
+    ["0", "value === 0"],
+    ["-0", "value === 0"],
+    ["0n", "value === 0n"],
+  ])("keeps the warning for %s (%s)", (initial, guard) => {
+    const result = check(initial, guard);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("keeps the warning when an opaque callback may queue another value", () => {
+    const result = check("1", "value === 1", "invalidate(setValue);");
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
   });
 });

@@ -7,21 +7,23 @@ import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 const buildSpreadOverrideMessage = (name: string): string =>
   `The later spread of \`${name}\` silently overrides the earlier one.`;
 
-const flattenMemberExpressionName = (node: EsTreeNode): string | null => {
+const readMemberExpressionPath = (node: EsTreeNode): string[] | null => {
   // Peel parens / TS wrappers at every recursion step so that
   // `(props.foo).baz` and `(props.foo.baz)` flatten to the same
   // canonical name.
   const stripped = stripParenExpression(node);
-  if (isNodeOfType(stripped, "Identifier")) return stripped.name;
-  if (isNodeOfType(stripped, "ThisExpression")) return "this";
+  if (isNodeOfType(stripped, "Identifier")) return [stripped.name];
+  if (isNodeOfType(stripped, "ThisExpression")) return ["this"];
   if (isNodeOfType(stripped, "MemberExpression")) {
-    const objectName = flattenMemberExpressionName(stripped.object);
-    if (!objectName) return null;
+    const objectPath = readMemberExpressionPath(stripped.object);
+    if (!objectPath) return null;
     if (isNodeOfType(stripped.property, "Identifier") && !stripped.computed) {
-      return `${objectName}.${stripped.property.name}`;
+      objectPath.push(stripped.property.name);
+      return objectPath;
     }
     if (isNodeOfType(stripped.property, "Literal") && typeof stripped.property.value === "string") {
-      return `${objectName}.${stripped.property.value}`;
+      objectPath.push(stripped.property.value);
+      return objectPath;
     }
   }
   return null;
@@ -39,23 +41,23 @@ export const jsxPropsNoSpreadMulti = defineRule({
     "Spread each value at most once so later props cannot silently override earlier props from the same object.",
   create: (context) => ({
     JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
-      const seenNames = new Map<string, EsTreeNode>();
-      const reportedNames = new Set<string>();
+      const seenPaths = new Set<string>();
+      const reportedPaths = new Set<string>();
       for (const attribute of node.attributes) {
         if (!isNodeOfType(attribute, "JSXSpreadAttribute")) continue;
-        const argument = stripParenExpression(attribute.argument);
-        const name = flattenMemberExpressionName(argument);
-        if (!name) continue;
-        if (seenNames.has(name)) {
-          if (!reportedNames.has(name)) {
+        const path = readMemberExpressionPath(attribute.argument);
+        if (!path) continue;
+        const key = JSON.stringify(path);
+        if (seenPaths.has(key)) {
+          if (!reportedPaths.has(key)) {
             context.report({
               node: attribute,
-              message: buildSpreadOverrideMessage(name),
+              message: buildSpreadOverrideMessage(path.join(".")),
             });
-            reportedNames.add(name);
+            reportedPaths.add(key);
           }
         } else {
-          seenNames.set(name, attribute);
+          seenPaths.add(key);
         }
       }
     },

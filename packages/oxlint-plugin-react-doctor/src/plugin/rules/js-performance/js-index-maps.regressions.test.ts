@@ -21,6 +21,37 @@ describe("js-performance/js-index-maps — regressions", () => {
     );
   });
 
+  it.each([
+    "rows.find((row) => row.canonical === row.label)",
+    "rows.findIndex((row) => row[query.left] === row[query.right])",
+    "rows.find((row) => row.canonical === query.aliasByLabel[row.label])",
+    "rows.findIndex((row, index) => row.rank === query.rank + index)",
+    "rows.findIndex((row, index) => row[query.fields[index]] === query.needle)",
+    "rows.find((row, index, { length }) => length === row.rank)",
+    "rows.find((row, ...position) => row[query.fields[position[0]]] === query.needle)",
+    "rows.find(function match(row) { return row.name === match.name; })",
+    "rows.find(function (row) { return row.rank === arguments[1]; })",
+    "rows.find(function (row) { return row.name === this.needle; }, query)",
+  ])("does not flag callback-dependent lookup %s", (lookup) => {
+    expectPass(`function findRows(rows, queries) {
+      for (const query of queries) use(${lookup});
+    }`);
+  });
+
+  it.each([
+    "rows.find((row) => row.canonical === query.canonical)",
+    "rows.findIndex((row, index) => query.canonical === row[field])",
+    "rows.find((row) => row.details[field].canonical === query.canonical)",
+    "rows.find((row) => row.canonical === query.row)",
+    "rows.find((row) => row.canonical === ((row) => row.canonical)(query))",
+    "rows.find(function (row) { return row.canonical === query.arguments; })",
+    "rows.find((row) => row.canonical === arguments[2])",
+  ])("flags a lookup key available outside the callback %s", (lookup) => {
+    expectFail(`function findRows(rows, queries, field) {
+      for (const query of queries) use(${lookup});
+    }`);
+  });
+
   it("does not flag a range / multi-condition `.find()` predicate", () => {
     expectPass(
       `function g(scores,bands){ const out=[]; for(const sc of scores){ const b=bands.find((b)=> sc>=b.min && sc<=b.max); out.push(b);} return out; }`,

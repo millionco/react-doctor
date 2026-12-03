@@ -1,6 +1,12 @@
 import { STORAGE_OBJECTS } from "../../constants/dom.js";
 import { DUPLICATE_STORAGE_READ_THRESHOLD } from "../../constants/thresholds.js";
 import { defineRule } from "../../utils/define-rule.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { getNodeEndIndex } from "../../utils/get-node-end-index.js";
+import { getNodeStartIndex } from "../../utils/get-node-start-index.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { isFunctionLike } from "../../utils/is-function-like.js";
+import { isGlobalNamespaceUnmodified } from "../../utils/is-proven-unmodified-global-namespace-reference.js";
 import { isMemberProperty } from "../../utils/is-member-property.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
@@ -34,6 +40,47 @@ const isInlineIterationCallback = (functionNode: EsTreeNode): boolean => {
   );
 };
 
+const getStorageAreaKey = (
+  receiver: EsTreeNodeOfType<"Identifier">,
+  context: RuleContext,
+): string => {
+  const { scopes } = context;
+  const binding = scopes.symbolFor(receiver);
+  if (!binding && scopes.isGlobalReference(receiver)) return `ambient:${receiver.name}`;
+
+  const lexicalKey = `lexical:${receiver.name}`;
+  const initializer = binding && getDirectConstInitializer(binding);
+  if (!binding || !initializer) return lexicalKey;
+  const origin = stripParenExpression(initializer);
+  if (
+    !isNodeOfType(origin, "Identifier") ||
+    origin.name === receiver.name ||
+    !STORAGE_OBJECTS.has(origin.name) ||
+    !scopes.isGlobalReference(origin)
+  ) {
+    return lexicalKey;
+  }
+
+  const declaration = binding.declarationNode.parent;
+  if (!isNodeOfType(declaration, "VariableDeclaration")) return lexicalKey;
+  const block = declaration.parent;
+  if (!isNodeOfType(block, "BlockStatement") && !isNodeOfType(block, "Program")) return lexicalKey;
+  const declarationEnd = getNodeEndIndex(declaration);
+  if (declarationEnd < 0 || getNodeStartIndex(receiver) < declarationEnd) return lexicalKey;
+
+  // Follow a direct const only after initialization in the same activation.
+  let ancestor = receiver.parent;
+  while (ancestor && !isFunctionLike(ancestor)) {
+    if (ancestor === block) {
+      return !hasDynamicScope(scopes) && isGlobalNamespaceUnmodified(origin.name, scopes)
+        ? `ambient:${origin.name}`
+        : lexicalKey;
+    }
+    ancestor = ancestor.parent;
+  }
+  return lexicalKey;
+};
+
 export const jsCacheStorage = defineRule({
   id: "js-cache-storage",
   title: "Repeated localStorage reads",
@@ -42,9 +89,8 @@ export const jsCacheStorage = defineRule({
   recommendation:
     "Read `localStorage`/`sessionStorage` once and reuse the value. Every read has to parse the data again, which is slow",
   create: (context: RuleContext) => {
-    // Each function gets its own read tally so reads of the same key in
-    // unrelated functions aren't summed into a phantom duplicate. The base
-    // map covers module-scope reads outside any function.
+    // Scope each tally to a function and count each storage area separately.
+    // The base map covers module-scope reads outside any function.
     const storageReadCountStack: Array<Map<string, number>> = [new Map()];
     const enterFunctionScope = (node: EsTreeNode): void => {
       if (isInlineIterationCallback(node)) return;
@@ -70,8 +116,9 @@ export const jsCacheStorage = defineRule({
 
         const storageReadCounts = storageReadCountStack[storageReadCountStack.length - 1];
         const storageKey = String(node.arguments[0].value);
-        const readCount = (storageReadCounts.get(storageKey) ?? 0) + 1;
-        storageReadCounts.set(storageKey, readCount);
+        const tallyKey = `${getStorageAreaKey(receiver, context)}:${storageKey}`;
+        const readCount = (storageReadCounts.get(tallyKey) ?? 0) + 1;
+        storageReadCounts.set(tallyKey, readCount);
 
         if (readCount === DUPLICATE_STORAGE_READ_THRESHOLD) {
           const storageName = receiver.name;

@@ -273,7 +273,8 @@ export const hasSelectedTypeScriptRoleRenderer = (
       readTypedRuntimeEdge: readEmittedTargets(sourceDirectory, root),
       readEmittedSource: readSource,
     });
-    const closure = index && readSelectedTypedSourceClosure(index, [entry]);
+    if (!index) return false;
+    const closure = readSelectedTypedSourceClosure(index, [entry]);
     if (
       !closure?.reachable.has(filename) ||
       closure.opaqueIssuers.size ||

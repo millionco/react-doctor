@@ -453,6 +453,78 @@ describe("audit regressions", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
+  it.each(["1", "0x10", "1e-300", "1e309", "(1 as number)"])(
+    "does not flag the truthy numeric literal %s",
+    (guard) => {
+      const result = runRule(
+        jsxNumericAndLeakedRender,
+        `const View = () => <main>{${guard} && <Summary />}</main>;`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    },
+  );
+
+  it("reports the numeric guard after a truthy literal", () => {
+    const result = runRule(
+      jsxNumericAndLeakedRender,
+      `const View = ({ items }) => <main>{1 && items.length && <Summary />}</main>;`,
+    );
+    expect(result.diagnostics).toMatchObject([{ nodeType: "MemberExpression" }]);
+  });
+
+  it.each(["0", "1e-324", "(count - 1) + 1"])("still reports the numeric guard %s", (guard) => {
+    const result = runRule(
+      jsxNumericAndLeakedRender,
+      `const View = ({ count }) => <main>{${guard} && <Summary />}</main>;`,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("does not flag a sequence of truthy numeric literals", () => {
+    const result = runRule(
+      jsxNumericAndLeakedRender,
+      `const View = () => <main>{1 && 2 && <Summary />}</main>;`,
+    );
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("preserves the warning when an intervening expression can change the count", () => {
+    const result = runRule(
+      jsxNumericAndLeakedRender,
+      `const View = () => {
+        const rows = ["only"];
+        return <main>{1 && rows.length > 0 && rows.pop() && rows.length && <Summary />}</main>;
+      };`,
+    );
+    expect(result.diagnostics).toMatchObject([{ nodeType: "MemberExpression" }]);
+  });
+
+  it("preserves the warning when two property reads can return different counts", () => {
+    const result = runRule(
+      jsxNumericAndLeakedRender,
+      `const View = () => {
+        let reads = 0;
+        const rows = { get length() { return reads++ === 0 ? 1 : 0; } };
+        return <main>{1 && rows.length > 0 && rows.length && <Summary />}</main>;
+      };`,
+    );
+    expect(result.diagnostics).toMatchObject([{ nodeType: "MemberExpression" }]);
+  });
+
+  it.each(["count && 1", "1 && count", "1 && -0", "1 && +count"])(
+    "preserves the warning for the mixed guard %s",
+    (guard) => {
+      const result = runRule(
+        jsxNumericAndLeakedRender,
+        `const View = ({ count }) => <main>{${guard} && <Summary />}</main>;`,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    },
+  );
+
   it("flags a static computed length guard", () => {
     const result = runRule(
       jsxNumericAndLeakedRender,

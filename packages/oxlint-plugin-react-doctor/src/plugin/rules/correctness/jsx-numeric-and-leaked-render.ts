@@ -584,13 +584,28 @@ export const jsxNumericAndLeakedRender = defineRule({
       const renderOperand = operands[operands.length - 1];
       if (!renderOperand || !isRenderExpression(renderOperand)) return;
 
-      const leakingOperand = operands
-        .slice(0, -1)
-        .find((guardOperand) => isSyntacticallyNumeric(guardOperand, context));
-      if (!leakingOperand) return;
-      if (renderSideReadsMemberOfGuardPath(leakingOperand, renderOperand)) return;
-      const precedingOperands = operands.slice(0, operands.indexOf(leakingOperand));
-      if (guardedCountCannotBeZero(leakingOperand, precedingOperands, context)) return;
+      const guards = operands.slice(0, -1);
+      const firstNumericIndex = guards.findIndex((guard) => isSyntacticallyNumeric(guard, context));
+      const firstNumericGuard = guards[firstNumericIndex];
+      if (!firstNumericGuard) return;
+
+      let leakingOperand = firstNumericGuard;
+      if (numericLiteralValue(firstNumericGuard)) {
+        if (guards.every((guard) => Boolean(numericLiteralValue(guard)))) return;
+        // Keep the existing warning for mixed chains. An intervening expression
+        // can change the value checked by a preceding guard.
+        leakingOperand =
+          guards
+            .slice(firstNumericIndex + 1)
+            .find(
+              (guard) => !numericLiteralValue(guard) && isSyntacticallyNumeric(guard, context),
+            ) ?? firstNumericGuard;
+      } else if (
+        renderSideReadsMemberOfGuardPath(leakingOperand, renderOperand) ||
+        guardedCountCannotBeZero(leakingOperand, guards.slice(0, firstNumericIndex), context)
+      ) {
+        return;
+      }
 
       context.report({
         node: leakingOperand,

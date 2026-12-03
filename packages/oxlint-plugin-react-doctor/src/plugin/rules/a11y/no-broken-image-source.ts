@@ -25,11 +25,9 @@ export const noBrokenImageSource = defineRule({
       const sourceAttribute = hasJsxPropIgnoreCase(node.attributes, "src");
       if (!sourceAttribute) {
         if (hasJsxSpreadAttribute(node.attributes)) return;
-        const sourceSetAttributes = node.attributes.filter(
-          (attribute): attribute is EsTreeNodeOfType<"JSXAttribute"> =>
-            isNodeOfType(attribute, "JSXAttribute") &&
-            getJsxAttributeName(attribute.name)?.toLowerCase() === "srcset",
-        );
+        const sourceSetAttributes = node.attributes
+          .filter((attribute) => attribute.type === "JSXAttribute")
+          .filter((attribute) => getJsxAttributeName(attribute.name)?.toLowerCase() === "srcset");
         const sourceSetAttribute = sourceSetAttributes.at(-1);
         if (sourceSetAttribute) {
           const attributeName = getJsxAttributeName(sourceSetAttribute.name);

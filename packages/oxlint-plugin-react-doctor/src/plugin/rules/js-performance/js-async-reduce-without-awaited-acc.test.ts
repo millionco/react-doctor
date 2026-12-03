@@ -252,6 +252,164 @@ export const collect = (items: string[], read: (item: string) => Promise<number>
     expect(result.diagnostics).toHaveLength(expectedCount);
   });
 
+  it.each([
+    [
+      "two const aliases",
+      "reduce",
+      "const observed = previous; const pending = observed;",
+      "await pending",
+      0,
+    ],
+    [
+      "three const aliases",
+      "reduceRight",
+      "const observed = previous; const pending = observed; const task = pending;",
+      "await task",
+      0,
+    ],
+    [
+      "TypeScript casts",
+      "reduce",
+      "const observed = previous; const pending = (observed as Promise<number[]>);",
+      "await (pending as Promise<number[]>)",
+      0,
+    ],
+    [
+      "wrong value",
+      "reduce",
+      "const observed = previous; const pending = read(item);",
+      "await pending",
+      1,
+    ],
+    [
+      "mutable alias",
+      "reduce",
+      "const observed = previous; let pending = observed; pending = read(item);",
+      "await pending",
+      1,
+    ],
+    [
+      "property read",
+      "reduce",
+      "const observed = previous; const { pending } = observed;",
+      "await pending",
+      1,
+    ],
+    [
+      "conditionally awaited",
+      "reduce",
+      "const observed = previous; const pending = observed;",
+      "enabled ? await pending : []",
+      1,
+    ],
+    [
+      "work before await",
+      "reduce",
+      "const observed = previous; const pending = observed; pending.push(await read(item));",
+      "await pending",
+      1,
+    ],
+  ] as const)("handles %s in a leading alias chain", (_name, method, header, resolution, count) => {
+    const result = runRule(
+      jsAsyncReduceWithoutAwaitedAcc,
+      `
+      export const collect = (items: string[], read: (item: string) => Promise<number>, enabled: boolean) =>
+        items.${method}(async (previous, item) => {
+          ${header}
+          const settled = ${resolution};
+          settled.push(await read(item));
+          return settled;
+        }, Promise.resolve<number[]>([]));
+    `,
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(count);
+  });
+
+  it.each([
+    ["implicit accumulator read", "arguments[0].push(item);", 1],
+    ["implicit accumulator alias", "const task = arguments[0]; task.push(item);", 1],
+    [
+      "implicit accumulator captured by an arrow",
+      "const task = () => arguments[0]; task().push(item);",
+      1,
+    ],
+    ["computed argument index", "observe(arguments[index]);", 1],
+    ["whole arguments read", "observe(arguments);", 1],
+    ["later argument as receiver", "(arguments[1])();", 1],
+    ["later argument as optional receiver", "arguments[1]?.();", 1],
+    ["later argument as tag receiver", "arguments[1]`text`;", 1],
+    ["later argument deleted", "delete arguments[1];", 1],
+    ["direct eval", 'eval("pending");', 1],
+    ["nested direct eval", 'function inspect() { return eval("pending"); } inspect();', 1],
+    ["argument count", "observe(arguments.length);", 0],
+    ["later argument read", 'observe(arguments[1], arguments["2"]);', 0],
+    ["unrelated property name", "observe(item.arguments);", 0],
+    [
+      "nested function's own arguments",
+      "function inspect(value) { return arguments[0]; } observe(inspect(item));",
+      0,
+    ],
+    ["local arguments shadow", "{ const arguments = [item]; observe(arguments[0]); }", 0],
+  ] as const)("handles %s with a leading multi-hop alias", (_name, observation, count) => {
+    const result = runRule(
+      jsAsyncReduceWithoutAwaitedAcc,
+      `
+      const collect = (items, read) =>
+        items.reduce(async function (previous, item) {
+          const observed = previous;
+          const pending = observed;
+          const settled = await pending;
+          ${observation}
+          settled.push(await read(item));
+          return settled;
+        }, Promise.resolve([]));
+    `,
+      { filename: "script.js" },
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(count);
+  });
+
+  it("preserves a one-hop alias when the reducer's arguments are observed", () => {
+    const result = runRule(
+      jsAsyncReduceWithoutAwaitedAcc,
+      `
+      items.reduce(async function (previous, item) {
+        const observed = previous;
+        const settled = await observed;
+        observe(arguments[0]);
+        settled.push(await read(item));
+        return settled;
+      }, Promise.resolve([]));
+    `,
+      { filename: "script.js" },
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("allows an arrow reducer to reference its enclosing function's arguments", () => {
+    const result = runRule(
+      jsAsyncReduceWithoutAwaitedAcc,
+      `
+      function collect(items, read) {
+        return items.reduce(async (previous, item) => {
+          const observed = previous;
+          const pending = observed;
+          const settled = await pending;
+          observe(arguments[0]);
+          settled.push(await read(item));
+          return settled;
+        }, Promise.resolve([]));
+      }
+    `,
+      { filename: "script.js" },
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
   it("does NOT flag when accumulator is awaited even if the alias is reassigned", () => {
     const code = `
       items.reduce(async (acc, item) => {

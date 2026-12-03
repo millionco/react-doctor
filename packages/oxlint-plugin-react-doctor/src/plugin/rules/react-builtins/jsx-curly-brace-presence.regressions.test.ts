@@ -66,3 +66,41 @@ describe("react-builtins/jsx-curly-brace-presence comment boundaries", () => {
     },
   );
 });
+
+describe("empty JSX strings", () => {
+  it.each(['<Label>{""}</Label>', "<Label>{``}</Label>", '<div>{""}</div>', '<>{""}</>'])(
+    "keeps the explicit empty child in %s",
+    (code) => {
+      const result = runRule(jsxCurlyBracePresence, code, {
+        settings: {
+          "react-doctor": { jsxCurlyBracePresence: { children: "never" } },
+        },
+      });
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    '<Label>{"Saved"}</Label>',
+    "<Label>{`Saved`}</Label>",
+    '<Label title={""} />',
+    "<Label title={``} />",
+  ])("still reports brace omissions that preserve the value in %s", (code) => {
+    const result = runRule(jsxCurlyBracePresence, code, {
+      settings: { "react-doctor": { jsxCurlyBracePresence: "never" } },
+    });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each(["always", "ignore"] as const)("preserves children mode %s", (children) => {
+    const result = runRule(jsxCurlyBracePresence, '<Label title={""}>{""}</Label>', {
+      settings: {
+        "react-doctor": { jsxCurlyBracePresence: { children, props: "never" } },
+      },
+    });
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});

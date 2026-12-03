@@ -486,12 +486,18 @@ export const resolveScanResultToolchainFingerprint = (
   return fingerprints;
 };
 
-const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean => {
+const mayUseStandaloneViteProof = (input: ScanResultCacheKeyInput): boolean => {
   if (!input.options.lint) return false;
-  const overrides = Object.entries(input.userConfig?.rules ?? {}).filter(
-    ([ruleKey]) => canonicalizeUserRuleKey(ruleKey) === "react-doctor/no-array-index-as-key",
-  );
-  if (overrides.length > 0 && overrides.every(([, override]) => override === "off")) return false;
+  const overrides = Object.entries(input.userConfig?.rules ?? {});
+  const isRuleDisabled = (ruleId: string): boolean => {
+    const matching = overrides.filter(
+      ([ruleKey]) => canonicalizeUserRuleKey(ruleKey) === `react-doctor/${ruleId}`,
+    );
+    return matching.length > 0 && matching.every(([, override]) => override === "off");
+  };
+  const indexProofEnabled = !isRuleDisabled("no-array-index-as-key");
+  const timerProofEnabled = !isRuleDisabled("no-set-state-after-await-in-effect");
+  if (!indexProofEnabled && !timerProofEnabled) return false;
   try {
     const hasConfig = [
       "vite.config.js",
@@ -512,9 +518,12 @@ const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean
     if (!isRecord(manifest) || manifest.private !== true || !isRecord(manifest.scripts))
       return false;
     const build = manifest.scripts.build;
+    if (typeof build !== "string") return false;
+    // The timer proof accepts a bare Vite build. Keep this decision independent
+    // of whether its installed launcher appears or disappears during the scan.
     return (
-      typeof build === "string" &&
-      /^[ \t]*(?:tsc[ \t]*&&[ \t]*)?vite[ \t]+build[ \t]*$/u.test(build)
+      /^[ \t]*vite[ \t]+build[ \t]*$/u.test(build) ||
+      (indexProofEnabled && /^[ \t]*tsc[ \t]*&&[ \t]*vite[ \t]+build[ \t]*$/u.test(build))
     );
   } catch {
     return true;
@@ -558,7 +567,7 @@ export const buildScanResultCacheKey = async (
     (input.options.baseline && canHaveDelegatedIntervalEvidence(input.projectDirectory)) ||
     input.options.baselineReport ||
     input.options.jsxRuntimeConfigRoot ||
-    mayUseStandaloneViteIndexProof(input) ||
+    mayUseStandaloneViteProof(input) ||
     input.options.reactStateProviderScope ||
     mayUseProjectJsxRuntimeProof(input)
   )

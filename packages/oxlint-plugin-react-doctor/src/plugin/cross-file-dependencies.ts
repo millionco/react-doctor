@@ -1502,7 +1502,19 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
         }
       },
     ],
-    ["no-set-state-after-await-in-effect", collectEffectValueHelperDependencies],
+    [
+      "no-set-state-after-await-in-effect",
+      (input) => {
+        // This branch can read selected source and installed browser providers.
+        // The existing cache keeps other files and sidecar rules reusable.
+        if (
+          input.sourceText.includes("await") &&
+          (input.sourceText.includes("AbortController") || input.sourceText.includes("\\"))
+        )
+          return false;
+        return collectEffectValueHelperDependencies(input);
+      },
+    ],
     ["forwarded-set-state-in-effect", collectEffectValueHelperDependencies],
     ["no-derived-state", collectDerivedStateDependencies],
     ["no-derived-useState", (input) => collectFunctionExportDependencies(input, 0)],

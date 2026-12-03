@@ -169,11 +169,14 @@ afterEach(() => {
 });
 
 describe("scan result cache", () => {
-  it.each(["vite build", "tsc && vite build"])(
-    "bypasses only eligible standalone index-key lint replay for %s",
-    async (build) => {
-      const projectDirectory = setupReactProject(tempDirectory, "standalone-vite-index", {
-        files: { "vite.config.ts": "export default {};" },
+  it.each([
+    { build: "vite build", timerOnlyBypasses: true },
+    { build: "tsc && vite build", timerOnlyBypasses: false },
+  ])(
+    "bypasses eligible standalone Vite lint replay for $build",
+    async ({ build, timerOnlyBypasses }) => {
+      const projectDirectory = setupReactProject(tempDirectory, "standalone-vite-cache", {
+        files: { "vite.config.ts": "export default {};", ".gitignore": "node_modules/\n" },
       });
       const manifestFile = path.join(projectDirectory, "package.json");
       const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
@@ -182,20 +185,32 @@ describe("scan result cache", () => {
         JSON.stringify({ ...manifest, private: true, scripts: { build } }),
       );
       initGitRepo(projectDirectory, { commit: true });
-      expect(await cacheKey(projectDirectory, baseOptions({ lint: true }))).toBeNull();
       expect(await cacheKey(projectDirectory, baseOptions({ lint: false }))).not.toBeNull();
-      expect(
-        await cacheKey(
+
+      const lintKeyWithRules = (rules: NonNullable<ReactDoctorConfig["rules"]>) =>
+        cacheKey(
           projectDirectory,
           baseOptions({ lint: true }),
           VERSION,
           null,
           createScanResultCacheInvocationState(),
-          {
-            rules: { "react-doctor/no-array-index-as-key": "off" },
-          },
-        ),
-      ).not.toBeNull();
+          { rules },
+        );
+      const indexOff = { "react-doctor/no-array-index-as-key": "off" } as const;
+      const timerOff = { "react-doctor/no-set-state-after-await-in-effect": "off" } as const;
+      expect(await lintKeyWithRules({})).toBeNull();
+      expect(await lintKeyWithRules(timerOff)).toBeNull();
+      expect(await lintKeyWithRules({ ...indexOff, ...timerOff })).not.toBeNull();
+
+      const timerOnlyKey = await lintKeyWithRules(indexOff);
+      expect(timerOnlyKey === null).toBe(timerOnlyBypasses);
+
+      const launcher = path.join(projectDirectory, "node_modules", ".bin", "vite");
+      fs.mkdirSync(path.dirname(launcher), { recursive: true });
+      fs.writeFileSync(launcher, "");
+      expect(await lintKeyWithRules(indexOff)).toBe(timerOnlyKey);
+      fs.unlinkSync(launcher);
+      expect(await lintKeyWithRules(indexOff)).toBe(timerOnlyKey);
     },
   );
 

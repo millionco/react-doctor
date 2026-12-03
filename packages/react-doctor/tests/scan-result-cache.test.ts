@@ -2106,6 +2106,41 @@ export function useUpdates() {
       },
     );
 
+    it.each([
+      { work: "let result; result = (await record()) as string;", cacheable: false },
+      { work: "const result = await record();", cacheable: true },
+    ])("preserves whole-result replay eligibility for $work", async ({ work, cacheable }) => {
+      const projectDirectory = setupReactProject(tempDirectory, "loading-await-assignment", {
+        files: {
+          "src/App.tsx": `
+            import { useState } from "react";
+            export function App() {
+              const [busy, setBusy] = useState(false);
+              async function run() {
+                setBusy(true);
+                try { await prepare(); } finally { setBusy(false); }
+                ${work}
+                setBusy(false);
+                return result;
+              }
+              return <button disabled={busy} onClick={run} />;
+            }
+          `,
+        },
+      });
+      initGitRepo(projectDirectory, { commit: true });
+      const key = await cacheKey(projectDirectory, baseOptions({ lint: true }));
+      expect(key).not.toBeNull();
+      if (key === null) return;
+      const analyzedFiles = ["src/App.tsx"];
+      createScanResultCache(projectDirectory, true).store(key, {
+        ...basePayload(projectDirectory),
+        analyzedFiles,
+        jsxRuntimeConfigSnapshot: captureJsxRuntimeConfigSnapshot(projectDirectory, analyzedFiles),
+      });
+      expect(createScanResultCache(projectDirectory, true).lookup(key) !== null).toBe(cacheable);
+    });
+
     it("misses when the manifest content changed since the payload was stored", async () => {
       const projectDirectory = setupReactProject(tempDirectory, "manifest-drift", {
         files: { "src/App.tsx": "export const App = () => <div />;\n" },

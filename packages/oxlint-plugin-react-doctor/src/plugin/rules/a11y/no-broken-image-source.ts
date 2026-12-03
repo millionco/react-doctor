@@ -1,7 +1,9 @@
 import { defineRule } from "../../utils/define-rule.js";
+import { getJsxAttributeName } from "../../utils/get-jsx-attribute-name.js";
 import { getStringLiteralAttributeValue } from "../../utils/get-string-literal-attribute-value.js";
 import { hasJsxPropIgnoreCase } from "../../utils/has-jsx-prop-ignore-case.js";
 import { hasJsxSpreadAttribute } from "../../utils/has-jsx-spread-attribute.js";
+import { hasStaticSrcsetCandidate } from "../../utils/has-static-srcset-candidate.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
@@ -15,7 +17,7 @@ export const noBrokenImageSource = defineRule({
   severity: "warn",
   category: "Correctness",
   recommendation:
-    "Provide a real image URL or remove the image element until an asset is available.",
+    "Provide a real image URL in src or srcSet, or remove the image element until an asset is available.",
   create: (context: RuleContext) => ({
     JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
       if (!isNodeOfType(node.name, "JSXIdentifier") || node.name.name !== "img") return;
@@ -23,6 +25,23 @@ export const noBrokenImageSource = defineRule({
       const sourceAttribute = hasJsxPropIgnoreCase(node.attributes, "src");
       if (!sourceAttribute) {
         if (hasJsxSpreadAttribute(node.attributes)) return;
+        const sourceSetAttributes = node.attributes
+          .filter((attribute) => attribute.type === "JSXAttribute")
+          .filter((attribute) => getJsxAttributeName(attribute.name)?.toLowerCase() === "srcset");
+        const sourceSetAttribute = sourceSetAttributes.at(-1);
+        if (sourceSetAttribute) {
+          const attributeName = getJsxAttributeName(sourceSetAttribute.name);
+          const sourceSet = getStringLiteralAttributeValue(sourceSetAttribute);
+          if (
+            sourceSet &&
+            sourceSetAttributes.every(
+              (attribute) => getJsxAttributeName(attribute.name) === attributeName,
+            ) &&
+            hasStaticSrcsetCandidate(sourceSet)
+          ) {
+            return;
+          }
+        }
         context.report({
           node,
           message:

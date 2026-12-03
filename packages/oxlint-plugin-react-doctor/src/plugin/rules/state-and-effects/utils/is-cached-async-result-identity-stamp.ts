@@ -816,8 +816,6 @@ const isCachedAsyncResultIdentityStampProof = (
       !isNodeOfType(node, "ConditionalExpression") ||
       !isNodeOfType(node.test, "BinaryExpression") ||
       node.test.operator !== "===" ||
-      !isSelectedSymbolReference(node.test.left, tagState, context) ||
-      !isSelectedSymbolReference(node.test.right, requestKeySymbol, context) ||
       !isSelectedSymbolReference(node.consequent, payloadState, context) ||
       !isNullExpression(node.alternate) ||
       !isNodeOfType(node.parent, "VariableDeclarator") ||
@@ -825,8 +823,18 @@ const isCachedAsyncResultIdentityStampProof = (
       !isReadOnlyConstValue(context.scopes.symbolFor(node.parent.id))
     )
       return;
+    const { left, right } = node.test;
+    const tagOnLeft = isSelectedSymbolReference(left, tagState, context);
+    const tagRead = tagOnLeft ? left : right;
+    const requestRead = tagOnLeft ? right : left;
+    if (
+      (!tagOnLeft && !isSelectedSymbolReference(tagRead, tagState, context)) ||
+      !isSelectedSymbolReference(requestRead, requestKeySymbol, context)
+    ) {
+      return;
+    }
     masks.push(node);
-    permitReference(tagState, node.test.left);
+    permitReference(tagState, tagRead);
     permitReference(payloadState, node.consequent);
   });
   if (masks.length !== 1) return false;

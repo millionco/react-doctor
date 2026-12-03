@@ -24,6 +24,7 @@ import {
   mayUseMemoRefGetterProvider,
   mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
+  mayUseUndefinedIntrinsicRole,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
 } from "oxlint-plugin-react-doctor/core";
 import * as Effect from "effect/Effect";
@@ -48,6 +49,7 @@ import {
   toBrowserTreePath,
 } from "./runners/oxlint/read-delegated-interval-browser-entry.js";
 import type { SnapshotConfigContents } from "./services/git.js";
+import { materializeIntrinsicRoleSource } from "./materialize-intrinsic-role-source.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
@@ -157,6 +159,7 @@ export const materializeSourceTree = (input: {
     let selectedJsxCompilerConfigs: ReactStateProviderScope["selectedJsxCompilerConfigs"];
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
     const jsxConfigDirectories = new Set<string>();
+    const intrinsicRoleCandidatePaths = new Set<string>();
     const delegatedIntervalSourcePaths = new Set<string>();
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
@@ -174,6 +177,12 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      if (
+        relativePath.startsWith("src/") &&
+        relativePath.endsWith(".tsx") &&
+        mayUseUndefinedIntrinsicRole(content)
+      )
+        intrinsicRoleCandidatePaths.add(relativePath);
       if (
         path.dirname(relativePath) === "." &&
         relativePath.endsWith(".jsx") &&
@@ -621,6 +630,17 @@ export const materializeSourceTree = (input: {
         }
       }
     }
+    const selectedIntrinsicRoleRoot =
+      input.readSnapshotConfig && intrinsicRoleCandidatePaths.size > 0
+        ? yield* materializeIntrinsicRoleSource({
+            sourceDirectory,
+            temporaryDirectory: resolvedTempDirectory,
+            candidatePaths: intrinsicRoleCandidatePaths,
+            snapshotPaths: input.snapshotConfigPaths,
+            readSnapshotPaths: input.readSnapshotPaths,
+            readSnapshotConfig: input.readSnapshotConfig,
+          })
+        : null;
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,
@@ -633,11 +653,16 @@ export const materializeSourceTree = (input: {
         selectedJsxCompilerConfigs,
         externalStoreProviderSelection,
         hasUnprojectedFluentClassProviderConfig,
+        selectedIntrinsicRoleBuild: selectedIntrinsicRoleRoot
+          ? { sourceRoot: selectedIntrinsicRoleRoot, installedRoot: sourceDirectory }
+          : undefined,
       },
       cleanup: () => {
         forgetSelectedDelegatedIntervalInputs(resolvedTempDirectory);
         try {
           fs.rmSync(input.tempDirectory, { recursive: true, force: true });
+          if (selectedIntrinsicRoleRoot)
+            fs.rmSync(selectedIntrinsicRoleRoot, { recursive: true, force: true });
         } catch {
           // Best-effort cleanup; OS tempdir reapers eventually run.
         }

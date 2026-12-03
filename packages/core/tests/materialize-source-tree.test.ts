@@ -80,6 +80,54 @@ describe("materializeSourceTree", () => {
     expect(fs.existsSync(path.resolve(tempDirectory, "..", "escape.ts"))).toBe(false);
   });
 
+  it.each([true, false])(
+    "keeps the complete selected role renderer separate from lint inputs (regular setup: %s)",
+    async (hasRegularSetup) => {
+      const source = "export const Nav = () => <nav role={undefined} />;\n";
+      const setup = "export const selected = true;\n";
+      const blobs = new Map<string, string | null>([
+        [
+          "package.json",
+          '{"type":"commonjs","scripts":{"build":"tsc","start":"node src/main.js"}}',
+        ],
+        ["tsconfig.json", '{"compilerOptions":{"jsx":"react-jsx"}}'],
+        ["package-lock.json", '{"lockfileVersion":3}'],
+        ["src/main.tsx", 'import "./setup.js";\n'],
+        ["src/Nav.tsx", source],
+        ["src/setup.ts", hasRegularSetup ? setup : null],
+      ]);
+      const tree = await Effect.runPromise(
+        materializeSourceTree({
+          directory,
+          files: ["src/Nav.tsx"],
+          tempDirectory,
+          snapshotConfigPaths: [...blobs.keys()],
+          readContent: () => Effect.succeed(source),
+          readSnapshotConfig: (paths) =>
+            Effect.succeed({
+              configs: new Map([...blobs].filter(([filename]) => paths.has(filename))),
+            }),
+        }),
+      );
+      const selection = tree.reactStateProviderScope?.selectedIntrinsicRoleBuild;
+      try {
+        expect(tree.materializedFiles).toEqual(["src/Nav.tsx"]);
+        expect(fs.existsSync(path.join(tempDirectory, "src/setup.ts"))).toBe(false);
+        if (hasRegularSetup) {
+          expect(selection?.installedRoot).toBe(directory);
+          expect(fs.readFileSync(path.join(selection!.sourceRoot, "src/setup.ts"), "utf8")).toBe(
+            setup,
+          );
+        } else {
+          expect(selection).toBeUndefined();
+        }
+      } finally {
+        tree.cleanup();
+      }
+      if (selection) expect(fs.existsSync(selection.sourceRoot)).toBe(false);
+    },
+  );
+
   it("copies project-config files for each requested subdirectory", async () => {
     // The source and the snapshot need different parents. As siblings, a `..`
     // subdirectory resolves to the same path from both, so the escape assertion

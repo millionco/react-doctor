@@ -809,7 +809,8 @@ export const createScanResultCache = (
       // The worker used the provider verdict captured before lint.
       if (
         payload.reactStateProviderSnapshot?.some(
-          ({ fluentClassStock }) => fluentClassStock !== undefined,
+          ({ fluentClassStock, intrinsicRoleStockBuild }) =>
+            fluentClassStock !== undefined || intrinsicRoleStockBuild !== undefined,
         ) &&
         !isCurrentReactStateProviderSnapshot(payload.reactStateProviderSnapshot)
       )

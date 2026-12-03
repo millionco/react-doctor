@@ -1,7 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS } from "../constants/thresholds.js";
-import { recordContentProbe, recordExistenceProbe } from "./cross-file-probe-recorder.js";
+import {
+  recordContentProbe,
+  recordExistenceProbe,
+  recordRealpathProbe,
+} from "./cross-file-probe-recorder.js";
+import {
+  hasExpectedNpmLauncher,
+  hasStockNodeNpmCompilerEnvironment,
+} from "./has-stock-node-npm-compiler-environment.js";
+import { hasStockTypeScriptLaunchMembers } from "./has-stock-typescript-launch-members.js";
 import { parseTsconfigFile } from "./resolve-tsconfig-alias.js";
 
 const DIRECT_TSC_BUILD = /^tsc (?:-p|--project) tsconfig\.json$/;
@@ -37,13 +46,25 @@ const tsconfigIncludesFile = (config: Record<string, unknown>, relativeFile: str
   });
 };
 
-const packageDeclaresDirectTypeScriptEmit = (manifest: unknown): boolean => {
+const packageDeclaresDirectTypeScriptEmit = (
+  manifest: unknown,
+  requiresProductionRoleBuild: boolean,
+): boolean => {
   if (
     !isRecord(manifest) ||
     !isRecord(manifest.scripts) ||
-    Object.keys(manifest.scripts).length !== 1 ||
+    Object.keys(manifest.scripts).length !== (requiresProductionRoleBuild ? 2 : 1) ||
     typeof manifest.scripts.build !== "string" ||
-    !DIRECT_TSC_BUILD.test(manifest.scripts.build) ||
+    (requiresProductionRoleBuild
+      ? manifest.scripts.build !== "tsc" ||
+        manifest.scripts.start !== "node src/main.js" ||
+        manifest.type !== "commonjs" ||
+        manifest.browser !== undefined ||
+        manifest.module !== undefined ||
+        manifest.exports !== undefined ||
+        manifest.imports !== undefined ||
+        manifest["react-native"] !== undefined
+      : !DIRECT_TSC_BUILD.test(manifest.scripts.build)) ||
     manifest.overrides !== undefined ||
     manifest.resolutions !== undefined ||
     manifest.pnpm !== undefined ||
@@ -68,6 +89,7 @@ const packageDeclaresDirectTypeScriptEmit = (manifest: unknown): boolean => {
 
   const typescript = devDependencies.typescript ?? dependencies.typescript;
   if (typeof typescript !== "string") return false;
+  if (requiresProductionRoleBuild) return typescript === "5.9.3";
   const version = EXACT_TYPESCRIPT_VERSION.exec(typescript);
   if (!version) return false;
   const major = Number(version[1]);
@@ -90,7 +112,10 @@ const hasPnpmWorkspace = (directory: string): boolean => {
   return existsSync(workspace);
 };
 
-const hasCompetingAncestorBuild = (directory: string): boolean => {
+const hasCompetingAncestorBuild = (
+  directory: string,
+  requiresProductionRoleBuild = false,
+): boolean => {
   if (hasPnpmWorkspace(directory)) return true;
   let current = dirname(directory);
   for (let depth = 0; depth < CROSS_FILE_DIRECTORY_WALK_MAX_LEVELS; depth++) {
@@ -100,6 +125,7 @@ const hasCompetingAncestorBuild = (directory: string): boolean => {
       const scripts = isRecord(manifest.scripts) ? Object.values(manifest.scripts) : [];
       if (
         manifest.workspaces !== undefined ||
+        (requiresProductionRoleBuild && scripts.length !== 0) ||
         scripts.some(
           (command) => typeof command === "string" && /(?:^|[\s/\\])tsc(?:[.\s]|$)/.test(command),
         )
@@ -114,7 +140,10 @@ const hasCompetingAncestorBuild = (directory: string): boolean => {
   return true;
 };
 
-export const resolveDirectTypeScriptJsxRoot = (filename: string): string | null => {
+const resolveDirectTypeScriptJsxBuild = (
+  filename: string,
+  requiresProductionRoleBuild: boolean,
+): string | null => {
   if (!filename.endsWith(".tsx")) return null;
   const file = resolve(filename);
   let directory = dirname(file);
@@ -127,9 +156,16 @@ export const resolveDirectTypeScriptJsxRoot = (filename: string): string | null 
         directory = parent;
         continue;
       }
-      if (!packageDeclaresDirectTypeScriptEmit(manifest) || hasCompetingAncestorBuild(directory))
+      if (
+        !packageDeclaresDirectTypeScriptEmit(manifest, requiresProductionRoleBuild) ||
+        hasCompetingAncestorBuild(directory, requiresProductionRoleBuild)
+      )
         return null;
-      const config = parseTsconfigFile(join(directory, "tsconfig.json"), []);
+      const config = parseTsconfigFile(
+        join(directory, "tsconfig.json"),
+        [],
+        requiresProductionRoleBuild ? "jsonc" : "legacy",
+      );
       if (
         !config ||
         config.extends !== undefined ||
@@ -148,10 +184,56 @@ export const resolveDirectTypeScriptJsxRoot = (filename: string): string | null 
       )
         return null;
       const mode = options.jsx;
+      if (requiresProductionRoleBuild) {
+        return mode === "react-jsx" &&
+          options.target === "ES2022" &&
+          options.module === "NodeNext" &&
+          !options.noResolve &&
+          !options.allowJs &&
+          (options.verbatimModuleSyntax === undefined || options.verbatimModuleSyntax === false) &&
+          (options.moduleResolution === undefined || options.moduleResolution === "NodeNext") &&
+          ![
+            "jsxImportSource",
+            "baseUrl",
+            "paths",
+            "plugins",
+            "outFile",
+            "rootDirs",
+            "moduleSuffixes",
+            "customConditions",
+            "importHelpers",
+          ].some((key) => Object.hasOwn(options, key))
+          ? directory
+          : null;
+      }
       return mode === "react" || mode === "react-jsx" || mode === "react-jsxdev" ? directory : null;
     }
   } catch {
     return null;
   }
   return null;
+};
+
+export const resolveDirectTypeScriptJsxRoot = (filename: string): string | null =>
+  resolveDirectTypeScriptJsxBuild(filename, false);
+
+export const resolveDirectTypeScriptProductionRoleBuild = (filename: string): string | null =>
+  resolveDirectTypeScriptJsxBuild(filename, true);
+
+export const hasInstalledDirectTypeScriptRoleCompiler = (directory: string): boolean => {
+  const launcher = join(directory, "node_modules", ".bin", "tsc");
+  recordExistenceProbe(launcher);
+  recordRealpathProbe(launcher);
+  try {
+    return (
+      lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() === true &&
+      realpathSync.native(directory) === directory &&
+      !hasCompetingAncestorBuild(directory, true) &&
+      hasStockNodeNpmCompilerEnvironment(directory) &&
+      hasExpectedNpmLauncher(launcher, "../typescript/bin/tsc") &&
+      hasStockTypeScriptLaunchMembers(join(directory, "node_modules", "typescript"))
+    );
+  } catch {
+    return false;
+  }
 };

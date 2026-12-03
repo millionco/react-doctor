@@ -3,6 +3,7 @@ import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { getReactDoctorStringSetting } from "./get-react-doctor-setting.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
+import { hasUnsafeArrayIterationIntrinsics } from "./has-unsafe-array-iteration-intrinsics.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { isPathInside } from "./is-path-inside.js";
 import { readVerifiedStockViteBrowserProject } from "./read-verified-stock-vite-browser-project.js";
@@ -11,6 +12,7 @@ import type { RuleContext } from "./rule-context.js";
 export interface SplitGenerationReactImporterInput {
   readonly context: RuleContext;
   readonly owner: EsTreeNode;
+  readonly requiresClosedTupleIteration?: boolean;
   readonly hookCall: EsTreeNodeOfType<"CallExpression">;
   readonly importDeclaration: EsTreeNodeOfType<"ImportDeclaration">;
   readonly importSpecifier: EsTreeNodeOfType<"ImportSpecifier">;
@@ -22,10 +24,35 @@ export type SplitGenerationReactImporterProof = (
   input: SplitGenerationReactImporterInput,
 ) => boolean;
 
+const stockTupleRuntimeImports = new Set([
+  "react",
+  "react-dom",
+  "react-dom/client",
+  "react/jsx-runtime",
+]);
+
+const hasClosedSelectedTupleIteration = (
+  project: NonNullable<ReturnType<typeof readVerifiedStockViteBrowserProject>>,
+): boolean => {
+  for (const source of project.closure.externalRuntimeSources) {
+    if (!stockTupleRuntimeImports.has(source)) return false;
+  }
+  for (const file of project.closure.reachable) {
+    const module = project.index.modulesByFilePath.get(file);
+    if (!module) {
+      if (!file.endsWith(".css")) return false;
+      continue;
+    }
+    if (hasUnsafeArrayIterationIntrinsics(module.programNode, module.scopes)) return false;
+  }
+  return true;
+};
+
 export const createSplitGenerationReactImporterProof = (
   context: RuleContext,
 ): SplitGenerationReactImporterProof => {
-  let qualified: boolean | undefined;
+  let verifiedProject: ReturnType<typeof readVerifiedStockViteBrowserProject> | undefined;
+  let closedTupleIteration: boolean | undefined;
   return (input: SplitGenerationReactImporterInput): boolean => {
     const { hookCall, importDeclaration, importSpecifier, owner } = input;
     if (
@@ -69,15 +96,16 @@ export const createSplitGenerationReactImporterProof = (
     const projectRoot = path.resolve(root);
     const filename = path.resolve(projectRoot, context.filename);
     if (!isPathInside(filename, projectRoot)) return false;
-    if (qualified === undefined) {
-      qualified =
-        readVerifiedStockViteBrowserProject({
-          projectRoot,
-          filename,
-          program,
-          scopes: context.scopes,
-        }) !== null;
+    if (verifiedProject === undefined) {
+      verifiedProject = readVerifiedStockViteBrowserProject({
+        projectRoot,
+        filename,
+        program,
+        scopes: context.scopes,
+      });
     }
-    return qualified;
+    if (!verifiedProject) return false;
+    if (!input.requiresClosedTupleIteration) return true;
+    return (closedTupleIteration ??= hasClosedSelectedTupleIteration(verifiedProject));
   };
 };

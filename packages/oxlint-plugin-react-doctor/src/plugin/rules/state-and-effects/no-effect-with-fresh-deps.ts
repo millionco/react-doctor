@@ -37,7 +37,9 @@ const hasSingleDeclaration = (binding: SymbolDescriptor): boolean =>
 
 const getFixedConstructor = (callee: EsTreeNode, scopes: ScopeAnalysis): EsTreeNode | null => {
   const target = stripParenExpression(callee);
-  if (isNodeOfType(target, "FunctionExpression")) return target;
+  if (isNodeOfType(target, "FunctionExpression") || isNodeOfType(target, "ClassExpression")) {
+    return target;
+  }
   if (!isNodeOfType(target, "Identifier")) return null;
   const binding = scopes.symbolFor(target);
   if (!binding || !hasSingleDeclaration(binding) || binding.references.some(isBindingWrite)) {
@@ -52,9 +54,16 @@ const getFixedConstructor = (callee: EsTreeNode, scopes: ScopeAnalysis): EsTreeN
   ) {
     return null;
   }
-  if (binding.kind !== "function") return getDirectConstInitializer(binding);
+  if (binding.kind !== "function" && binding.kind !== "class") {
+    return getDirectConstInitializer(binding);
+  }
   const declaration = binding.declarationNode;
-  if (!isNodeOfType(declaration, "FunctionDeclaration")) return null;
+  if (
+    !isNodeOfType(declaration, "FunctionDeclaration") &&
+    !isNodeOfType(declaration, "ClassDeclaration")
+  ) {
+    return null;
+  }
   const parent = declaration.parent;
   const owner =
     isNodeOfType(parent, "ExportNamedDeclaration") ||
@@ -89,12 +98,38 @@ const getFixedConstructor = (callee: EsTreeNode, scopes: ScopeAnalysis): EsTreeN
   return declaration;
 };
 
+const getSimpleClassConstructor = (
+  definition: EsTreeNodeOfType<"ClassDeclaration" | "ClassExpression">,
+): EsTreeNode | null => {
+  if (
+    definition.superClass ||
+    definition.decorators?.length ||
+    ("declare" in definition && definition.declare) ||
+    ("abstract" in definition && definition.abstract) ||
+    definition.body.body.length !== 1
+  ) {
+    return null;
+  }
+  const member = definition.body.body[0];
+  return isNodeOfType(member, "MethodDefinition") &&
+    member.kind === "constructor" &&
+    !member.computed &&
+    !member.static &&
+    !member.decorators?.length
+    ? member.value
+    : null;
+};
+
 const returnsSharedObject = (
   expression: EsTreeNodeOfType<"NewExpression">,
   scopes: ScopeAnalysis,
 ): boolean => {
   const initializer = getFixedConstructor(expression.callee, scopes);
-  const constructor = initializer && stripParenExpression(initializer);
+  const definition = initializer && stripParenExpression(initializer);
+  const constructor =
+    isNodeOfType(definition, "ClassDeclaration") || isNodeOfType(definition, "ClassExpression")
+      ? getSimpleClassConstructor(definition)
+      : definition;
   if (
     (!isNodeOfType(constructor, "FunctionDeclaration") &&
       !isNodeOfType(constructor, "FunctionExpression")) ||

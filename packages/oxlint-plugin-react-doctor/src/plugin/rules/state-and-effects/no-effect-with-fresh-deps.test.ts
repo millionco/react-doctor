@@ -544,6 +544,105 @@ describe("no-effect-with-fresh-deps stable values", () => {
   });
 
   it.each([
+    [
+      "a module class",
+      "class Dependency { constructor() { return shared; } }",
+      "",
+      "new Dependency()",
+      0,
+    ],
+    [
+      "a local class",
+      "",
+      "class Dependency { constructor() { return shared; } }",
+      "new Dependency()",
+      0,
+    ],
+    [
+      "a class expression in a const binding",
+      "",
+      "const Dependency = class { constructor() { return shared; } };",
+      "new Dependency()",
+      0,
+    ],
+    ["an inline class expression", "", "", "new (class { constructor() { return shared; } })()", 0],
+    [
+      "a stored construction result",
+      "class Dependency { constructor() { return shared; } }",
+      "const dependency = new Dependency();",
+      "dependency",
+      0,
+    ],
+    [
+      "a returned fresh object",
+      "class Dependency { constructor() { return {}; } }",
+      "",
+      "new Dependency()",
+      1,
+    ],
+    [
+      "a returned render-local object",
+      "",
+      "const local = {}; class Dependency { constructor() { return local; } }",
+      "new Dependency()",
+      1,
+    ],
+    [
+      "a decorator that replaces the class",
+      "const replace = () => class {}; @replace class Dependency { constructor() { return shared; } }",
+      "",
+      "new Dependency()",
+      1,
+    ],
+    [
+      "an overwritten class binding",
+      "class Dependency { constructor() { return shared; } }",
+      "Dependency = class {};",
+      "new Dependency()",
+      1,
+    ],
+    [
+      "an overwritten result binding",
+      "class Dependency { constructor() { return shared; } }",
+      "let dependency = new Dependency(); if (active) dependency = {};",
+      "dependency",
+      1,
+    ],
+    [
+      "an inherited constructor",
+      "class Base {} class Dependency extends Base { constructor() { super(); return shared; } }",
+      "",
+      "new Dependency()",
+      1,
+    ],
+    [
+      "an extra class field",
+      "class Dependency { field = observe(); constructor() { return shared; } }",
+      "",
+      "new Dependency()",
+      1,
+    ],
+  ] as const)(
+    "checks a constructed dependency using %s",
+    (_label, module, local, dep, expected) => {
+      const result = runRule(
+        noEffectWithFreshDeps,
+        `
+        import { useEffect } from "react";
+        const shared = {};
+        ${module}
+        export function Panel({ active }) {
+          ${local}
+          useEffect(() => sync(), [${dep}]);
+        }
+      `,
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(expected);
+    },
+  );
+
+  it.each([
     ["primitive return", "return 1;", ""],
     ["implicit instance return", "", ""],
     ["fresh object return", "return {};", ""],

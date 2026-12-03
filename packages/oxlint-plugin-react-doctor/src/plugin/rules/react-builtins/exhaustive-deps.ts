@@ -703,6 +703,43 @@ const readBooleanProjection = (node: EsTreeNode, scopes: ScopeAnalysis): EsTreeN
     : null;
 };
 
+const getStringFormattingDependencyKey = (
+  callback: EsTreeNode,
+  dependency: EsTreeNode,
+  scopes: ScopeAnalysis,
+): string | undefined => {
+  if (
+    !isNodeOfType(callback, "ArrowFunctionExpression") ||
+    callback.async ||
+    callback.params.length !== 0 ||
+    !isNodeOfType(dependency, "ConditionalExpression")
+  ) {
+    return undefined;
+  }
+
+  const testedValue = readBooleanProjection(dependency, scopes);
+  const result = getSingleReturnExpression(callback);
+  if (
+    !isNodeOfType(testedValue, "Identifier") ||
+    !isNodeOfType(result, "CallExpression") ||
+    result.optional ||
+    result.arguments.length !== 1 ||
+    !isNodeOfType(result.callee, "Identifier") ||
+    result.callee.name !== "String"
+  ) {
+    return undefined;
+  }
+
+  const [argument] = result.arguments;
+  if (!isNodeOfType(argument, "Identifier")) return undefined;
+  const symbol = scopes.symbolFor(testedValue);
+  return symbol &&
+    scopes.symbolFor(argument) === symbol &&
+    isProvenUnmodifiedGlobalNamespaceReference(result.callee, "String", scopes, undefined, true)
+    ? symbol.name
+    : undefined;
+};
+
 const isCallableExpression = (node: EsTreeNode | null): boolean =>
   isNodeOfType(node, "ArrowFunctionExpression") || isNodeOfType(node, "FunctionExpression");
 
@@ -3782,6 +3819,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
         const seenDeclaredKeys = new Set<string>();
         let didReportRefCurrentDep = false;
         let didReportDuplicateDep = false;
+        let pendingComplexStringDependency: { node: EsTreeNode; key: string } | undefined;
         for (const element of depsArgument.elements) {
           if (!element || projectedMemoTest?.verifiedResult) continue;
           const elementNode = element as EsTreeNode;
@@ -3840,6 +3878,18 @@ If the missing value is recreated every render, move it inside the hook or stabi
 
           const key = staticMemberKey ?? computeDeclaredDepKey(elementNode);
           if (key === null || (hasComputedMember && staticMemberKey === null)) {
+            const formattingKey =
+              shouldUseCuratedBehavior &&
+              hookName === "useMemo" &&
+              depsArgument.elements.length === 1 &&
+              callbackToAnalyze === callbackExpression &&
+              isDirectNamedReactHookCall(node, "useMemo", context.scopes)
+                ? getStringFormattingDependencyKey(callbackExpression, stripped, context.scopes)
+                : undefined;
+            if (formattingKey !== undefined) {
+              pendingComplexStringDependency = { node: elementNode, key: formattingKey };
+              continue;
+            }
             report({ node: elementNode, message: buildComplexDepMessage(diagnosticHookName) });
             continue;
           }
@@ -4061,6 +4111,17 @@ If the missing value is recreated every render, move it inside the hook or stabi
           missingCaptureKeys.length === 1 &&
           soleMissingCapture !== undefined &&
           isCoveredDirectMemoCall(node, depsArgument, soleMissingCapture, context.scopes);
+        if (
+          pendingComplexStringDependency &&
+          (hasCoveredMemoCall ||
+            reportableMissingCaptureKeys.length !== 1 ||
+            reportableMissingCaptureKeys[0] !== pendingComplexStringDependency.key)
+        ) {
+          report({
+            node: pendingComplexStringDependency.node,
+            message: buildComplexDepMessage(diagnosticHookName),
+          });
+        }
         // Keep the existing missing-dependency gates for secondary reports.
         if (
           !hasCoveredMemoCall &&

@@ -20,6 +20,7 @@ import { getDirectConstInitializer } from "../../utils/get-direct-const-initiali
 import { getEffectCallback } from "../../utils/get-effect-callback.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
 import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { hasClosedNativeTimerWaitProject } from "../../utils/has-closed-native-timer-wait-project.js";
 import { getDeferredEffectCallbackCall } from "../../utils/get-deferred-effect-callback-call.js";
 import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
@@ -27,6 +28,7 @@ import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-na
 import { getSymbolMutationInspector } from "../../utils/get-symbol-mutation-inspector.js";
 import { resolveStaticLocalCallFunction } from "../../utils/get-order-independent-local-function.js";
 import { canNodeExecuteBefore } from "../../utils/has-static-property-write-before.js";
+import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { isEarlyExitStatement } from "../../utils/is-early-exit-statement.js";
 import { isAstDescendant } from "../../utils/is-ast-descendant.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
@@ -389,24 +391,66 @@ const collectEffectInvocationAnchors = (
   return invocationAnchors;
 };
 
+const resolvesOnlyToCleanupFunctions = (
+  rawExpression: EsTreeNode,
+  reference: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const expression = stripParenExpression(rawExpression);
+  if (isNodeOfType(expression, "ConditionalExpression")) {
+    return (
+      resolvesOnlyToCleanupFunctions(expression.consequent, reference, context) &&
+      resolvesOnlyToCleanupFunctions(expression.alternate, reference, context)
+    );
+  }
+  if (isNodeOfType(expression, "SequenceExpression")) {
+    const last = expression.expressions.at(-1);
+    return last !== undefined && resolvesOnlyToCleanupFunctions(last, reference, context);
+  }
+  const callbacks = resolveCleanupFunctions(expression, reference, context.scopes);
+  // Invoking a generator returns an iterator without executing the cleanup body.
+  return (
+    callbacks.length > 0 &&
+    callbacks.every((callback) => isFunctionLike(callback) && !callback.generator)
+  );
+};
+
+interface InvocationCleanup {
+  cleanupFunctions: EsTreeNode[];
+  hasCompleteCleanupValues: boolean;
+}
+
+const noInvocationCleanup: InvocationCleanup = {
+  cleanupFunctions: [],
+  hasCompleteCleanupValues: false,
+};
+
 const collectCleanupFunctionsAfterInvocations = (
   effectCallback: EsTreeNode,
   invokedFunction: EsTreeNode,
   context: RuleContext,
-): EsTreeNode[] => {
-  if (!isFunctionLike(effectCallback)) return [];
+): InvocationCleanup => {
+  if (!isFunctionLike(effectCallback)) return noInvocationCleanup;
   if (!isNodeOfType(effectCallback.body, "BlockStatement")) {
-    return resolveCleanupFunctions(effectCallback.body, effectCallback, context.scopes);
+    return {
+      cleanupFunctions: resolveCleanupFunctions(
+        effectCallback.body,
+        effectCallback,
+        context.scopes,
+      ),
+      hasCompleteCleanupValues: resolvesOnlyToCleanupFunctions(
+        effectCallback.body,
+        effectCallback,
+        context,
+      ),
+    };
   }
   const returnStatements = collectFunctionReturnStatements(effectCallback);
   const cleanupReturns = returnStatements.flatMap((returnStatement) => {
-    if (!returnStatement.argument) return [];
-    const cleanupFunctions = resolveCleanupFunctions(
-      returnStatement.argument as EsTreeNode,
-      returnStatement,
-      context.scopes,
-    );
-    return cleanupFunctions.length > 0 ? [{ cleanupFunctions, returnStatement }] : [];
+    const expression = returnStatement.argument;
+    if (!expression) return [];
+    const cleanupFunctions = resolveCleanupFunctions(expression, returnStatement, context.scopes);
+    return cleanupFunctions.length > 0 ? [{ cleanupFunctions, expression, returnStatement }] : [];
   });
   const invocationAnchors = collectEffectInvocationAnchors(
     effectCallback,
@@ -418,7 +462,9 @@ const collectCleanupFunctionsAfterInvocations = (
     const returnsAfterInvocation = returnStatements.filter((returnStatement) =>
       canNodeReachLaterNodeWithinFunction(anchor, returnStatement, effectCallback, context),
     );
-    if (!doNodesCoverEveryPathAfterNode(anchor, returnsAfterInvocation, context)) return [];
+    if (!doNodesCoverEveryPathAfterNode(anchor, returnsAfterInvocation, context)) {
+      return noInvocationCleanup;
+    }
     const reachableReturnStatements = new Set(returnsAfterInvocation);
     const cleanupReturnsAfterInvocation = cleanupReturns.filter(({ returnStatement }) =>
       reachableReturnStatements.has(returnStatement),
@@ -443,13 +489,19 @@ const collectCleanupFunctionsAfterInvocations = (
       },
     );
     if (!areNoCleanupReturnsExclusiveWithInvocations) {
-      return [];
+      return noInvocationCleanup;
     }
     for (const cleanupReturn of cleanupReturnsAfterInvocation) {
       reachableCleanupReturns.add(cleanupReturn);
     }
   }
-  return [...reachableCleanupReturns].flatMap(({ cleanupFunctions }) => cleanupFunctions);
+  const reachable = [...reachableCleanupReturns];
+  return {
+    cleanupFunctions: reachable.flatMap(({ cleanupFunctions }) => cleanupFunctions),
+    hasCompleteCleanupValues: reachable.every(({ expression, returnStatement }) =>
+      resolvesOnlyToCleanupFunctions(expression, returnStatement, context),
+    ),
+  };
 };
 
 const collectUnconditionalCleanupActions = (
@@ -1098,6 +1150,8 @@ interface OwnedCancellationUses {
 }
 
 interface AsyncCancellationAnalysis extends OwnedCancellationUses {
+  readonly hasCompleteCleanupValues?: boolean;
+  readonly hasNamedReactEffect?: boolean;
   readonly cleanupWrites: ReadonlyMap<string, boolean>;
   readonly transfers?: WhileTransferStates;
 }
@@ -1241,6 +1295,7 @@ const collectOrderedAsyncEvents = (
 interface AsyncAbortProtection {
   controllers: ReadonlySet<string>;
   guardedSetters: ReadonlySet<EsTreeNode>;
+  guardedWaitSetter?: EsTreeNode;
 }
 
 const getDirectActionCall = (
@@ -1622,6 +1677,7 @@ const analyzeAsyncEvents = (
       isNodeOfType(event, "CallExpression") &&
       isStateDispatcherCall(event, context) &&
       !abortProtection.guardedSetters.has(event) &&
+      event !== abortProtection.guardedWaitSetter &&
       states.some(
         (state) =>
           state.didSuspend &&
@@ -1712,6 +1768,53 @@ const whileTestRejectsCleanup = (
   );
 };
 
+const testChecksSuccessfulOwnedWait = (
+  test: EsTreeNode,
+  cancellation: AsyncCancellationAnalysis,
+): boolean => {
+  const condition = stripParenExpression(test);
+  return (
+    isNodeOfType(condition, "AwaitExpression") &&
+    cancellation.guardedWaitCalls.has(stripParenExpression(condition.argument))
+  );
+};
+
+const getOwnedWaitGuardedSetter = (
+  statement: EsTreeNodeOfType<"IfStatement">,
+  cancellation: AsyncCancellationAnalysis,
+  context: RuleContext,
+): EsTreeNode | undefined => {
+  if (
+    !cancellation.hasCompleteCleanupValues ||
+    cancellation.guardedWaitCalls.size === 0 ||
+    !testChecksSuccessfulOwnedWait(statement.test, cancellation)
+  ) {
+    return undefined;
+  }
+  // Protect this one call without extending freshness into joins, loops, or catches.
+  const setter = getDirectActionCall(getOnlyBlockStatement(statement.consequent));
+  const value = setter?.arguments[0];
+  if (setter?.arguments.length !== 1 || !value || !isLiteralAsyncPrimitive(value)) {
+    return undefined;
+  }
+  const { scopes } = context;
+  const dispatcher = resolveConstIdentifierAlias(setter.callee, scopes, true);
+  const declaration = dispatcher?.declarationNode;
+  if (
+    dispatcher?.kind !== "const" ||
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    !isNodeOfType(declaration.id, "ArrayPattern") ||
+    declaration.id.elements[1] !== dispatcher.bindingIdentifier ||
+    !declaration.init ||
+    !isDirectNamedReactHookCall(stripParenExpression(declaration.init), "useState", scopes) ||
+    !cancellation.hasNamedReactEffect ||
+    !hasClosedNativeTimerWaitProject(context)
+  ) {
+    return undefined;
+  }
+  return setter;
+};
+
 const testExitsOnCancelledWait = (
   test: EsTreeNode,
   cancellation: AsyncCancellationAnalysis,
@@ -1720,11 +1823,7 @@ const testExitsOnCancelledWait = (
   if (cancellation.guardedWaitCalls.size === 0) return false;
   const condition = stripParenExpression(test);
   if (isNodeOfType(condition, "UnaryExpression") && condition.operator === "!") {
-    const argument = stripParenExpression(condition.argument);
-    return (
-      isNodeOfType(argument, "AwaitExpression") &&
-      cancellation.guardedWaitCalls.has(stripParenExpression(argument.argument))
-    );
+    return testChecksSuccessfulOwnedWait(condition.argument, cancellation);
   }
   return (
     isNodeOfType(condition, "LogicalExpression") &&
@@ -1896,6 +1995,7 @@ const analyzeAsyncStatements = (
       const doesSequenceMismatchPreventProceed =
         !cancellation.transfers &&
         doesSequenceMismatchForceGuardValue(statement.test, false, sequenceSnapshots, context);
+      const guardedWaitSetter = getOwnedWaitGuardedSetter(statement, cancellation, context);
       const consequent = analyzeAsyncStatements(
         isNodeOfType(statement.consequent, "BlockStatement")
           ? (statement.consequent.body as EsTreeNode[])
@@ -1916,7 +2016,7 @@ const analyzeAsyncStatements = (
         })),
         context,
         cleanupWrites,
-        abortProtection,
+        guardedWaitSetter ? { ...abortProtection, guardedWaitSetter } : abortProtection,
         sequenceSnapshots,
         cancellation,
       );
@@ -2403,6 +2503,7 @@ const hasUnsafePostAwaitSetter = (
   asyncFunction: EsTreeNode,
   effectCallback: EsTreeNode,
   context: RuleContext,
+  hasNamedReactEffect: boolean,
 ): boolean => {
   if (!isFunctionLike(asyncFunction)) return false;
   const deferredCall = getDeferredEffectCallbackCall(asyncFunction, context.scopes);
@@ -2412,7 +2513,7 @@ const hasUnsafePostAwaitSetter = (
     ? asyncFunction.range[0]
     : findFirstSuspensionStart(asyncFunction);
   if (firstSuspensionStart === null) return false;
-  const cleanupFunctions = collectCleanupFunctionsAfterInvocations(
+  const { cleanupFunctions, hasCompleteCleanupValues } = collectCleanupFunctionsAfterInvocations(
     effectCallback,
     asyncFunction,
     context,
@@ -2499,6 +2600,8 @@ const hasUnsafePostAwaitSetter = (
         cleanupWrites,
         context,
       ),
+      hasCompleteCleanupValues,
+      hasNamedReactEffect,
       ...collectOwnedCancellationUses(
         effectCallback,
         abortProtectedControllers,
@@ -2533,10 +2636,11 @@ export const noSetStateAfterAwaitInEffect = defineRule({
       if (dependencyArray && hasOnlyStableIdentityDependencies({ dependencyArray, context })) {
         return;
       }
+      const hasNamedReactEffect = isDirectNamedReactHookCall(node, "useEffect", context.scopes);
       for (const asyncFunction of collectTransitivelyInvokedFunctions(callback, context)) {
         if (
           asyncFunction !== callback &&
-          hasUnsafePostAwaitSetter(asyncFunction, callback, context)
+          hasUnsafePostAwaitSetter(asyncFunction, callback, context, hasNamedReactEffect)
         ) {
           context.report({
             node,

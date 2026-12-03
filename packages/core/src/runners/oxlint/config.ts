@@ -49,6 +49,7 @@ export interface OxlintConfigOptions {
   serverAuthFunctionNames?: ReadonlyArray<string>;
   onlyExportComponents?: OnlyExportComponentsConfig;
   projectIndexModuleSources?: ReadonlyArray<string>;
+  nativeTimerWaitFullProject?: boolean;
   jsxRuntimeStockDirectories?: ReadonlyArray<string>;
   stockReactStateProviderFiles?: ReadonlyArray<string>;
   appendOnlyExternalStoreStockFiles?: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -173,6 +174,7 @@ export const createOxlintConfig = ({
   serverAuthFunctionNames,
   onlyExportComponents,
   projectIndexModuleSources,
+  nativeTimerWaitFullProject = false,
   jsxRuntimeStockDirectories,
   stockReactStateProviderFiles,
   appendOnlyExternalStoreStockFiles,
@@ -385,6 +387,10 @@ export const createOxlintConfig = ({
         hasReactCompiler: project.hasReactCompiler,
         hasReactNativeWorkspace: project.hasReactNativeWorkspace,
         rootDirectory: settingsRootDirectory,
+        ...(nativeTimerWaitFullProject &&
+        enabledReactDoctorRules["react-doctor/no-set-state-after-await-in-effect"] !== undefined
+          ? { nativeTimerWaitProjectScope: "full" }
+          : {}),
         ...(stockJsxRuntimeDirectories !== undefined &&
         enabledReactDoctorRules["react-doctor/no-array-index-as-key"] !== undefined
           ? { [JSX_RUNTIME_STOCK_DIRECTORIES_SETTING]: stockJsxRuntimeDirectories }

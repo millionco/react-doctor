@@ -328,77 +328,83 @@ export function useRegistry() {
     }
   });
 
-  it("projects compiler configuration from the selected Git revision and index", async () => {
-    const runGit = (...args: string[]): string =>
-      execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" });
-    const sourcePath = "packages/[app]/src/app.tsx";
-    const configPath = "packages/[app]/tsconfig.app.json";
-    const configFilename = path.join(directory, configPath);
-    const selectedConfig = '{"extends":"./missing-compiler-options.json"}\n';
-    runGit("init", "-q");
-    fs.mkdirSync(path.dirname(path.join(directory, sourcePath)), { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, sourcePath),
-      "export const App = () => <p>{rows.map(row => row)}</p>;\n",
-    );
-    fs.writeFileSync(configFilename, selectedConfig);
-    runGit("add", ".");
-    runGit(
-      "-c",
-      "user.name=Fixture Author",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-c",
-      "commit.gpgsign=false",
-      "-c",
-      "core.hooksPath=/dev/null",
-      "commit",
-      "-qm",
-      "base",
-    );
-    const ref = runGit("rev-parse", "HEAD").trim();
+  it.each([
+    ["a mapped list", "export const App = () => <p>{rows.map(row => row)}</p>;\n"],
+    [
+      "a native double-click control",
+      'export const App = ({ toggle }) => <button type="button" onDoubleClick={toggle}>Toggle</button>;\n',
+    ],
+  ])(
+    "projects compiler configuration from the selected Git revision and index for %s",
+    async (_, source) => {
+      const runGit = (...args: string[]): string =>
+        execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" });
+      const sourcePath = "packages/[app]/src/app.tsx";
+      const configPath = "packages/[app]/tsconfig.app.json";
+      const configFilename = path.join(directory, configPath);
+      const selectedConfig = '{"extends":"./missing-compiler-options.json"}\n';
+      runGit("init", "-q");
+      fs.mkdirSync(path.dirname(path.join(directory, sourcePath)), { recursive: true });
+      fs.writeFileSync(path.join(directory, sourcePath), source);
+      fs.writeFileSync(configFilename, selectedConfig);
+      runGit("add", ".");
+      runGit(
+        "-c",
+        "user.name=Fixture Author",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "-qm",
+        "base",
+      );
+      const ref = runGit("rev-parse", "HEAD").trim();
 
-    const snapshot = (name: string, selectedRef?: string) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const git = yield* Git;
-          return yield* materializeSourceTree({
-            directory,
-            files: [sourcePath],
-            tempDirectory: path.join(tempDirectory, name),
-            readContent: (filename) =>
-              selectedRef
-                ? git.showRefContent({ directory, ref: selectedRef, relativePath: filename })
-                : git.showStagedContent(directory, filename),
-            readSnapshotConfig: (paths) =>
-              git.snapshotConfigContents({ directory, paths, ref: selectedRef }),
-          });
-        }).pipe(Effect.provide(Git.layerNode)),
+      const snapshot = (name: string, selectedRef?: string) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const git = yield* Git;
+            return yield* materializeSourceTree({
+              directory,
+              files: [sourcePath],
+              tempDirectory: path.join(tempDirectory, name),
+              readContent: (filename) =>
+                selectedRef
+                  ? git.showRefContent({ directory, ref: selectedRef, relativePath: filename })
+                  : git.showStagedContent(directory, filename),
+              readSnapshotConfig: (paths) =>
+                git.snapshotConfigContents({ directory, paths, ref: selectedRef }),
+            });
+          }).pipe(Effect.provide(Git.layerNode)),
+        );
+
+      fs.writeFileSync(configFilename, "{}\n");
+      const changedWorkingTree = await snapshot("unchanged-index");
+      expect(fs.readFileSync(path.join(changedWorkingTree.tempDirectory, configPath), "utf8")).toBe(
+        selectedConfig,
       );
 
-    fs.writeFileSync(configFilename, "{}\n");
-    const changedWorkingTree = await snapshot("unchanged-index");
-    expect(fs.readFileSync(path.join(changedWorkingTree.tempDirectory, configPath), "utf8")).toBe(
-      selectedConfig,
-    );
+      runGit("rm", "--cached", "--", configPath);
+      const stagedDeletion = await snapshot("deleted-in-index");
+      expect(fs.existsSync(path.join(stagedDeletion.tempDirectory, configPath))).toBe(false);
 
-    runGit("rm", "--cached", "--", configPath);
-    const stagedDeletion = await snapshot("deleted-in-index");
-    expect(fs.existsSync(path.join(stagedDeletion.tempDirectory, configPath))).toBe(false);
+      const baseline = await snapshot("baseline", ref);
+      expect(fs.readFileSync(path.join(baseline.tempDirectory, configPath), "utf8")).toBe(
+        selectedConfig,
+      );
 
-    const baseline = await snapshot("baseline", ref);
-    expect(fs.readFileSync(path.join(baseline.tempDirectory, configPath), "utf8")).toBe(
-      selectedConfig,
-    );
-
-    fs.writeFileSync(configFilename, selectedConfig);
-    runGit("add", "--", configPath);
-    fs.rmSync(configFilename);
-    const restoredIndex = await snapshot("restored-in-index");
-    expect(fs.readFileSync(path.join(restoredIndex.tempDirectory, configPath), "utf8")).toBe(
-      selectedConfig,
-    );
-  });
+      fs.writeFileSync(configFilename, selectedConfig);
+      runGit("add", "--", configPath);
+      fs.rmSync(configFilename);
+      const restoredIndex = await snapshot("restored-in-index");
+      expect(fs.readFileSync(path.join(restoredIndex.tempDirectory, configPath), "utf8")).toBe(
+        selectedConfig,
+      );
+    },
+  );
 
   it.each([
     ["an unreadable entry", new Map([["tsconfig.json", null]])],

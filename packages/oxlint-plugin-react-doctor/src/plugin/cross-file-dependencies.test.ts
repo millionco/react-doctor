@@ -1775,6 +1775,27 @@ it("tracks the deferred memo supplier, manifest and alternative module paths", (
 
 describe("native event writer host dependencies", () => {
   it.each(["no-derived-state", "no-derived-state-effect"])(
+    "records compiler configuration for a double-click handler in %s",
+    (ruleId) => {
+      const component = writeFixtureFile(
+        "src/Panel.tsx",
+        `import { useState } from "react";
+export const Panel = ({ toggle }) => <button type="button" onDoubleClick={toggle}>Toggle</button>;`,
+      );
+      const config = fixturePath("tsconfig.json");
+
+      expect(collectFor(component, [ruleId])?.existencePaths.has(config)).toBe(true);
+      expect(collectFor(component, [ruleId])?.existencePaths.has(config)).toBe(true);
+
+      writeFixtureFile("tsconfig.json", '{"compilerOptions":{"jsx":"react-jsx"}}');
+      resetTsconfigAliasCaches();
+      const configured = collectFor(component, [ruleId]);
+      expect(configured?.contentPaths.has(config)).toBe(true);
+      expect(configured?.existencePaths.has(fixturePath("src/node_modules/react"))).toBe(true);
+    },
+  );
+
+  it.each(["no-derived-state", "no-derived-state-effect"])(
     "records the provider and transitive declaration-only imports for %s",
     (ruleId) => {
       writeFixtureFile("src/shape.ts", 'import { Props } from "./props"; export { Props };');

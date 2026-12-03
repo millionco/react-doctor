@@ -1,5 +1,8 @@
+import { getStockReactStateJsxDialect } from "../../../utils/react-state-provider-snapshot.js";
+import { isConstructivelyStringExpression } from "../../correctness/utils/is-constructively-string-expression.js";
 import { readNativeEventWriterHost } from "./is-native-event-writer-host.js";
 import { getRuntimeSymbolReferences } from "../../../utils/get-runtime-symbol-references.js";
+import { getStaticPropertyName } from "../../../utils/get-static-property-name.js";
 import type { Reference, Variable } from "eslint-scope";
 import type { SymbolDescriptor } from "../../../semantic/scope-analysis.js";
 import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
@@ -33,6 +36,7 @@ import { getJsxAttributeName } from "../../../utils/get-jsx-attribute-name.js";
 import { isAstDescendant } from "../../../utils/is-ast-descendant.js";
 import { isFunctionLike } from "../../../utils/is-function-like.js";
 import { collectFunctionReturnStatements } from "../../../utils/collect-function-return-statements.js";
+import { someAst } from "../../../utils/some-ast.js";
 import { walkOwnFunctionScope } from "../../../utils/walk-own-function-scope.js";
 import { walkAst } from "../../../utils/walk-ast.js";
 import { isNodeReachableWithinFunction } from "../../../utils/is-node-reachable-within-function.js";
@@ -585,6 +589,97 @@ const hasCompatibleNativeHostGuards = (
   return current === componentFunction;
 };
 
+const DOUBLE_CLICK_NEUTRAL_ANCESTORS = new Set([
+  "article",
+  "div",
+  "footer",
+  "header",
+  "main",
+  "nav",
+  "section",
+]);
+
+const DOUBLE_CLICK_NATIVE_EVENT_ACCESS_NAMES = new Set([
+  "addEventListener",
+  "document",
+  "ondblclick",
+  "ownerDocument",
+]);
+
+const hasIndependentDoubleClickHost = (component: EsTreeNode, context: RuleContext): boolean => {
+  const identifier = getFunctionBindingIdentifier(component);
+  const symbol = identifier && context.scopes.symbolFor(identifier);
+  const program = findProgramRoot(component);
+  if (
+    !symbol ||
+    symbol.scope.kind !== "module" ||
+    !program ||
+    !hasCompleteSymbolReferences(symbol, program, context.scopes) ||
+    getRuntimeSymbolReferences(symbol).length > 0
+  ) {
+    return false;
+  }
+  return !someAst(program, (node) => {
+    if (isNodeOfType(node, "ImportDeclaration")) {
+      return node.source.value !== "react" && node.importKind !== "type";
+    }
+    if (
+      isNodeOfType(node, "ExportAllDeclaration") ||
+      isNodeOfType(node, "ExportNamedDeclaration")
+    ) {
+      return Boolean(node.source && node.exportKind !== "type");
+    }
+    if (isNodeOfType(node, "Identifier"))
+      return DOUBLE_CLICK_NATIVE_EVENT_ACCESS_NAMES.has(node.name);
+    if (isNodeOfType(node, "MemberExpression")) {
+      return DOUBLE_CLICK_NATIVE_EVENT_ACCESS_NAMES.has(getStaticPropertyName(node) ?? "");
+    }
+    return false;
+  });
+};
+
+const hasSingleDoubleClickChild = (node: EsTreeNodeOfType<"JSXElement" | "JSXFragment">): boolean =>
+  node.children.filter((child) => !isNodeOfType(child, "JSXText") || child.value.trim()).length ===
+  1;
+
+const isDirectDoubleClickHostPath = (
+  node: EsTreeNodeOfType<"JSXElement">,
+  witness: EsTreeNode,
+): boolean => {
+  const opening = node.openingElement;
+  const tag = resolveJsxElementType(opening);
+  const isButton = witness.parent === opening;
+  if (
+    opening.attributes.some((attribute) => {
+      if (attribute === witness) return false;
+      if (!isNodeOfType(attribute, "JSXAttribute")) return true;
+      const name = getJsxAttributeName(attribute.name);
+      if (isButton && name === "type") {
+        return !isNodeOfType(attribute.value, "Literal") || attribute.value.value !== "button";
+      }
+      return name !== "aria-label" && name !== "aria-expanded" && name !== "title";
+    })
+  )
+    return false;
+
+  if (!isButton) {
+    return DOUBLE_CLICK_NEUTRAL_ANCESTORS.has(tag) && hasSingleDoubleClickChild(node);
+  }
+  return (
+    tag === "button" &&
+    opening.attributes.filter(
+      (attribute) =>
+        isNodeOfType(attribute, "JSXAttribute") && getJsxAttributeName(attribute.name) === "type",
+    ).length === 1 &&
+    node.children.every(
+      (child) =>
+        isNodeOfType(child, "JSXText") ||
+        (isNodeOfType(child, "JSXExpressionContainer") &&
+          isConstructivelyStringExpression(child.expression)),
+    )
+  );
+};
+
 const isNativeEventWitnessAttribute = (
   attribute: EsTreeNode,
   componentFunction: EsTreeNode,
@@ -626,10 +721,24 @@ const isNativeEventWitnessAttribute = (
   ) {
     return false;
   }
+  const isDoubleClick = eventName === "onDoubleClick";
+  if (
+    isDoubleClick &&
+    (!hasIndependentDoubleClickHost(componentFunction, context) ||
+      getStockReactStateJsxDialect(context) !== "automatic")
+  ) {
+    return false;
+  }
   let current: EsTreeNode | null | undefined = openingElement.parent;
   let usesExtendedHost = false;
   let hasInteractionOverride = false;
   while (current && current !== componentFunction) {
+    if (
+      isDoubleClick &&
+      isNodeOfType(current, "JSXFragment") &&
+      !hasSingleDoubleClickChild(current)
+    )
+      return false;
     if (isNodeOfType(current, "JSXElement")) {
       const host = readNativeEventWriterHost(
         current.openingElement,
@@ -637,7 +746,11 @@ const isNativeEventWitnessAttribute = (
         componentFunction,
         context,
       );
-      if (!host) return false;
+      if (
+        !host ||
+        (isDoubleClick && (host !== "native" || !isDirectDoubleClickHostPath(current, attribute)))
+      )
+        return false;
       usesExtendedHost ||= host === "extended";
       hasInteractionOverride ||= current.openingElement.attributes.some((attribute) => {
         if (!isNodeOfType(attribute, "JSXAttribute")) return false;

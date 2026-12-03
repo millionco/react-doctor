@@ -1,7 +1,11 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import rendererFixtures from "./no-derived-state-native-renderer-fixtures.json";
 import { describe, expect, it } from "vite-plus/test";
 import { runRule } from "../../../test-utils/run-rule.js";
 import { wrapWithSemanticContext } from "../../utils/wrap-with-semantic-context.js";
+import { REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING } from "../../utils/react-state-provider-snapshot.js";
 import { noDerivedState } from "./no-derived-state.js";
 import { noDerivedStateEffect } from "./no-derived-state-effect.js";
 
@@ -10,6 +14,138 @@ interface NativeEventWriterCase {
   reportsPropReseed: boolean;
   code: string;
 }
+
+const doubleClickWriter = (
+  host: string,
+): string => `import { useEffect, useRef, useState } from "react";
+export const Sidebar = ({ selected }) => {
+  const [expanded, setExpanded] = useState(selected);
+  const writeExpanded = (next) => setExpanded(next);
+  const latest = useRef({ writeExpanded });
+  latest.current = { writeExpanded };
+  const toggle = (event) => { event.preventDefault(); writeExpanded(!expanded); };
+  useEffect(() => { setExpanded(selected); }, [selected]);
+  return ${host};
+};`;
+
+const doubleClickButton = '<button type="button" onDoubleClick={toggle}>Toggle</button>';
+
+interface DoubleClickEventWriterCase extends NativeEventWriterCase {
+  compilerConfiguration?: { compilerOptions: { jsx: string; jsxFactory: string } };
+  needsUnverifiedRuntime?: boolean;
+}
+
+const doubleClickEventWriterCases: DoubleClickEventWriterCase[] = [
+  {
+    name: "preserves an independently edited native double-click button",
+    reportsPropReseed: false,
+    code: doubleClickWriter(doubleClickButton),
+  },
+  {
+    name: "preserves a double-click button wrapped in a closed native section",
+    reportsPropReseed: false,
+    code: doubleClickWriter(`<section>${doubleClickButton}</section>`),
+  },
+  {
+    name: "preserves a double-click button as the only child of a fragment",
+    reportsPropReseed: false,
+    code: doubleClickWriter(`<>${doubleClickButton}</>`),
+  },
+  {
+    name: "reports a double-click writer behind a capture callback",
+    reportsPropReseed: true,
+    code: doubleClickWriter(`<section onDoubleClickCapture={stop}>${doubleClickButton}</section>`),
+  },
+  {
+    name: "reports a double-click writer in a closed dialog",
+    reportsPropReseed: true,
+    code: doubleClickWriter(`<dialog>${doubleClickButton}</dialog>`),
+  },
+  {
+    name: "reports a double-click writer behind an unknown sibling",
+    reportsPropReseed: true,
+    code: doubleClickWriter(`<section><Overlay />${doubleClickButton}</section>`),
+  },
+  {
+    name: "reports a double-click writer behind a fragment sibling overlay",
+    reportsPropReseed: true,
+    code: doubleClickWriter(
+      `<>${doubleClickButton}<div style={{ position: "fixed", inset: 0 }} /></>`,
+    ),
+  },
+  {
+    name: "reports a double-click writer whose local caller intercepts the gesture",
+    reportsPropReseed: true,
+    code: `${doubleClickWriter(doubleClickButton).replace("export const Sidebar", "const Sidebar")}
+export const Page = ({ selected }) => (
+  <section onDoubleClickCapture={(event) => event.stopPropagation()}><Sidebar selected={selected} /></section>
+);`,
+  },
+  {
+    name: "reports a double-click writer intercepted by a document listener",
+    reportsPropReseed: true,
+    code: doubleClickWriter(doubleClickButton).replace(
+      "  return ",
+      `  useEffect(() => {
+    const intercept = (event) => event.stopPropagation();
+    document.addEventListener("dblclick", intercept, true);
+    return () => document.removeEventListener("dblclick", intercept, true);
+  }, []);
+  return `,
+    ),
+  },
+  {
+    name: "reports a double-click writer with another runtime module in the host file",
+    reportsPropReseed: true,
+    code: `import "./listeners";\n${doubleClickWriter(doubleClickButton)}`,
+  },
+  {
+    name: "reports a double-click writer on a default submit button",
+    reportsPropReseed: true,
+    code: doubleClickWriter("<button onDoubleClick={toggle}>Toggle</button>"),
+  },
+  {
+    name: "reports a double-click writer with a configured JSX factory",
+    reportsPropReseed: true,
+    code: doubleClickWriter(doubleClickButton),
+    compilerConfiguration: { compilerOptions: { jsx: "react", jsxFactory: "renderAlternateTag" } },
+    needsUnverifiedRuntime: true,
+  },
+  {
+    name: "reports a double-click writer when no stock JSX runtime is verified",
+    reportsPropReseed: true,
+    code: doubleClickWriter(doubleClickButton),
+    needsUnverifiedRuntime: true,
+  },
+];
+
+describe.each([
+  { name: "state", rule: noDerivedState },
+  { name: "wrapped state", rule: wrapWithSemanticContext(noDerivedState) },
+  { name: "effect", rule: noDerivedStateEffect },
+  { name: "wrapped effect", rule: wrapWithSemanticContext(noDerivedStateEffect) },
+])("native double-click state writers ($name)", ({ rule }) => {
+  it.each(doubleClickEventWriterCases)("$name", (testCase) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "native-double-click-writer-"));
+    const filename = path.join(directory, "sidebar.tsx");
+    try {
+      fs.writeFileSync(filename, testCase.code);
+      if (testCase.compilerConfiguration)
+        fs.writeFileSync(
+          path.join(directory, "tsconfig.json"),
+          JSON.stringify(testCase.compilerConfiguration),
+        );
+      const settings = testCase.needsUnverifiedRuntime
+        ? undefined
+        : { "react-doctor": { [REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING]: [filename] } };
+      const result = runRule(rule, testCase.code, { forceJsx: true, filename, settings });
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(testCase.reportsPropReseed ? 1 : 0);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 const nativeEventWriterCases: NativeEventWriterCase[] = [
   {

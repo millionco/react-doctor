@@ -18,7 +18,6 @@ import { collectDisabledTerminalGuardDependencies } from "./rules/react-builtins
 import {
   hasConfiguredReactImportOverride,
   mayUseClosedFluentClassCleanup,
-  mayUseClosedLocalWatchCleanup,
   mayUseClosedSetCleanup,
   mayUseReturnedMemoListenerCleanup,
 } from "./utils/has-configured-react-import-override.js";
@@ -132,6 +131,7 @@ import {
 import { attachParentReferences } from "./utils/attach-parent-references.js";
 import {
   hasConfiguredJsxRuntime,
+  mayHaveNativeDoubleClickHandler,
   mayNeedJsxRuntimeConfiguration,
 } from "./utils/has-configured-jsx-runtime.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
@@ -499,6 +499,12 @@ const collectDerivedStateEffectDependencies: CrossFileDependencyCollector = (inp
   collectEffectStateHistoryDependencies(input);
   collectEffectInputProviderDependencies(input);
   collectNativeEventWriterHostDependencies(input.getProgram(), input.absoluteFilePath);
+  if (
+    mayHaveNativeDoubleClickHandler(input.sourceText) &&
+    hasNamedReactStateImport(input.staticImports)
+  ) {
+    resolveStockReactJsxDialect(input.absoluteFilePath);
+  }
 };
 
 const collectDerivedStateDependencies: CrossFileDependencyCollector = (input) => {

@@ -5,9 +5,13 @@ import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { BindingInfo } from "../../utils/find-variable-initializer.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
-import { TRANSPARENT_EXPRESSION_WRAPPER_TYPES } from "../../utils/strip-paren-expression.js";
+import {
+  stripParenExpression,
+  TRANSPARENT_EXPRESSION_WRAPPER_TYPES,
+} from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 
 // `is*` / `has*` / `can*` / `should*` / `will*` followed by an uppercase
@@ -215,6 +219,160 @@ const isExistenceGuardOverUsedReference = (
   return false;
 };
 
+const isDirectBooleanInput = (
+  test: EsTreeNode,
+  owner: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (!isFunctionLike(owner) || owner.params.length !== 1) return false;
+  const exportedBy = owner.parent;
+  if (
+    (!isNodeOfType(exportedBy, "ExportNamedDeclaration") &&
+      !isNodeOfType(exportedBy, "ExportDefaultDeclaration")) ||
+    exportedBy.declaration !== owner
+  ) {
+    return false;
+  }
+  const parameter = owner.params[0];
+  const input = stripParenExpression(
+    isNodeOfType(test, "UnaryExpression") && test.operator === "!" ? test.argument : test,
+  );
+  if (!isNodeOfType(input, "Identifier")) return false;
+  const symbol = context.scopes.symbolFor(input);
+  if (symbol?.kind !== "parameter" || symbol.references.some(({ flag }) => flag !== "read")) {
+    return false;
+  }
+  if (isNodeOfType(parameter, "Identifier") && parameter === symbol.bindingIdentifier) {
+    const type = parameter.typeAnnotation?.typeAnnotation;
+    return !type || isNodeOfType(type, "TSBooleanKeyword");
+  }
+  if (!isNodeOfType(parameter, "ObjectPattern") || parameter.properties.length !== 1) return false;
+  const property = parameter.properties[0];
+  if (
+    !isNodeOfType(property, "Property") ||
+    property.value !== symbol.bindingIdentifier ||
+    property.computed ||
+    !isNodeOfType(property.key, "Identifier")
+  ) {
+    return false;
+  }
+  const type = parameter.typeAnnotation?.typeAnnotation;
+  if (!type) return true;
+  const name = property.key.name;
+  return (
+    isNodeOfType(type, "TSTypeLiteral") &&
+    type.members.length === 1 &&
+    type.members.some(
+      (member) =>
+        isNodeOfType(member, "TSPropertySignature") &&
+        !member.computed &&
+        isNodeOfType(member.key, "Identifier") &&
+        member.key.name === name &&
+        isNodeOfType(member.typeAnnotation?.typeAnnotation, "TSBooleanKeyword"),
+    )
+  );
+};
+
+// Prove the optional value along an exact entry sequence. A prior early return
+// or a condition on the read itself could otherwise exclude the clearing path.
+const hasOptionalLocalAliasSource = (
+  guard: EsTreeNodeOfType<"Identifier">,
+  context: RuleContext,
+): boolean => {
+  const test = guard.parent;
+  const guardStatement = isNodeOfType(test, "ConditionalExpression") ? test.parent : test;
+  if (
+    !(
+      (isNodeOfType(test, "IfStatement") && test.test === guard) ||
+      (isNodeOfType(test, "ConditionalExpression") &&
+        test.test === guard &&
+        isNodeOfType(guardStatement, "ReturnStatement") &&
+        guardStatement.argument === test)
+    ) ||
+    !guardStatement
+  ) {
+    return false;
+  }
+  const body = guardStatement.parent;
+  if (!isNodeOfType(body, "BlockStatement") || !isFunctionLike(body.parent)) return false;
+  const guardIndex = body.body.findIndex((statement) => statement === guardStatement);
+  if (guardIndex < 3) return false;
+
+  let read = guard;
+  for (let index = guardIndex - 1; index >= 2; index--) {
+    const statement = body.body[index];
+    if (
+      !isNodeOfType(statement, "VariableDeclaration") ||
+      statement.kind !== "const" ||
+      statement.declarations.length !== 1
+    ) {
+      return false;
+    }
+    const alias = statement.declarations[0];
+    if (
+      !alias ||
+      alias.id !== context.scopes.symbolFor(read)?.bindingIdentifier ||
+      !isNodeOfType(alias.init, "Identifier")
+    ) {
+      return false;
+    }
+    read = alias.init;
+  }
+
+  const sourceStatement = body.body[0];
+  if (
+    !isNodeOfType(sourceStatement, "VariableDeclaration") ||
+    sourceStatement.kind !== "let" ||
+    sourceStatement.declarations.length !== 1
+  ) {
+    return false;
+  }
+  const source = sourceStatement.declarations[0];
+  const symbol = context.scopes.symbolFor(read);
+  if (
+    !source ||
+    !symbol ||
+    source.id !== symbol.bindingIdentifier ||
+    !isFunctionLike(source.init)
+  ) {
+    return false;
+  }
+
+  let writeStatement = body.body[1];
+  if (isNodeOfType(writeStatement, "IfStatement")) {
+    if (
+      writeStatement.alternate ||
+      !isDirectBooleanInput(writeStatement.test, body.parent, context)
+    ) {
+      return false;
+    }
+    writeStatement = writeStatement.consequent;
+    if (isNodeOfType(writeStatement, "BlockStatement") && writeStatement.body.length === 1) {
+      writeStatement = writeStatement.body[0];
+    }
+  }
+  if (!isNodeOfType(writeStatement, "ExpressionStatement")) return false;
+  const write = writeStatement.expression;
+  if (
+    !isNodeOfType(write, "AssignmentExpression") ||
+    write.operator !== "=" ||
+    !isNodeOfType(write.left, "Identifier") ||
+    context.scopes.symbolFor(write.left) !== symbol ||
+    symbol.references.some(
+      (reference) => reference.flag !== "read" && reference.identifier !== write.left,
+    )
+  ) {
+    return false;
+  }
+  const replacement = stripParenExpression(write.right);
+  return (
+    (isNodeOfType(replacement, "Literal") && replacement.value === null) ||
+    (isNodeOfType(replacement, "Identifier") &&
+      replacement.name === "undefined" &&
+      context.scopes.isGlobalReference(replacement))
+  );
+};
+
 export const noPredicateFunctionReferenceInBooleanPosition = defineRule({
   id: "no-predicate-function-reference-in-boolean-position",
   title: "Predicate function used without calling it",
@@ -229,6 +387,7 @@ export const noPredicateFunctionReferenceInBooleanPosition = defineRule({
       const symbol = context.scopes.symbolFor(node);
       if (!symbol || hasRelevantWrite(symbol, node)) return;
       if (isExistenceGuardOverUsedReference(node, symbol, context)) return;
+      if (hasOptionalLocalAliasSource(node, context)) return;
       context.report({
         node,
         message: `This condition is always true because \`${node.name}\` is a function reference, not its result, so the check never runs — call it as \`${node.name}()\` to evaluate the predicate.`,

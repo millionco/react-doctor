@@ -56,6 +56,102 @@ describe("no-predicate-function-reference-in-boolean-position", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
+  it.each([
+    {
+      name: "a conditional nullish write immediately before an alias chain",
+      code: `
+        export function render({ enabled }: { enabled: boolean }) {
+          let predicate = () => false;
+          if (!enabled) predicate = undefined;
+          const copy = predicate;
+          const isReady = copy;
+          if (isReady) show();
+        }
+      `,
+      warnings: 0,
+    },
+    {
+      name: "a definite nullish write followed by a bare ternary",
+      code: `
+        function render() {
+          let predicate = () => false;
+          predicate = null;
+          const isReady = predicate;
+          return isReady ? "ready" : "offline";
+        }
+      `,
+      warnings: 0,
+    },
+    {
+      name: "an early return excluding the clearing path",
+      code: `
+        function render(reset) {
+          if (reset) return;
+          let predicate = () => false;
+          if (reset) predicate = undefined;
+          const isReady = predicate;
+          if (isReady) show();
+        }
+      `,
+      warnings: 1,
+    },
+    {
+      name: "a private flag that every caller supplies as false",
+      code: `
+        function read(reset) {
+          let predicate = () => false;
+          if (reset) predicate = undefined;
+          const isReady = predicate;
+          if (isReady) show();
+        }
+        export function render() { read(false); }
+      `,
+      warnings: 1,
+    },
+    {
+      name: "a correlated guard excluding the clearing path",
+      code: `
+        function render(enabled) {
+          let predicate = () => false;
+          if (!enabled) predicate = undefined;
+          const isReady = predicate;
+          if (enabled && isReady) show();
+        }
+      `,
+      warnings: 1,
+    },
+    {
+      name: "a later guaranteed function assignment before capture",
+      code: `
+        function render() {
+          let predicate = () => false;
+          predicate = undefined;
+          predicate = () => false;
+          const isReady = predicate;
+          if (isReady) show();
+        }
+      `,
+      warnings: 1,
+    },
+    {
+      name: "a local callable named undefined",
+      code: `
+        const undefined = () => false;
+        function render() {
+          let predicate = () => false;
+          predicate = undefined;
+          const isReady = predicate;
+          if (isReady) show();
+        }
+      `,
+      warnings: 1,
+    },
+  ])("classifies $name", ({ code, warnings }) => {
+    const result = runRule(noPredicateFunctionReferenceInBooleanPosition, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(warnings);
+  });
+
   it("flags a predicate through TypeScript expression wrappers", () => {
     const result = runRule(
       noPredicateFunctionReferenceInBooleanPosition,

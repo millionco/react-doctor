@@ -239,11 +239,12 @@ describe("ProjectSelect", () => {
 
     Object.defineProperty(stdout, "rows", { get: () => 5, configurable: true });
     stdout.emit("resize");
-    await flush();
-
-    expect(lastFrame()).toContain("package-15");
-    expect(lastFrame()).toMatch(/[›❯>] (?:◯|\( \)) package-15/);
-    expect(lastFrame()?.split("\n")).toHaveLength(5);
+    await vi.waitFor(() => {
+      const frame = lastFrame();
+      expect(frame).toContain("package-15");
+      expect(frame).toMatch(/[›❯>] (?:◯|\( \)) package-15/);
+      expect(frame?.split("\n")).toHaveLength(5);
+    });
     unmount();
   });
 });

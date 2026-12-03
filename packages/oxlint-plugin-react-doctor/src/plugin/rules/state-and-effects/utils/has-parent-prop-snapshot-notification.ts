@@ -3,6 +3,7 @@ import type { EsTreeNode } from "../../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../../utils/es-tree-node-of-type.js";
 import { findEnclosingFunction } from "../../../utils/find-enclosing-function.js";
 import { getDirectConstInitializer } from "../../../utils/get-direct-const-initializer.js";
+import { getRuntimeGuardedStringBinding } from "../../../utils/get-runtime-guarded-string-binding.js";
 import { getStaticPropertyName } from "../../../utils/get-static-property-name.js";
 import { hasAlternateInstalledReactProvider } from "../../../utils/has-alternate-installed-react-provider.js";
 import { hasCompleteSymbolReferences } from "../../../utils/has-complete-symbol-references.js";
@@ -60,7 +61,12 @@ const getSnapshotPropBinding = (
     return null;
   }
   const source = stripParenExpression(initializer);
-  return isNodeOfType(source, "Identifier") ? scopes.symbolFor(source) : null;
+  if (isNodeOfType(source, "Identifier")) return scopes.symbolFor(source);
+  if (!isNodeOfType(source, "ConditionalExpression")) return null;
+  const fallback = stripParenExpression(source.alternate);
+  return isNodeOfType(fallback, "Literal") && fallback.value === ""
+    ? getRuntimeGuardedStringBinding(source, scopes)
+    : null;
 };
 
 const isReactSnapshotHook = (

@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { fuzzRule, fuzzRuleWithStats } from "../src/fuzz-rule.js";
 import { generateStructuredFuzzProgram } from "../src/generate-fuzz-program.js";
-import { loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
+import { createIsolatedFuzzFixtureDirectory, loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
 import { getFuzzCorpusFilename } from "../src/utils/get-fuzz-corpus-filename.js";
 import { createSeededRandom } from "../src/seeded-random.js";
 import { buildAstEquivalentFuzzVariants } from "../src/ast-equivalent-fuzz-variants.js";
@@ -18,6 +18,15 @@ import { isNodeOfType } from "../../oxlint-plugin-react-doctor/src/plugin/utils/
 import type { Rule } from "../../oxlint-plugin-react-doctor/src/plugin/utils/rule.js";
 
 const NOOP_RULE: Rule = { id: "fuzz-smoke-noop", severity: "warn", create: () => ({}) };
+
+let isolatedFixtureDirectory: string | undefined;
+
+afterEach(() => {
+  if (isolatedFixtureDirectory !== undefined) {
+    fs.rmSync(isolatedFixtureDirectory, { recursive: true, force: true });
+    isolatedFixtureDirectory = undefined;
+  }
+});
 
 describe("fuzz harness oracles", () => {
   // Generator health: every unmutated program must parse — a snippet-pool
@@ -74,8 +83,10 @@ describe("fuzz harness oracles", () => {
 
   it("preserves every declared corpus verdict", () => {
     const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    isolatedFixtureDirectory = createIsolatedFuzzFixtureDirectory();
     const corpus = loadFuzzCorpus(path.join(packageRoot, "corpus"), {
       maximumFiles: Number.POSITIVE_INFINITY,
+      isolatedFixtureDirectory,
     });
     const rulesById = new Map<string, Rule>();
     for (const entry of reactDoctorRules) rulesById.set(entry.id, entry.rule);

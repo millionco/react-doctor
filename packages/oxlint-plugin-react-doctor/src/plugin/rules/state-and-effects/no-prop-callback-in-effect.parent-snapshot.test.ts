@@ -26,11 +26,80 @@ const moduleSource = `
     root.render(createElement(Report, { committed: value, onReport: onValue, localReplacement: "draft" }));
 `;
 
+const normalizedModuleSource = moduleSource
+  .replace(
+    "const [snapshot, setSnapshot]",
+    'const received = typeof committed === "string" ? committed : ""; const [snapshot, setSnapshot]',
+  )
+  .replaceAll("() => committed", "() => received")
+  .replace("Object.is(snapshot, committed)", "Object.is(snapshot, received)");
+
+const runSnapshotWithProvider = (source: string, installedPackage?: "react" | "react-dom") => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-parent-snapshot-"));
+  try {
+    if (installedPackage) {
+      const providerDirectory = path.join(directory, "node_modules", installedPackage);
+      fs.mkdirSync(providerDirectory, { recursive: true });
+      fs.writeFileSync(
+        path.join(providerDirectory, "package.json"),
+        JSON.stringify({ name: installedPackage, version: "19.2.5", main: "index.js" }),
+      );
+      const entryFile = installedPackage === "react-dom" ? "client.js" : "index.js";
+      fs.writeFileSync(path.join(providerDirectory, entryFile), "exports.alternate = true");
+    }
+    return runRule(noPropCallbackInEffect, source, {
+      filename: path.join(directory, "app.jsx"),
+    });
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
+};
+
 describe("no-prop-callback-in-effect parent snapshots", () => {
   it("keeps notifications for committed parent input separate from local edits", () => {
     const result = runRule(noPropCallbackInEffect, moduleSource);
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it("recognizes a snapshot of a guarded parent string", () => {
+    const result = runSnapshotWithProvider(normalizedModuleSource);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each(["react", "react-dom"] as const)(
+    "retains a guarded snapshot warning for an alternate installed %s",
+    (packageName) => {
+      const result = runSnapshotWithProvider(normalizedModuleSource, packageName);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    [
+      "an effectful projection",
+      'typeof committed === "string" ? committed : ""',
+      '(observe(committed), typeof committed === "string" ? committed : "")',
+    ],
+    [
+      "a getter-backed parent input",
+      "committed: value, onReport:",
+      "get committed() { return readValue(); }, onReport:",
+    ],
+    ["a local writer", "setDraft(localReplacement)", "setSnapshot(() => localReplacement)"],
+    ["an extra effect dependency", "[snapshot]);", "[snapshot, draft]);"],
+    ["a different true-branch binding", '? committed : ""', '? localReplacement : ""'],
+    ["a nonliteral fallback", ': ""; const [snapshot', ": localReplacement; const [snapshot"],
+    ["a mutable normalized binding", "const received", "let received"],
+    ["an extra observer", "const listener", "capture(received); const listener"],
+    ["a mismatched update thunk", "setSnapshot(() => received)", "setSnapshot(() => committed)"],
+  ])("keeps a projected snapshot warning for %s", (_label, original, replacement) => {
+    expect(normalizedModuleSource).toContain(original);
+    const result = runSnapshotWithProvider(normalizedModuleSource.replace(original, replacement));
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
   });
 
   it.each([
@@ -133,29 +202,8 @@ describe("an immutable local alias of the committed parent input", () => {
     .replaceAll("() => committed", "() => forwarded")
     .replace("Object.is(snapshot, committed)", "Object.is(snapshot, forwarded)");
 
-  const runAlias = (installedPackage?: "react" | "react-dom") => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-parent-snapshot-"));
-    try {
-      if (installedPackage) {
-        const providerDirectory = path.join(directory, "node_modules", installedPackage);
-        fs.mkdirSync(providerDirectory, { recursive: true });
-        fs.writeFileSync(
-          path.join(providerDirectory, "package.json"),
-          JSON.stringify({ name: installedPackage, version: "19.2.5", main: "index.js" }),
-        );
-        const entryFile = installedPackage === "react-dom" ? "client.js" : "index.js";
-        fs.writeFileSync(path.join(providerDirectory, entryFile), "exports.alternate = true");
-      }
-      return runRule(noPropCallbackInEffect, aliasedSource, {
-        filename: path.join(directory, "app.jsx"),
-      });
-    } finally {
-      fs.rmSync(directory, { force: true, recursive: true });
-    }
-  };
-
   it("treats one private dominated const alias like its exact parent input", () => {
-    const result = runAlias();
+    const result = runSnapshotWithProvider(aliasedSource);
     expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toHaveLength(0);
   });
@@ -163,7 +211,7 @@ describe("an immutable local alias of the committed parent input", () => {
   it.each(["react", "react-dom"] as const)(
     "retains the warning for the installed package named %s",
     (packageName) => {
-      const result = runAlias(packageName);
+      const result = runSnapshotWithProvider(aliasedSource, packageName);
       expect(result.parseErrors).toEqual([]);
       expect(result.diagnostics).toHaveLength(1);
     },

@@ -56,6 +56,7 @@ import { isPortalMountStateWrite } from "./utils/is-portal-mount-state-write.js"
 import { isStableProjectedEffectDependency } from "./utils/is-stable-projected-effect-dependency.js";
 import { isPrivateInitializationFlagWrite } from "./utils/is-private-initialization-flag-write.js";
 import { isStateSnapshotWithDeferredReset } from "./utils/is-state-snapshot-with-deferred-reset.js";
+import { isUnreachableInitializedStateKeyWrite } from "./utils/is-unreachable-initialized-state-key-write.js";
 import { isReturnedSubscriptionStateReset } from "./utils/is-returned-subscription-state-reset.js";
 import {
   isNativeOffsetMeasurementReset,
@@ -499,6 +500,11 @@ export const noAdjustStateOnPropChange = defineRule({
             continue;
           if (isReturnedSubscriptionStateReset(analysis, context, node, fact)) continue;
           if (isUnreachableMountPropReset(fact.writeSite.node, node)) continue;
+          if (
+            !fact.isForwardedWrite &&
+            isUnreachableInitializedStateKeyWrite(fact.callExpression, node, context)
+          )
+            continue;
           reportedWrites.add(fact.writeSite.node);
           context.report({
             node: fact.writeSite.node,

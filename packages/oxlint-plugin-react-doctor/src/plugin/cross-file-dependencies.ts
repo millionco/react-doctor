@@ -98,6 +98,7 @@ import { STENCIL_CORE_PACKAGE } from "./constants/stencil.js";
 import { REACT_ROUTER_RULE_IDS } from "./constants/react-router.js";
 import {
   hasAutomaticTypeScriptJsxPragma,
+  mayUseTypeScriptJsxNamespaceFactory,
   resolveDirectTypeScriptJsxRoot,
 } from "./utils/resolve-direct-typescript-jsx.js";
 import { collectImportedJsxComponentDependencies } from "./utils/collect-imported-jsx-component-dependencies.js";
@@ -1208,7 +1209,11 @@ const collectJsxScopeDependencies: CrossFileDependencyCollector = ({
   absoluteFilePath,
   sourceText,
 }) => {
-  if (hasAutomaticTypeScriptJsxPragma(sourceText)) resolveDirectTypeScriptJsxRoot(absoluteFilePath);
+  if (hasAutomaticTypeScriptJsxPragma(sourceText)) {
+    resolveDirectTypeScriptJsxRoot(absoluteFilePath);
+  } else if (mayUseTypeScriptJsxNamespaceFactory(sourceText)) {
+    resolveDirectTypeScriptJsxRoot(absoluteFilePath, "react");
+  }
   if (!absoluteFilePath.endsWith(".jsx")) return;
   let directory = dirname(absoluteFilePath);
   while (dirname(directory) !== directory) {

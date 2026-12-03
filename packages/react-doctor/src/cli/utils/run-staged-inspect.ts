@@ -23,6 +23,7 @@ import {
   reportSkippedProjects,
 } from "./finalize-cli-scans.js";
 import { getStagedSourceFiles, materializeStagedFiles } from "./get-staged-files.js";
+import { mayUseR3fPointerProof } from "./may-use-r3f-pointer-proof.js";
 import type { InspectFlags } from "./inspect-flags.js";
 import { writeJsonReport } from "./json-mode.js";
 import { printCompletedScansHeadless } from "./print-completed-scans-headless.js";
@@ -555,6 +556,13 @@ export const runStagedInspect = async (input: RunStagedInspectInput): Promise<vo
     stagedFiles: selectedStagedFiles,
     tempDirectory,
     configSubdirectories: collectConfigSubdirectories(resolvedDirectory, stagedProjectScans),
+    captureSelectedViteSource:
+      input.scanOptions.lint !== false &&
+      stagedProjectScans.some(
+        (project) =>
+          !project.treeRelativeDirectory &&
+          mayUseR3fPointerProof(resolvedDirectory, project.projectConfig),
+      ),
   }).catch((error: unknown) => {
     fs.rmSync(tempDirectory, { recursive: true, force: true });
     throw error;

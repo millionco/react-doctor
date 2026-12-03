@@ -97,6 +97,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "no-unguarded-browser-global-in-render-or-hook-init",
   "window-open-without-noopener",
   "prefer-dynamic-import",
+  "r3f-no-state-in-pointer-move",
   "rendering-hydration-mismatch-time",
   "rendering-hydration-no-flicker",
   "remotion-calculate-metadata-fetch-signal",

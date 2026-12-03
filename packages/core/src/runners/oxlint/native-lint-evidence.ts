@@ -6,6 +6,7 @@ const PRIVATE_LINT_EVIDENCE_VARIABLE = "REACT_DOCTOR_INTERNAL_OXLINT_EVIDENCE";
 export interface NativeLintEvidenceRef {
   readonly manifestPath: string;
   readonly sha256: string;
+  readonly targetFilename?: string;
 }
 
 export const isNativeLintEvidenceRef = (value: unknown): value is NativeLintEvidenceRef =>
@@ -16,7 +17,9 @@ export const isNativeLintEvidenceRef = (value: unknown): value is NativeLintEvid
   path.isAbsolute(value.manifestPath) &&
   "sha256" in value &&
   typeof value.sha256 === "string" &&
-  /^[a-f0-9]{64}$/u.test(value.sha256);
+  /^[a-f0-9]{64}$/u.test(value.sha256) &&
+  (!("targetFilename" in value) ||
+    (typeof value.targetFilename === "string" && path.isAbsolute(value.targetFilename)));
 
 export const setNativeLintEvidence = (
   environment: NodeJS.ProcessEnv,

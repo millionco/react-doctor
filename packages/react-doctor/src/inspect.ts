@@ -501,6 +501,13 @@ const runInspectWithRuntime = async (
       baselineDelta = comparison.baselineDelta;
       hasUnfingerprintableBaseLintInput = comparison.hasUnfingerprintableLintInput;
       hasProviderSensitiveBaseLint = comparison.hasProviderSensitiveBaseLint;
+      if (!options.scoreOnly) {
+        for (const diagnostic of comparison.unattributedR3fPointerWarnings ?? []) {
+          const message = `Unattributed baseline warning in ${JSON.stringify(diagnostic.filePath)} at ${diagnostic.line}:${diagnostic.column} (${diagnostic.plugin}/${diagnostic.rule}). ${diagnostic.message}`;
+          if (isJsonModeActive()) process.stderr.write(`${message}\n`);
+          else if (!options.silent) Effect.runSync(Console.warn(highlighter.warn(message)));
+        }
+      }
       if (comparison.unattributedStencilFiles?.length && !options.scoreOnly) {
         recordCount(METRIC.baselineStencilAttributionSkipped);
         const files = comparison.unattributedStencilFiles.map((file) => JSON.stringify(file));

@@ -43,6 +43,7 @@ export const materializeStagedFiles = async (input: {
   readonly stagedFiles: ReadonlyArray<string>;
   readonly tempDirectory: string;
   readonly configSubdirectories?: ReadonlyArray<string>;
+  readonly captureSelectedViteSource?: boolean;
 }): Promise<MaterializeResult> => {
   const snapshot: StagedSnapshot = await Effect.runPromise(
     Effect.gen(function* () {

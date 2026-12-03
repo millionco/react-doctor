@@ -113,26 +113,29 @@ const hasStockTypeScriptLauncher = (root: string): boolean => {
 };
 export const readStandaloneVite7TscSelection = (
   filename: string,
+  installedRoot?: string,
 ): StandaloneVite7TscSelection | null => {
   try {
     if (process.env.ANALYZE === "true") return null;
     const { selection } = readDeclaredViteSelection(filename, {
       allowTypeScriptNoEmitPrefix: true,
     });
-    if (!selection || !hasStockNodeNpmCompilerEnvironment(selection.projectDirectory)) return null;
+    if (!selection) return null;
+    const launcherRoot = installedRoot ?? selection.projectDirectory;
+    if (!hasStockNodeNpmCompilerEnvironment(selection.projectDirectory, launcherRoot)) return null;
     const raw = read(selection.manifestFile);
     if (!raw) return null;
     const build: unknown = JSON.parse(raw).scripts?.build;
     if (typeof build !== "string") return null;
     const usesTypeScript = /^[ \t]*tsc[ \t]*&&/u.test(build);
-    const viteLauncher = path.join(selection.projectDirectory, "node_modules", ".bin", "vite");
+    const viteLauncher = path.join(launcherRoot, "node_modules", ".bin", "vite");
     recordExistenceProbe(viteLauncher);
     recordRealpathProbe(viteLauncher);
     if (!hasExpectedNpmLauncher(viteLauncher, "../vite/bin/vite.js")) return null;
     if (
       usesTypeScript &&
       (!hasStockNoEmitConfig(selection.projectDirectory) ||
-        !hasStockTypeScriptLauncher(selection.projectDirectory))
+        !hasStockTypeScriptLauncher(launcherRoot))
     )
       return null;
     const program = parseSourceFile(selection.configFile);

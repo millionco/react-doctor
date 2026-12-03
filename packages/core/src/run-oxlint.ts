@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
 import { createDelegatedClassIntervalEvidence } from "./runners/oxlint/create-delegated-class-interval-evidence.js";
+import { createR3fPointerNativeEvidence } from "./runners/oxlint/create-r3f-pointer-native-evidence.js";
 import {
   APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS,
   CROSS_FILE_DEPENDENCY_COLLECTORS,
@@ -651,14 +652,14 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         path.resolve(rootDirectory, filename),
       ),
     );
-    const nativeLintEvidence = createDelegatedClassIntervalEvidence({
+    const nativeEvidenceInput = {
       rootDirectory,
       configDirectory,
       files: candidateFiles.filter(
         (filename) => !preparedOriginalPaths.has(path.resolve(rootDirectory, filename)),
       ),
       selectedRoot: options.jsxRuntimeConfigRoot,
-    });
+    };
     const buildConfig = (overrides: {
       extendsPaths: string[];
       disableReactHooksJsPlugin?: boolean;
@@ -695,6 +696,16 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         disableReactHooksJsPlugin: overrides.disableReactHooksJsPlugin,
         ruleSelection: overrides.ruleSelection,
         sidecarRuleIdFilter: overrides.sidecarRuleIdFilter,
+      });
+    const nativeLintEvidence =
+      createDelegatedClassIntervalEvidence(nativeEvidenceInput) ??
+      createR3fPointerNativeEvidence({
+        ...nativeEvidenceInput,
+        isRuleEnabled: () =>
+          Object.hasOwn(
+            buildConfig({ extendsPaths: [] }).rules,
+            "react-doctor/r3f-no-state-in-pointer-move",
+          ),
       });
 
     // `"cost"` (the default) plans size-balanced LPT batches — the size is

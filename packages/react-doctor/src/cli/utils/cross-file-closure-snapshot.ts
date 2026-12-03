@@ -6,6 +6,7 @@ import {
   collectCrossFileDependencyProbes,
   hasPotentialCallerEventListSource,
   mayUseAppendOnlyExternalStoreProvider,
+  mayUseClosedLoadingDismissal,
   mayUseOwnedStockEditorHandoff,
   mayUseDeferredDocumentListener,
   mayUseGuardedNestedCopyReactHost,
@@ -112,7 +113,11 @@ export const createCrossFileClosureSnapshot = (
       const bytes = readSource(filename);
       if (bytes === null) return null;
       const sourceText = bytes.toString("utf8");
-      if (hasPotentialCallerEventListSource(filename, sourceText)) return null;
+      if (
+        hasPotentialCallerEventListSource(filename, sourceText) ||
+        mayUseClosedLoadingDismissal(sourceText)
+      )
+        return null;
       const ruleIds: string[] = [];
       if (
         mayUseReactStateProvider(sourceText) ||

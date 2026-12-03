@@ -97,6 +97,7 @@ import { walkAst } from "../../utils/walk-ast.js";
 import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
 import { walkSynchronousCallbackFlow } from "../../utils/walk-synchronous-callback-flow.js";
 import { isMatchingSpinnerParameterReset } from "./utils/is-matching-spinner-parameter-reset.js";
+import { isClosedPrivateDismissal } from "./utils/is-closed-private-dismissal.js";
 
 const MESSAGE =
   "This resets a loading/busy flag only on the success path: if the awaited call rejects the reset never runs and the flag stays stuck truthy (a spinner that never stops, a button disabled forever). Move the reset into a `finally` block, or mirror it on every catch, so it clears on rejection too.";
@@ -3997,6 +3998,7 @@ const hasLifecycleGuardWriteOutsideCleanup = (
   guardKey: string,
   acceptedAssignments: ReadonlySet<EsTreeNode>,
   context: RuleContext,
+  allowPrivateDismissal = false,
 ): boolean => {
   let didFindOtherWrite = false;
   walkAst(effectCallback, (candidate) => {
@@ -4004,7 +4006,8 @@ const hasLifecycleGuardWriteOutsideCleanup = (
     if (isNodeOfType(candidate, "AssignmentExpression")) {
       if (
         serializeReferenceKey({ node: candidate.left, scopes: context.scopes }) === guardKey &&
-        !acceptedAssignments.has(candidate)
+        !acceptedAssignments.has(candidate) &&
+        !(allowPrivateDismissal && isClosedPrivateDismissal(candidate, effectCallback, context))
       ) {
         didFindOtherWrite = true;
         return false;
@@ -4120,7 +4123,13 @@ const isCleanupBackedLifecycleGuard = (
   }
   return Boolean(
     acceptedAssignments.size > 0 &&
-    !hasLifecycleGuardWriteOutsideCleanup(ownerFunction, guardKey, acceptedAssignments, context),
+    !hasLifecycleGuardWriteOutsideCleanup(
+      ownerFunction,
+      guardKey,
+      acceptedAssignments,
+      context,
+      true,
+    ),
   );
 };
 

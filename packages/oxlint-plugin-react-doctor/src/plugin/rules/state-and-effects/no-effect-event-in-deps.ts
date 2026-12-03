@@ -1,9 +1,20 @@
 import { HOOKS_WITH_DEPS } from "../../constants/react.js";
-import type { ScopeDescriptor, SymbolDescriptor } from "../../semantic/scope-analysis.js";
+import type {
+  ScopeAnalysis,
+  ScopeDescriptor,
+  SymbolDescriptor,
+} from "../../semantic/scope-analysis.js";
 import type { ComponentBindingStackTrackerCallbacks } from "../../utils/component-binding-stack-tracker-callbacks.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getAssignedExpressionForWrite } from "../../utils/get-assigned-expression-for-write.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { isBindingAssignmentTarget } from "../../utils/is-binding-assignment-target.js";
+import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { findValueBinding } from "../../utils/find-value-binding.js";
 import { isComponentAssignment } from "../../utils/is-component-assignment.js";
 import { isReactHookCall } from "../../utils/is-react-hook-call.js";
@@ -64,6 +75,65 @@ const createComponentBindingStackTracker = (
   return { isInsideComponent, hasBinding, addBindingToCurrentFrame, visitors };
 };
 
+const hasReplacedEffectEvent = (
+  binding: SymbolDescriptor,
+  hookCall: EsTreeNodeOfType<"CallExpression">,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (binding.kind !== "let" || !isNodeOfType(binding.declarationNode, "VariableDeclarator")) {
+    return false;
+  }
+  const declaration = binding.declarationNode;
+  const block = declaration.parent?.parent;
+  const hookExpression = findTransparentExpressionRoot(hookCall);
+  const hookParent = hookExpression.parent;
+  const hookStatement = isNodeOfType(hookParent, "ExpressionStatement")
+    ? hookParent
+    : isNodeOfType(hookParent, "VariableDeclarator") && hookParent.init === hookExpression
+      ? hookParent.parent
+      : null;
+  if (!isNodeOfType(block, "BlockStatement") || !hookStatement || hookStatement.parent !== block) {
+    return false;
+  }
+
+  const writes = binding.references.filter(
+    (reference) => reference.flag !== "read" || isBindingAssignmentTarget(reference.identifier),
+  );
+  const write = writes[0];
+  if (writes.length !== 1 || !write) return false;
+  const replacement = getAssignedExpressionForWrite(write.identifier);
+  const assignment = replacement?.parent;
+  const statement = assignment && findTransparentExpressionRoot(assignment).parent;
+  if (
+    !replacement ||
+    !isNodeOfType(statement, "ExpressionStatement") ||
+    statement.parent !== block ||
+    statement.range[0] <= declaration.range[1] ||
+    statement.range[1] > hookStatement.range[0]
+  ) {
+    return false;
+  }
+
+  let callback = stripParenExpression(replacement);
+  if (isNodeOfType(callback, "Identifier")) {
+    const source = scopes.symbolFor(callback);
+    const owner = source?.declarationNode.parent?.parent;
+    // Direct TS exports can lower to reads of writable export properties.
+    if (!source || (!isNodeOfType(owner, "Program") && !isNodeOfType(owner, "BlockStatement"))) {
+      return false;
+    }
+    const initializer = getDirectConstInitializer(source);
+    if (!initializer) return false;
+    callback = stripParenExpression(initializer);
+  }
+  return (
+    (isNodeOfType(callback, "ArrowFunctionExpression") ||
+      isNodeOfType(callback, "FunctionExpression")) &&
+    hasCompleteSymbolReferences(binding, scopes.rootScope.node, scopes) &&
+    !hasDynamicScope(scopes)
+  );
+};
+
 // HACK: useEffectEvent's identity is intentionally unstable — it captures
 // the latest props/state on each call. Listing it in a useEffect/useMemo/
 // useCallback dep array fundamentally misuses the API and would cause the
@@ -112,7 +182,11 @@ export const noEffectEventInDeps = defineRule({
           if (!isNodeOfType(element, "Identifier")) continue;
           const symbol = context.scopes.symbolFor(element);
           const binding = symbol && findValueBinding(symbol);
-          if (binding && componentBindings.hasBinding(binding)) {
+          if (
+            binding &&
+            componentBindings.hasBinding(binding) &&
+            !hasReplacedEffectEvent(binding, node, context.scopes)
+          ) {
             context.report({
               node: element,
               message: `Listing "${element.name}" in the deps defeats useEffectEvent — Effect Events are non-reactive and must be omitted from deps.`,

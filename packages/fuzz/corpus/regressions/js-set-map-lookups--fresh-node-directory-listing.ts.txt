@@ -1,0 +1,16 @@
+// rule: js-set-map-lookups
+// weakness: library-idiom
+// source: Authored regression for fresh stock Node directory listings
+// file-path: regressions/js-set-map-lookups--fresh-node-directory-listing.ts
+// verdict: pass
+
+import * as fs from "node:fs";
+
+export const locateExistingPath = (root: string, segments: readonly string[]): string | null => {
+  let directory = root;
+  for (const segment of segments) {
+    if (!fs.readdirSync(directory).includes(segment)) return null;
+    directory = `${directory}/${segment}`;
+  }
+  return directory;
+};

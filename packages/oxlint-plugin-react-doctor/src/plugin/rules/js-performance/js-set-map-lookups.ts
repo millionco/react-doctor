@@ -18,6 +18,7 @@ import type { RuleContext } from "../../utils/rule-context.js";
 import type { RuleVisitors } from "../../utils/rule-visitors.js";
 import { REACT_MARKDOWN_SINGLE_VALUE_COUNT } from "./utils/constants.js";
 import { isReactMarkdownCodeClassname } from "./utils/is-react-markdown-code-classname.js";
+import { isStockNodeDirectoryListing } from "./utils/is-stock-node-directory-listing.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 
@@ -353,6 +354,7 @@ const isLikelyStringReceiver = (
 const isFreshArrayReceiver = (receiver: EsTreeNode, scopes: ScopeAnalysis): boolean => {
   const unwrappedReceiver = stripParenExpression(receiver);
   if (unwrappedReceiver !== receiver) return isFreshArrayReceiver(unwrappedReceiver, scopes);
+  if (isStockNodeDirectoryListing(receiver, scopes)) return true;
   if (
     !isNodeOfType(receiver, "CallExpression") ||
     !isNodeOfType(receiver.callee, "MemberExpression") ||

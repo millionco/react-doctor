@@ -1,10 +1,25 @@
+import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
 import { LOOP_TYPES } from "../../constants/js.js";
+import { JSX_DESCENDANT_SCAN_NODE_BUDGET } from "../../constants/thresholds.js";
 import { areNodesOnExclusiveConditionalBranches } from "../../utils/are-nodes-on-exclusive-conditional-branches.js";
 import { isJsxAttributeOnIntrinsicHtmlElement } from "../../utils/is-on-intrinsic-html-element.js";
 import { defineRule } from "../../utils/define-rule.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { getClosedIntrinsicJsxTreeProof } from "../../utils/get-closed-intrinsic-jsx-tree-proof.js";
+import { getFunctionBindingSymbols } from "../../utils/get-function-binding-symbols.js";
+import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
+import { hasClosedStockReactObjectReferences } from "../../utils/has-closed-stock-react-object-references.js";
+import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { hasUnsafeArrayIterationIntrinsics } from "../../utils/has-unsafe-array-iteration-intrinsics.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { hasStockJsxRuntime } from "../../utils/has-configured-jsx-runtime.js";
+import { isPrimitiveLiteral } from "../../utils/is-primitive-literal.js";
+import { isFunctionLike } from "../../utils/is-function-like.js";
+import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { isSetterCall } from "../../utils/is-setter-call.js";
 import { isUseStateSetterInScope } from "../../utils/is-use-state-setter-in-scope.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
 import { isReadonlyRenderInput } from "../../utils/is-readonly-render-input.js";
 import { resolveReactUseStatePair } from "../../utils/resolve-react-use-state-pair.js";
 import { hasOnlyExclusiveConstantSetterSiblings } from "../../utils/has-only-exclusive-constant-setter-siblings.js";
@@ -13,7 +28,9 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isUppercaseName } from "../../utils/is-uppercase-name.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { hasOrdinaryNativeEventWriterRuntime } from "./utils/has-ordinary-native-event-writer-runtime.js";
 
 const STATE_ARITHMETIC_OPERATORS = new Set(["+", "-", "*", "/", "%", "**"]);
 
@@ -92,16 +109,15 @@ const isMountOnlyEffectCall = (
 // function/arrow boundary; if that boundary's parent is a CallExpression
 // whose callee resolves to a deferred name, we're inside a deferred
 // callback.
-const isInsideDeferredCallback = (node: EsTreeNode): boolean => {
+const isInsideDeferredCallback = (
+  node: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean => {
   let current: EsTreeNode | null | undefined = node;
   while (current) {
     const parent: EsTreeNode | null | undefined = current.parent;
     if (!parent) return false;
-    const isFunctionLike =
-      isNodeOfType(current, "ArrowFunctionExpression") ||
-      isNodeOfType(current, "FunctionExpression") ||
-      isNodeOfType(current, "FunctionDeclaration");
-    if (isFunctionLike && isNodeOfType(parent, "CallExpression")) {
+    if (isFunctionLike(current) && isNodeOfType(parent, "CallExpression")) {
       const callee = parent.callee;
       let calleeName: string | null = null;
       if (isNodeOfType(callee, "Identifier")) {
@@ -115,7 +131,8 @@ const isInsideDeferredCallback = (node: EsTreeNode): boolean => {
       if (
         calleeName &&
         DEFERRED_EXECUTION_CALLEE_NAMES.has(calleeName) &&
-        !isMountOnlyEffectCall(parent, calleeName)
+        !isMountOnlyEffectCall(parent, calleeName) &&
+        !isOneSynchronousClickUpdate(node, current, parent, context)
       ) {
         return true;
       }
@@ -137,6 +154,220 @@ const isInlineIntrinsicClickHandler = (handler: EsTreeNode): boolean => {
     isNodeOfType(attribute.name, "JSXIdentifier") &&
     attribute.name.name === "onClick" &&
     isJsxAttributeOnIntrinsicHtmlElement(attribute)
+  );
+};
+
+const getSingleSynchronousExpression = (callback: EsTreeNode): EsTreeNode | null => {
+  if (!isFunctionLike(callback) || callback.async || callback.generator) return null;
+  const returned = getSingleReturnExpression(callback);
+  if (returned) return stripParenExpression(returned);
+  if (!isNodeOfType(callback.body, "BlockStatement") || callback.body.body.length !== 1) {
+    return null;
+  }
+  const statement = callback.body.body[0];
+  return isNodeOfType(statement, "ExpressionStatement")
+    ? stripParenExpression(statement.expression)
+    : null;
+};
+
+const safeStateTupleProviders = new WeakMap<ScopeAnalysis, boolean>();
+
+const hasSafeStateTupleProvider = (scopes: ScopeAnalysis): boolean => {
+  const cached = safeStateTupleProviders.get(scopes);
+  if (cached !== undefined) return cached;
+  const program = scopes.rootScope.node;
+  const safe =
+    !hasUnsafeArrayIterationIntrinsics(program, scopes) &&
+    hasClosedStockReactObjectReferences(program, scopes);
+  safeStateTupleProviders.set(scopes, safe);
+  return safe;
+};
+
+const isDirectlyReturnedIntrinsicClick = (
+  handler: EsTreeNode,
+  render: EsTreeNode,
+  stateName: string,
+  context: RuleContext,
+): boolean => {
+  const expression = handler.parent;
+  const attribute = expression?.parent;
+  const opening = attribute?.parent;
+  const element = opening?.parent;
+  if (
+    !isNodeOfType(expression, "JSXExpressionContainer") ||
+    expression.expression !== handler ||
+    !isNodeOfType(attribute, "JSXAttribute") ||
+    attribute.value !== expression ||
+    !isNodeOfType(opening, "JSXOpeningElement") ||
+    !isNodeOfType(element, "JSXElement") ||
+    element.openingElement !== opening
+  ) {
+    return false;
+  }
+  let tree = element;
+  let parent = tree.parent;
+  let remainingAncestors = JSX_DESCENDANT_SCAN_NODE_BUDGET;
+  while (isNodeOfType(parent, "JSXElement") && parent.children.some((child) => child === tree)) {
+    if (remainingAncestors-- <= 0) return false;
+    tree = parent;
+    parent = tree.parent;
+  }
+  const returned = findTransparentExpressionRoot(tree);
+  const statement = returned.parent;
+  if (
+    !isNodeOfType(statement, "ReturnStatement") ||
+    statement.argument !== returned ||
+    findEnclosingFunction(statement) !== render ||
+    !isFunctionLike(render) ||
+    render.async ||
+    render.generator
+  ) {
+    return false;
+  }
+  if (!isNodeOfType(render, "FunctionDeclaration")) {
+    const declarator = render.parent;
+    if (
+      !isNodeOfType(render, "ArrowFunctionExpression") ||
+      !isNodeOfType(declarator, "VariableDeclarator") ||
+      declarator.init !== render ||
+      !isNodeOfType(declarator.parent, "VariableDeclaration") ||
+      declarator.parent.kind !== "const"
+    ) {
+      return false;
+    }
+  }
+  const { scopes } = context;
+  const program = scopes.rootScope.node;
+  const [binding, duplicate] = getFunctionBindingSymbols(render, scopes);
+  return Boolean(
+    binding &&
+    !duplicate &&
+    isUppercaseName(binding.name) &&
+    // A local reference can obtain the element through the component function.
+    binding.references.length === 0 &&
+    hasCompleteSymbolReferences(binding, program, scopes) &&
+    hasStockJsxRuntime(context) &&
+    hasOrdinaryNativeEventWriterRuntime(render, context) &&
+    getClosedIntrinsicJsxTreeProof(
+      tree,
+      { remainingNodes: JSX_DESCENDANT_SCAN_NODE_BUDGET },
+      { childName: stateName, allowedOnClickAttribute: attribute },
+    ),
+  );
+};
+
+const isClosedPrimitiveArithmeticUpdate = (
+  setter: EsTreeNodeOfType<"CallExpression">,
+  handler: EsTreeNode,
+  render: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  if (
+    setter.optional ||
+    !isNodeOfType(setter.callee, "Identifier") ||
+    setter.arguments.length !== 1
+  ) {
+    return false;
+  }
+  const argument = stripParenExpression(setter.arguments[0]);
+  if (
+    !isNodeOfType(argument, "BinaryExpression") ||
+    !STATE_ARITHMETIC_OPERATORS.has(argument.operator)
+  ) {
+    return false;
+  }
+  const pair = resolveReactUseStatePair(setter.callee, scopes);
+  const state = pair?.stateSymbol;
+  const hook = pair?.declarator.init;
+  if (
+    !pair ||
+    state?.kind !== "const" ||
+    pair.setterSymbol.kind !== "const" ||
+    findEnclosingFunction(pair.declarator) !== render ||
+    !isNodeOfType(hook, "CallExpression") ||
+    !isDirectNamedReactHookCall(hook, "useState", scopes) ||
+    hook.arguments.length !== 1 ||
+    !isPrimitiveLiteral(stripParenExpression(hook.arguments[0])) ||
+    pair.setterSymbol.references.length !== 1 ||
+    pair.setterSymbol.references[0].identifier !== setter.callee ||
+    !hasCompleteSymbolReferences(pair.setterSymbol, scopes.rootScope.node, scopes) ||
+    !hasSafeStateTupleProvider(scopes) ||
+    !isDirectlyReturnedIntrinsicClick(handler, render, state.name, context)
+  ) {
+    return false;
+  }
+  // Initialization and the only possible write both keep this state primitive.
+  const left = stripParenExpression(argument.left);
+  const right = stripParenExpression(argument.right);
+  return (
+    (isNodeOfType(left, "Identifier") &&
+      scopes.symbolFor(left) === state &&
+      isPrimitiveLiteral(right)) ||
+    (isNodeOfType(right, "Identifier") &&
+      scopes.symbolFor(right) === state &&
+      isPrimitiveLiteral(left))
+  );
+};
+
+const isOneSynchronousClickUpdate = (
+  setter: EsTreeNodeOfType<"CallExpression">,
+  passedCallback: EsTreeNode,
+  wrapperCall: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean => {
+  if (
+    wrapperCall.optional ||
+    !isNodeOfType(wrapperCall.callee, "Identifier") ||
+    wrapperCall.arguments.length !== 1 ||
+    wrapperCall.arguments[0] !== passedCallback ||
+    !isFunctionLike(passedCallback) ||
+    passedCallback.params.length !== 0 ||
+    getSingleSynchronousExpression(passedCallback) !== setter
+  ) {
+    return false;
+  }
+  const handler = findEnclosingFunction(wrapperCall);
+  if (
+    !handler ||
+    !isInlineIntrinsicClickHandler(handler) ||
+    !isFunctionLike(handler) ||
+    !handler.params.every((parameter) => isNodeOfType(parameter, "Identifier")) ||
+    getSingleSynchronousExpression(handler) !== wrapperCall
+  ) {
+    return false;
+  }
+  const render = findEnclosingFunction(handler);
+  const binding = context.scopes.symbolFor(wrapperCall.callee);
+  const initializer = binding ? getDirectConstInitializer(binding) : null;
+  if (
+    !render ||
+    !binding ||
+    !initializer ||
+    findEnclosingFunction(binding.declarationNode) !== render ||
+    !isNodeOfType(binding.declarationNode.parent?.parent, "BlockStatement")
+  ) {
+    return false;
+  }
+  const wrapper = stripParenExpression(initializer);
+  if (!isFunctionLike(wrapper) || wrapper.params.length !== 1) return false;
+  const parameter = wrapper.params[0];
+  const invocation = getSingleSynchronousExpression(wrapper);
+  if (
+    !isNodeOfType(parameter, "Identifier") ||
+    !isNodeOfType(invocation, "CallExpression") ||
+    invocation.optional ||
+    invocation.arguments.length !== 0 ||
+    !isNodeOfType(invocation.callee, "Identifier")
+  ) {
+    return false;
+  }
+  const callbackBinding = context.scopes.symbolFor(parameter);
+  return Boolean(
+    callbackBinding &&
+    context.scopes.symbolFor(invocation.callee) === callbackBinding &&
+    !hasDynamicScope(context.scopes) &&
+    isClosedPrimitiveArithmeticUpdate(setter, handler, render, context),
   );
 };
 
@@ -246,7 +477,7 @@ export const rerenderFunctionalSetstate = defineRule({
       // handler re-reads fresh state every discrete event and cannot lose
       // an update.
       const canSyncArithmeticGoStale = (): boolean =>
-        isInsideDeferredCallback(node) ||
+        isInsideDeferredCallback(node, context) ||
         (hasAnotherSetterCallOnSamePath(node, calleeName, context) &&
           !hasOnlyExclusiveConstantSetterSiblings(node, context.scopes));
 
@@ -309,7 +540,7 @@ export const rerenderFunctionalSetstate = defineRule({
       // arithmetic / update shapes above additionally fire in a sync
       // handler that calls the same setter twice — that's the batching
       // case where one stale read feeds two updates before a render.
-      if (!isInsideDeferredCallback(node)) return;
+      if (!isInsideDeferredCallback(node, context)) return;
       if (expectedStateName && isNodeOfType(argument, "ArrayExpression")) {
         const spreadsState = (argument.elements ?? []).some(
           (element: EsTreeNode | null) =>

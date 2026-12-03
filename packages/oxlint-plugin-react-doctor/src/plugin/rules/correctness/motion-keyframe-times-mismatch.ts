@@ -7,28 +7,61 @@ import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { getEffectiveStyleProperty } from "../design/utils/get-effective-style-property.js";
 
-const getKeyframeLengths = (
+const getKeyframeTimings = (
   animationObject: EsTreeNodeOfType<"ObjectExpression">,
-): ReadonlyArray<number> | null => {
-  const keyframeLengths: number[] = [];
+): ReadonlyMap<string, number | null> | null => {
+  const keyframes = new Map<string, number | null>();
   for (const property of animationObject.properties) {
     if (!isNodeOfType(property, "Property")) return null;
     const propertyName = getStaticPropertyKeyName(property, { allowComputedString: true });
     if (!propertyName) return null;
     if (propertyName === "transition") continue;
-    const length = getStaticArrayExpressionLength(property.value);
-    if (length !== null) keyframeLengths.push(length);
+    keyframes.set(propertyName, getStaticArrayExpressionLength(property.value));
   }
-  return keyframeLengths;
+  return keyframes;
 };
 
-const getNestedTransition = (
-  animationObject: EsTreeNodeOfType<"ObjectExpression">,
-): EsTreeNodeOfType<"ObjectExpression"> | null => {
-  const transitionProperty = getEffectiveStyleProperty(animationObject.properties, "transition");
-  return transitionProperty && isNodeOfType(transitionProperty.value, "ObjectExpression")
-    ? transitionProperty.value
-    : null;
+const isClosedObjectLiteral = (transition: EsTreeNodeOfType<"ObjectExpression">): boolean =>
+  transition.properties.every((property) => {
+    if (!isNodeOfType(property, "Property") || property.kind !== "init" || property.method) {
+      return false;
+    }
+    const name = getStaticPropertyKeyName(property, { allowComputedString: true });
+    return name !== null && name !== "__proto__";
+  });
+
+const hasNoInheritance = (transition: EsTreeNodeOfType<"ObjectExpression">): boolean => {
+  const inherit = getEffectiveStyleProperty(transition.properties, "inherit");
+  return !inherit || (isNodeOfType(inherit.value, "Literal") && inherit.value.value === false);
+};
+
+const hasProvenMatchingOverride = (
+  transition: EsTreeNodeOfType<"ObjectExpression">,
+  propertyName: string,
+  length: number,
+): boolean => {
+  const directOverride = getEffectiveStyleProperty(transition.properties, propertyName);
+  // A parent transition can supply a more specific property than this default.
+  const canUseDefault =
+    !directOverride &&
+    hasNoInheritance(transition) &&
+    !Object.hasOwn(Object.prototype, propertyName);
+  const override =
+    directOverride ??
+    (canUseDefault ? getEffectiveStyleProperty(transition.properties, "default") : null);
+  if (!override || !isNodeOfType(override.value, "ObjectExpression")) return false;
+  const options = override.value;
+  if (
+    !isClosedObjectLiteral(options) ||
+    getEffectiveStyleProperty(options.properties, propertyName) ||
+    getEffectiveStyleProperty(options.properties, "default")
+  ) {
+    return false;
+  }
+  const times = getEffectiveStyleProperty(options.properties, "times");
+  if (times) return getStaticArrayExpressionLength(times.value) === length;
+  // Older Motion drops the root options here. Newer Motion can opt into inheriting them.
+  return hasNoInheritance(options);
 };
 
 export const motionKeyframeTimesMismatch = defineRule({
@@ -42,19 +75,32 @@ export const motionKeyframeTimesMismatch = defineRule({
     JSXOpeningElement(node: EsTreeNodeOfType<"JSXOpeningElement">) {
       const animationObject = getStaticMotionPropObject(node, "animate", context.scopes);
       if (!animationObject) return;
-      const keyframeLengths = getKeyframeLengths(animationObject);
-      if (!keyframeLengths?.length) return;
+      const keyframes = getKeyframeTimings(animationObject);
+      if (!keyframes?.size) return;
+      const nested = getEffectiveStyleProperty(animationObject.properties, "transition");
+      const nestedTransition =
+        nested && isNodeOfType(nested.value, "ObjectExpression") ? nested.value : null;
       const directTransition = getStaticMotionPropObject(node, "transition", context.scopes);
-      const transitionObject = getNestedTransition(animationObject) ?? directTransition;
+      const transitionObject = nestedTransition ?? directTransition;
       if (!transitionObject) return;
       const timesProperty = getEffectiveStyleProperty(transitionObject.properties, "times");
       if (!timesProperty) return;
       const timesLength = getStaticArrayExpressionLength(timesProperty.value);
-      if (timesLength === null || keyframeLengths.every((length) => length === timesLength)) return;
-      const keyframeLength = keyframeLengths.find((length) => length !== timesLength);
+      if (timesLength === null) return;
+      const canProveOverrides =
+        (!nested || nestedTransition !== null) &&
+        isClosedObjectLiteral(animationObject) &&
+        isClosedObjectLiteral(transitionObject);
+      const unmatchedLength = [...keyframes].find(
+        ([propertyName, length]) =>
+          length !== null &&
+          length !== timesLength &&
+          !(canProveOverrides && hasProvenMatchingOverride(transitionObject, propertyName, length)),
+      )?.[1];
+      if (unmatchedLength == null) return;
       context.report({
         node: timesProperty,
-        message: `This transition has ${timesLength} time stops for ${keyframeLength} keyframes. The times array must match the keyframe count.`,
+        message: `This transition has ${timesLength} time stops for ${unmatchedLength} keyframes. The times array must match the keyframe count.`,
       });
     },
   }),

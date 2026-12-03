@@ -1,5 +1,6 @@
 import { HTML_TAGS } from "../constants/html-tags.js";
 import type { EsTreeNode } from "./es-tree-node.js";
+import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { isAstNode } from "./is-ast-node.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { TRANSPARENT_EXPRESSION_WRAPPER_TYPES } from "./strip-paren-expression.js";
@@ -11,6 +12,7 @@ export interface IntrinsicJsxScanBudget {
 export interface ClosedIntrinsicJsxOptions {
   readonly childName?: string;
   readonly indexName?: string;
+  readonly allowedOnClickAttribute?: EsTreeNodeOfType<"JSXAttribute">;
 }
 
 export interface ClosedIntrinsicJsxTreeProof {
@@ -45,6 +47,10 @@ export const getClosedIntrinsicJsxTreeProof = (
       if (!isNodeOfType(node, "JSXAttribute") || !isNodeOfType(node.name, "JSXIdentifier"))
         return null;
       if (node.name.name === "ref") return null;
+      if (options.allowedOnClickAttribute) {
+        if (node.name.name === "is") return null;
+        if (node === options.allowedOnClickAttribute && node.name.name === "onClick") continue;
+      }
       if (node.value)
         pending.push({
           node: node.value,

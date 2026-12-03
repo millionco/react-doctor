@@ -262,6 +262,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "remotion-no-next-image",
       "rendering-hydration-mismatch-time",
       "rendering-hydration-no-flicker",
+      "rerender-functional-setstate",
       "rerender-memo-with-default-value",
       "rn-no-deprecated-modules",
       "rn-no-legacy-shadow-styles",

@@ -27,6 +27,117 @@ describe("js-performance/js-cache-storage — regressions", () => {
     );
   });
 
+  it("does not sum the same key across the two browser storage areas", () => {
+    expectPass(`function read() {
+      const saved = localStorage.getItem("view");
+      return [saved, sessionStorage.getItem("view")];
+    }`);
+  });
+
+  it("reports each storage area at its own second read of the same key", () => {
+    const result = runRule(
+      jsCacheStorage,
+      `function read() {
+        const saved = localStorage.getItem("view");
+        const recent = sessionStorage.getItem("view");
+        const savedAgain = localStorage.getItem("view");
+        const recentAgain = sessionStorage.getItem("view");
+        return [saved, recent, savedAgain, recentAgain];
+      }`,
+      { includeLocations: true },
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics.map(({ message, line }) => ({ message, line }))).toEqual([
+      { message: expect.stringContaining("localStorage.getItem"), line: 4 },
+      { message: expect.stringContaining("sessionStorage.getItem"), line: 5 },
+    ]);
+  });
+
+  it.each([
+    ["sessionStorage", "localStorage"],
+    ["localStorage", "sessionStorage"],
+  ])("counts a direct const %s alias of ambient %s with its source", (alias, origin) => {
+    expectFail(`function read() {
+      const ${alias} = ${origin};
+      return [${origin}.getItem("view"), ${alias}.getItem("view")];
+    }`);
+  });
+
+  it("keeps an ambient alias separate from an unrelated shadowing receiver", () => {
+    expectPass(`function read(otherStorage) {
+      const sessionStorage = localStorage;
+      {
+        const localStorage = otherStorage;
+        return [localStorage.getItem("view"), sessionStorage.getItem("view")];
+      }
+    }`);
+  });
+
+  it("does not join a module alias and a shadowing parameter", () => {
+    expectPass(`const sessionStorage = localStorage;
+      function read(localStorage) {
+        return [localStorage.getItem("view"), sessionStorage.getItem("view")];
+      }`);
+  });
+
+  it("does not join a saved ambient alias with a replacement global", () => {
+    expectPass(`function read(otherStorage) {
+      const sessionStorage = localStorage;
+      Object.defineProperty(window, "localStorage", { value: otherStorage });
+      return [localStorage.getItem("view"), sessionStorage.getItem("view")];
+    }`);
+  });
+
+  it("does not join an alias with a receiver inside a classic script with statement", () => {
+    const result = runRule(
+      jsCacheStorage,
+      `function read(scope) {
+        const sessionStorage = localStorage;
+        with (scope) {
+          observe(localStorage.getItem("view"));
+        }
+        return sessionStorage.getItem("view");
+      }`,
+      { filename: "fixture.js" },
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("does not join a saved alias through unresolved dynamic evaluation", () => {
+    expectPass(`function read(otherStorage) {
+      const sessionStorage = localStorage;
+      eval('Object.defineProperty(window, "localStorage", { value: otherStorage })');
+      return [localStorage.getItem("view"), sessionStorage.getItem("view")];
+    }`);
+  });
+
+  it("does not join an alias used before its initialization", () => {
+    expectPass(`function read() {
+      const value = sessionStorage.getItem("view");
+      const sessionStorage = localStorage;
+      return [value, localStorage.getItem("view")];
+    }`);
+  });
+
+  it("still flags two reads of the same key on a shadowed receiver", () => {
+    expectFail(`function read(localStorage) {
+      return [localStorage.getItem("view"), localStorage.getItem("view")];
+    }`);
+  });
+
+  it("still flags a computed selector recognized by the existing matcher", () => {
+    expectFail(`const getItem = "getItem";
+      const read = () => [sessionStorage[getItem]("view"), sessionStorage[getItem]("view")];
+    `);
+  });
+
+  it("does not combine different keys read from the same storage area", () => {
+    expectPass(`function read() {
+      return [localStorage.getItem("view"), localStorage.getItem("mode")];
+    }`);
+  });
+
   it("does not sum single reads across unrelated functions", () => {
     expectPass(
       `export const getToken = () => localStorage.getItem("t"); export const hasToken = () => Boolean(localStorage.getItem("t"));`,

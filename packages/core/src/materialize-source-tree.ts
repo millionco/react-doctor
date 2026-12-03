@@ -159,13 +159,13 @@ export const materializeSourceTree = (input: {
     const jsxConfigDirectories = new Set<string>();
     const delegatedIntervalSourcePaths = new Set<string>();
     for (const relativePath of input.files) {
-      const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
-      if (content === null) {
+      const candidateTargetPath = path.resolve(resolvedTempDirectory, relativePath);
+      if (!isPathInsideDirectory(candidateTargetPath, resolvedTempDirectory)) {
         unmaterializedFiles.push(relativePath);
         continue;
       }
-      const candidateTargetPath = path.resolve(resolvedTempDirectory, relativePath);
-      if (!isPathInsideDirectory(candidateTargetPath, resolvedTempDirectory)) {
+      const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
+      if (content === null) {
         unmaterializedFiles.push(relativePath);
         continue;
       }

@@ -1,11 +1,11 @@
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
-import { Config } from "../../src/services/config.js";
+import { Config, type ResolvedConfig } from "../../src/services/config.js";
 
 describe("Config.layerOf", () => {
   it("returns the supplied resolved config regardless of directory", async () => {
-    const resolved = {
-      config: { lint: false } as never,
+    const resolved: ResolvedConfig = {
+      config: { lint: false },
       resolvedDirectory: "/repo/apps/web",
       configSourceDirectory: "/repo",
     };

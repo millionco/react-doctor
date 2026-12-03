@@ -64,18 +64,22 @@ describe("materializeSourceTree", () => {
   });
 
   it("reports absent and unsafe files instead of silently losing them", async () => {
+    const readFilePaths: string[] = [];
     const tree = await Effect.runPromise(
       materializeSourceTree({
         directory,
         files: ["src/present.ts", "src/absent.ts", "../escape.ts"],
         tempDirectory,
-        readContent: (filePath) =>
-          Effect.succeed(filePath === "src/absent.ts" ? null : "export const value = 1;\n"),
+        readContent: (filePath) => {
+          readFilePaths.push(filePath);
+          return Effect.succeed(filePath === "src/absent.ts" ? null : "export const value = 1;\n");
+        },
       }),
     );
 
     expect(tree.materializedFiles).toEqual(["src/present.ts"]);
     expect(tree.unmaterializedFiles).toEqual(["src/absent.ts", "../escape.ts"]);
+    expect(readFilePaths).toEqual(["src/present.ts", "src/absent.ts"]);
     expect(fs.existsSync(path.join(tempDirectory, "src/present.ts"))).toBe(true);
     expect(fs.existsSync(path.resolve(tempDirectory, "..", "escape.ts"))).toBe(false);
   });

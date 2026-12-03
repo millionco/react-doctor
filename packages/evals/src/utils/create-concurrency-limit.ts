@@ -8,14 +8,24 @@ export const createConcurrencyLimit = (concurrency: number): ConcurrencyLimit =>
   }
 
   const pendingOperations: Array<() => void> = [];
+  let nextOperationIndex = 0;
   let activeOperationCount = 0;
 
   const startNextOperations = (): void => {
     while (activeOperationCount < concurrency) {
-      const startOperation = pendingOperations.shift();
-      if (!startOperation) return;
+      const startOperation = pendingOperations[nextOperationIndex];
+      if (!startOperation) {
+        pendingOperations.length = 0;
+        nextOperationIndex = 0;
+        return;
+      }
+      nextOperationIndex += 1;
       activeOperationCount += 1;
       startOperation();
+    }
+    if (nextOperationIndex === pendingOperations.length) {
+      pendingOperations.length = 0;
+      nextOperationIndex = 0;
     }
   };
 

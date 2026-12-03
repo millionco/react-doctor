@@ -1777,21 +1777,24 @@ describe("native event writer host dependencies", () => {
   it.each(["no-derived-state", "no-derived-state-effect"])(
     "records compiler configuration for a double-click handler in %s",
     (ruleId) => {
-      const component = writeFixtureFile(
+      const lexicalComponent = writeFixtureFile(
         "src/Panel.tsx",
         `import { useState } from "react";
 export const Panel = ({ toggle }) => <button type="button" onDoubleClick={toggle}>Toggle</button>;`,
       );
-      const config = fixturePath("tsconfig.json");
+      const component = fs.realpathSync.native(lexicalComponent);
+      const componentDirectory = path.dirname(component);
+      const config = path.resolve(componentDirectory, "..", "tsconfig.json");
+      const reactPackageCandidate = path.join(componentDirectory, "node_modules", "react");
 
       expect(collectFor(component, [ruleId])?.existencePaths.has(config)).toBe(true);
       expect(collectFor(component, [ruleId])?.existencePaths.has(config)).toBe(true);
 
-      writeFixtureFile("tsconfig.json", '{"compilerOptions":{"jsx":"react-jsx"}}');
+      fs.writeFileSync(config, '{"compilerOptions":{"jsx":"react-jsx"}}');
       resetTsconfigAliasCaches();
       const configured = collectFor(component, [ruleId]);
       expect(configured?.contentPaths.has(config)).toBe(true);
-      expect(configured?.existencePaths.has(fixturePath("src/node_modules/react"))).toBe(true);
+      expect(configured?.existencePaths.has(reactPackageCandidate)).toBe(true);
     },
   );
 

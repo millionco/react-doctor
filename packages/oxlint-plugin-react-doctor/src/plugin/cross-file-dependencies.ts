@@ -949,14 +949,25 @@ const collectForwardedHookDependencies: CrossFileDependencyCollector = (input) =
   walkAst(program, (node) => {
     if (mayUseDeferredMemo && isNodeOfType(node, "CallExpression"))
       findDeferredBooleanMemoGuard(node, input.absoluteFilePath, scopes);
-    if (
-      mayUseImportedHookMembers &&
-      isNodeOfType(node, "VariableDeclarator") &&
-      isNodeOfType(node.id, "Identifier")
-    ) {
-      const symbol = scopes.symbolFor(node.id);
+    if (!mayUseImportedHookMembers || !isNodeOfType(node, "VariableDeclarator")) return;
+    const bindings = isNodeOfType(node.id, "Identifier")
+      ? [node.id]
+      : isNodeOfType(node.id, "ObjectPattern")
+        ? node.id.properties.flatMap((property) =>
+            isNodeOfType(property, "Property") && isNodeOfType(property.value, "Identifier")
+              ? [property.value]
+              : [],
+          )
+        : [];
+    for (const binding of bindings) {
+      const symbol = scopes.symbolFor(binding);
       if (symbol)
-        getStableImportedHookMemberKeys({ symbol, scopes, filename: input.absoluteFilePath });
+        getStableImportedHookMemberKeys({
+          symbol,
+          scopes,
+          filename: input.absoluteFilePath,
+          markUncacheable: input.markUncacheable,
+        });
     }
   });
 };
@@ -1025,7 +1036,7 @@ const collectExhaustiveDepsDependencies: CrossFileDependencyCollector = (input) 
 };
 
 const collectMemoDefaultDependencies: CrossFileDependencyCollector = (input) => {
-  if (collectForwardedHookDependencies(input) === false) return false;
+  collectForwardedHookDependencies(input);
   if (
     !flattenImportEntries(input.staticImports).some(
       (entry) => entry.source.startsWith(".") && entry.exportedName === "default",

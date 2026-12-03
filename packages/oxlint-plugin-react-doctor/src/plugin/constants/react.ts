@@ -540,3 +540,9 @@ export const IMPORTED_CLASS_INSTANCE_MUTATION_NAMES: ReadonlySet<string> = new S
   "shouldComponentUpdate",
   "isRequired",
 ]);
+
+export const REACT_JSX_PROVIDER_MODULE_SOURCES: ReadonlySet<string> = new Set([
+  "react",
+  "react/jsx-runtime",
+  "react/jsx-dev-runtime",
+]);

@@ -16,6 +16,39 @@ describe("JSX braces around literal children", () => {
   });
 });
 
+describe("JSX braces at a rendered text boundary", () => {
+  it.each([
+    '<Label>left{"right"}</Label>',
+    '<Label>{"left"}right</Label>',
+    "<Label>left{`middle`}right</Label>",
+    '<Label>left\n  {"right"}</Label>',
+    '<Label> {"right"}</Label>',
+    '<Label>{"left"}\t</Label>',
+    '<Label>&#32;{"right"}</Label>',
+    '<>left{"right"}</>',
+  ])("keeps the separate rendered child in %s", (code) => {
+    const result = runRule(jsxCurlyBracePresence, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    '<Label>\n  {"word"}\n</Label>',
+    '<Label>left{""}</Label>',
+    "<Label>{``}right</Label>",
+    '<Label>{"word"}</Label>',
+    '<Label><span>left</span>{"right"}</Label>',
+    '<Label><>left</>{"right"}</Label>',
+    '<Label>{"left"}<span>right</span></Label>',
+    "<Label>left{<span>right</span>}</Label>",
+    '<Label title={"value"}>text</Label>',
+  ])("retains existing brace diagnostics in %s", (code) => {
+    const result = runRule(jsxCurlyBracePresence, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+});
+
 describe("react-builtins/jsx-curly-brace-presence comment boundaries", () => {
   it.each([
     '<a href={"https://example.com/path"} />',

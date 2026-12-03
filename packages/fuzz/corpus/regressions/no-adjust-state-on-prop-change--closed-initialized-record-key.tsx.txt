@@ -1,0 +1,13 @@
+// rule: no-adjust-state-on-prop-change
+// weakness: control-flow
+// source: authored finite state key regression
+import { useEffect, useState } from "react";
+
+export const Selection = ({ selected }) => {
+  const [state, setState] = useState({ left: false, right: false });
+  const key = selected ? "left" : "right";
+  useEffect(() => {
+    if (state[key] === undefined) setState({ ...state, [key]: false });
+  }, [selected, state]);
+  return <output >{String(state[key] ?? false)}</output>;
+};

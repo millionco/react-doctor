@@ -24,9 +24,32 @@ export function View() {
 }
 `;
 
+const withArgument = (argument: string) =>
+  source.replace("useOutside(() => {});", `useOutside(() => {}, ${argument});`);
+
 describe("cleanup for a closed local listener-list default", () => {
   it.each([
     ["a direct omission", source, 0],
+    ["global undefined selects the default", withArgument("(undefined)"), 0],
+    ["inert void selects the default", withArgument("void (0)"), 0],
+    [
+      "mixed direct omissions and explicit defaults",
+      withArgument("undefined").replace(
+        "  return null;",
+        "  useOutside(() => {}); useOutside(() => {}, void 0);\n  return null;",
+      ),
+      0,
+    ],
+    ["null keeps the warning", withArgument("null"), 1],
+    ["an explicit array keeps the warning", withArgument('["resize"]'), 1],
+    ["effectful void keeps the warning", withArgument("void mutate()"), 1],
+    ["trailing arguments keep the warning", withArgument("undefined, mutate()"), 1],
+    ["a spread keeps the warning", withArgument("...events"), 1],
+    [
+      "shadowed undefined keeps the warning",
+      withArgument("undefined").replace("function View()", "function View(undefined: string[])"),
+      1,
+    ],
     [
       "a constant callable",
       source

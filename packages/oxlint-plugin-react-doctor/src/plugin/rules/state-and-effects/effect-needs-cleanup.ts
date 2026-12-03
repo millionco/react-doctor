@@ -28,6 +28,7 @@ import {
 } from "../../utils/has-closed-local-callable-listener-registration.js";
 import { hasClosedReactSetRuntime } from "../../utils/has-closed-react-set-runtime.js";
 import { isInsideTryStatement } from "../../utils/is-inside-try-statement.js";
+import { isLiteralVoidExpression } from "../../utils/is-literal-void-expression.js";
 import { hasAlternateReactHookProvider } from "../../utils/has-alternate-installed-react-provider.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
@@ -2596,12 +2597,24 @@ const resolveClosedDefaultEventList = (
     !binding.references.every((reference) => {
       const identifier = findTransparentExpressionRoot(reference.identifier);
       const call = identifier.parent;
+      if (
+        reference.flag !== "read" ||
+        !isNodeOfType(call, "CallExpression") ||
+        call.callee !== identifier ||
+        call.arguments.some((argument) => isNodeOfType(argument, "SpreadElement"))
+      ) {
+        return false;
+      }
+      if (call.arguments.length <= parameterIndex) return true;
+      if (exported || call.arguments.length !== parameterIndex + 1) return false;
+      const argument = call.arguments[parameterIndex];
+      if (!argument) return false;
+      const value = stripParenExpression(argument);
       return (
-        reference.flag === "read" &&
-        isNodeOfType(call, "CallExpression") &&
-        call.callee === identifier &&
-        call.arguments.length <= parameterIndex &&
-        !call.arguments.some((argument) => isNodeOfType(argument, "SpreadElement"))
+        isLiteralVoidExpression(value) ||
+        (isNodeOfType(value, "Identifier") &&
+          value.name === "undefined" &&
+          context.scopes.isGlobalReference(value))
       );
     })
   ) {

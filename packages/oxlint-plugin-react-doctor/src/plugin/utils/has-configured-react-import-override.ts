@@ -132,7 +132,7 @@ const hasManifestOverride = (
   );
 };
 
-const hasConfiguredReactImportOverrideInDirectory = (
+export const hasConfiguredReactImportOverrideInDirectory = (
   initialDirectory: string,
   additionalSource?: string,
   configurationRoot?: string,

@@ -18,6 +18,9 @@ export const hasAutomaticTypeScriptJsxPragma = (source: string): boolean =>
   !CLASSIC_FACTORY_PRAGMA.test(source) &&
   source.match(/@jsxRuntime\b/gi)?.length === 1;
 
+export const mayUseTypeScriptJsxNamespaceFactory = (source: string): boolean =>
+  source.includes("namespace") && CLASSIC_FACTORY_PRAGMA.test(source);
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -114,7 +117,10 @@ const hasCompetingAncestorBuild = (directory: string): boolean => {
   return true;
 };
 
-export const resolveDirectTypeScriptJsxRoot = (filename: string): string | null => {
+export const resolveDirectTypeScriptJsxRoot = (
+  filename: string,
+  requiredMode?: "react",
+): string | null => {
   if (!filename.endsWith(".tsx")) return null;
   const file = resolve(filename);
   let directory = dirname(file);
@@ -148,6 +154,7 @@ export const resolveDirectTypeScriptJsxRoot = (filename: string): string | null 
       )
         return null;
       const mode = options.jsx;
+      if (requiredMode !== undefined && mode !== requiredMode) return null;
       return mode === "react" || mode === "react-jsx" || mode === "react-jsxdev" ? directory : null;
     }
   } catch {

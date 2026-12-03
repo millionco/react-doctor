@@ -34,9 +34,13 @@ const fileEmitsWithAutomaticTypeScriptJsx = (context: RuleContext): boolean => {
   } catch {
     return false;
   }
-  if (!hasAutomaticTypeScriptJsxPragma(source)) return false;
+  return hasAutomaticTypeScriptJsxPragma(source) && hasDirectTypeScriptJsxCompiler(context);
+};
 
-  const compilerRoot = resolveDirectTypeScriptJsxRoot(filename);
+const hasDirectTypeScriptJsxCompiler = (context: RuleContext, requiredMode?: "react"): boolean => {
+  const filename = context.filename;
+  if (!filename) return false;
+  const compilerRoot = resolveDirectTypeScriptJsxRoot(filename, requiredMode);
   if (!compilerRoot) return false;
   const settings = context.settings?.["react-doctor"];
   return !(
@@ -111,6 +115,9 @@ export const reactInJsxScope = defineRule({
         hasAutomaticStockKktJsx(context) ||
         hasAutomaticStockViteCssJsx(context));
     let factoryPragmas: JsxFactoryPragmas | null = null;
+    let classicTypeScript: boolean | undefined;
+    const usesClassicTypeScript = () =>
+      (classicTypeScript ??= hasDirectTypeScriptJsxCompiler(context, "react"));
     return {
       Program(node) {
         factoryPragmas = readJsxFactoryPragmas(node, context.sourceComments ?? []);
@@ -121,7 +128,13 @@ export const reactInJsxScope = defineRule({
           isRawTextModule() ||
           (!jsxTagEvaluatesReact(node.name) &&
             (usesAutomaticJsx() ||
-              (factoryPragmas && isJsxFactoryBound(node, factoryPragmas.elementFactory, context))))
+              (factoryPragmas &&
+                isJsxFactoryBound(
+                  node,
+                  factoryPragmas.elementFactory,
+                  context,
+                  usesClassicTypeScript,
+                ))))
         )
           return;
         context.report({ node: node.name, message: MESSAGE });
@@ -132,8 +145,19 @@ export const reactInJsxScope = defineRule({
           usesAutomaticJsx() ||
           isRawTextModule() ||
           (factoryPragmas &&
-            isJsxFactoryBound(node, factoryPragmas.elementFactory, context) &&
-            isJsxFactoryBound(node, factoryPragmas.fragmentFactory, context))
+            isJsxFactoryBound(
+              node,
+              factoryPragmas.elementFactory,
+              context,
+              usesClassicTypeScript,
+            ) &&
+            isJsxFactoryBound(
+              node,
+              factoryPragmas.fragmentFactory,
+              context,
+              usesClassicTypeScript,
+              "fragment",
+            ))
         )
           return;
         context.report({ node: node.openingFragment, message: MESSAGE });

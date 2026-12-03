@@ -53,7 +53,7 @@ import {
   resolveStateWriteSite,
   type ResolvedStateWriteSite,
 } from "./utils/collect-effect-state-write-facts.js";
-import { isClosedInvariantBooleanReset } from "./utils/is-closed-invariant-boolean-reset.js";
+import { isClosedInvariantPrimitiveReset } from "./utils/is-closed-invariant-primitive-reset.js";
 
 import { hasKeyedImmutableRecordReset } from "./utils/has-keyed-immutable-record-reset.js";
 import { isMatchedSlateCurrentFocusRead } from "./utils/is-matched-slate-current-focus-read.js";
@@ -1512,7 +1512,7 @@ const findPropChangeResetSites = (
   const componentFunctionNode = containing ? getComponentFunctionNode(containing) : null;
   if (
     componentFunctionNode &&
-    isClosedInvariantBooleanReset({
+    isClosedInvariantPrimitiveReset({
       context,
       owner: componentFunctionNode,
       effectCall: useEffectNode,

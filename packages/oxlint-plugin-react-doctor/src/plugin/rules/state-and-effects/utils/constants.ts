@@ -410,7 +410,10 @@ export const NATIVE_EVENT_WRITER_UNSUPPORTED_MEMBERS: ReadonlySet<string> = new 
   "setPrototypeOf",
 ]);
 
-export const NATIVE_EVENT_WRITER_EVENT_NAMES: ReadonlySet<string> = new Set(["onClick"]);
+export const NATIVE_EVENT_WRITER_EVENT_NAMES: ReadonlySet<string> = new Set([
+  "onClick",
+  "onDoubleClick",
+]);
 
 export const NATIVE_EVENT_WRITER_UNSUPPORTED_CONTROL_FLOW_NODES: ReadonlySet<string> = new Set([
   "ConditionalExpression",

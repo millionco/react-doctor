@@ -7,6 +7,7 @@ import { getDirectConstInitializer } from "../../utils/get-direct-const-initiali
 import { getJsxAttributeName } from "../../utils/get-jsx-attribute-name.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isInsideStaticallyUnreachableBranch } from "../../utils/is-node-reachable-within-function.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { hasEquivalentNullDetachAction } from "./utils/has-equivalent-null-detach-action.js";
@@ -86,10 +87,20 @@ const isStaticallyUnreachableReturn = (
   statement: EsTreeNode,
   functionNode: EsTreeNode,
 ): boolean => {
+  if (
+    isInsideStaticallyUnreachableBranch(statement, {
+      boundary: functionNode,
+      evaluatePrimitiveLiteralTruthiness: true,
+    })
+  ) {
+    return true;
+  }
   let child = statement;
   let parent = child.parent;
   while (parent && parent !== functionNode) {
     if (isNodeOfType(parent, "IfStatement")) {
+      // The shared reachability check uses bare test syntax. Preserve Boolean
+      // literal detection through transparent TypeScript and parenthesis wrappers.
       const test = stripParenExpression(parent.test);
       if (
         isNodeOfType(test, "Literal") &&

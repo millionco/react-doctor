@@ -106,6 +106,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "remotion-no-css-url-assets",
   "remotion-no-native-media-elements",
   "remotion-no-next-image",
+  "rerender-functional-setstate",
   "rerender-memo-with-default-value",
   "react-in-jsx-scope",
   "rules-of-hooks",

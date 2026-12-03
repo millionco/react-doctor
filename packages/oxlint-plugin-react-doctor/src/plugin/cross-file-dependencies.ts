@@ -1519,6 +1519,14 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["react-in-jsx-scope", collectJsxScopeDependencies],
     ["rendering-hydration-mismatch-time", collectNearestManifestDependencies],
     ["rendering-hydration-no-flicker", collectEffectValueHelperDependencies],
+    [
+      "rerender-functional-setstate",
+      ({ absoluteFilePath, sourceText, staticImports }) => {
+        if (sourceText.includes("<") && hasNamedReactStateImport(staticImports)) {
+          hasConfiguredJsxRuntime(absoluteFilePath);
+        }
+      },
+    ],
     ["rerender-memo-with-default-value", collectMemoDefaultDependencies],
     ["server-sequential-independent-await", collectSequentialAwaitDependencies],
     ["rn-no-deprecated-modules", collectReactNativeVersionDependencies],

@@ -2,6 +2,7 @@
 // verdict: pass
 // weakness: control-flow
 // source: synthetic audit regression
+// fixture-context: isolated
 import { useState } from "react";
 
 export function Counter() {

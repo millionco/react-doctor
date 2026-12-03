@@ -15,6 +15,7 @@ import { isAlwaysMatchingLiteralStarRegexCall } from "./utils/is-always-matching
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import { isNonSourceFilename } from "../../utils/is-non-source-filename.js";
 import { isPresenceProvenBeforeNode } from "../../utils/is-presence-proven-before-node.js";
+import { isPrimitiveLiteral } from "../../utils/is-primitive-literal.js";
 import { nodeDominatesNode } from "../../utils/node-dominates-node.js";
 import { singleExpressionPredicateBody } from "../../utils/single-expression-predicate-body.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
@@ -357,7 +358,63 @@ const isStaticallyPresentSplitPart = (splitCall: EsTreeNode, partIndex: number):
   return receiver.value.split(delimiter.value).length > partIndex;
 };
 
-const matchesReadonlyConstSplitPart = (
+const isLocalNonexportedConst = (identifier: EsTreeNode, context: RuleContext): boolean => {
+  const symbol = context.scopes.symbolFor(identifier);
+  if (symbol?.kind !== "const") return false;
+  const declarationScope = symbol.declarationNode.parent?.parent;
+  return (
+    (isNodeOfType(declarationScope, "BlockStatement") ||
+      isNodeOfType(declarationScope, "Program")) &&
+    !symbol.references.some(({ identifier: reference }) =>
+      isNodeOfType(reference.parent, "ExportSpecifier"),
+    )
+  );
+};
+
+const isInertPrimitiveTemplateSubstitution = (
+  expression: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const value = stripParenExpression(expression);
+  if (isPrimitiveLiteral(value)) return true;
+  if (!isNodeOfType(value, "Identifier") || !isLocalNonexportedConst(value, context)) return false;
+  const symbol = context.scopes.symbolFor(value);
+  const initializer = symbol ? getDirectConstInitializer(symbol) : null;
+  if (!initializer || !nodeDominatesNode(initializer, value, context)) return false;
+  if (isPrimitiveLiteral(stripParenExpression(initializer))) return true;
+
+  return isPresenceProvenBeforeNode(value, (test) => {
+    let comparison = stripParenExpression(test);
+    let requiredOperator = "===";
+    if (isNodeOfType(comparison, "Identifier")) {
+      // The false branch helper returns only the operand of a negated typeof test.
+      const typeofParent = findTransparentExpressionRoot(comparison).parent;
+      if (!isNodeOfType(typeofParent, "UnaryExpression") || typeofParent.operator !== "typeof") {
+        return false;
+      }
+      const originalComparison = findTransparentExpressionRoot(typeofParent).parent;
+      if (!originalComparison) return false;
+      comparison = originalComparison;
+      requiredOperator = "!==";
+    }
+    if (!isNodeOfType(comparison, "BinaryExpression") || comparison.operator !== requiredOperator) {
+      return false;
+    }
+    const left = stripParenExpression(comparison.left);
+    const right = stripParenExpression(comparison.right);
+    const typeCheck = isNodeOfType(left, "UnaryExpression") ? left : right;
+    const expected = typeCheck === left ? right : left;
+    return (
+      isNodeOfType(typeCheck, "UnaryExpression") &&
+      typeCheck.operator === "typeof" &&
+      context.scopes.symbolFor(stripParenExpression(typeCheck.argument)) === symbol &&
+      isNodeOfType(expected, "Literal") &&
+      expected.value === "string"
+    );
+  });
+};
+
+const matchesBoundedStringSplitPart = (
   splitCall: EsTreeNode,
   partIndex: number,
   context: RuleContext,
@@ -374,23 +431,42 @@ const matchesReadonlyConstSplitPart = (
   }
   const receiver = stripParenExpression(splitCall.callee.object);
   const delimiter = splitCall.arguments[0];
+  if (!isNodeOfType(delimiter, "Literal") || typeof delimiter.value !== "string") return false;
+
+  let stringExpression = receiver;
+  if (isNodeOfType(receiver, "Identifier")) {
+    const symbol = context.scopes.symbolFor(receiver);
+    const initializer = symbol ? getDirectConstInitializer(symbol) : null;
+    if (!initializer || !nodeDominatesNode(initializer, receiver, context)) return false;
+    stringExpression = stripParenExpression(initializer);
+  }
+
+  if (isNodeOfType(stringExpression, "Literal")) {
+    return (
+      typeof stringExpression.value === "string" &&
+      stringExpression.value.split(delimiter.value).length > partIndex
+    );
+  }
   if (
-    !isNodeOfType(receiver, "Identifier") ||
-    !isNodeOfType(delimiter, "Literal") ||
-    typeof delimiter.value !== "string"
+    !isNodeOfType(stringExpression, "TemplateLiteral") ||
+    !delimiter.value ||
+    (isNodeOfType(receiver, "Identifier") && !isLocalNonexportedConst(receiver, context)) ||
+    !stringExpression.expressions.every((expression) =>
+      isInertPrimitiveTemplateSubstitution(expression, context),
+    )
   ) {
     return false;
   }
-  const symbol = context.scopes.symbolFor(receiver);
-  const initializer = symbol ? getDirectConstInitializer(symbol) : null;
-  if (!initializer) return false;
-  const value = stripParenExpression(initializer);
-  return (
-    isNodeOfType(value, "Literal") &&
-    typeof value.value === "string" &&
-    value.value.split(delimiter.value).length > partIndex &&
-    nodeDominatesNode(initializer, receiver, context)
-  );
+
+  // Count disjoint occurrences inside the cooked quasis. Substitutions can add
+  // delimiters but cannot lower the maximum number of nonoverlapping matches.
+  let delimiterCount = 0;
+  for (const quasi of stringExpression.quasis) {
+    if (typeof quasi.value.cooked !== "string") return false;
+    delimiterCount += quasi.value.cooked.split(delimiter.value).length - 1;
+    if (delimiterCount >= partIndex) return true;
+  }
+  return false;
 };
 
 // A dominating condition that guarantees the delimiter exists before the
@@ -828,7 +904,7 @@ export const noArrayIndexDerefWithoutBoundsOrEmptyGuard = defineRule({
           if (isReadonlyIndexOfDelimiterGuarded(node, base, partIndex, context.scopes)) return;
           if (isInsideFilteredIterationCallback(node, base)) return;
           if (
-            matchesReadonlyConstSplitPart(base, partIndex, context) ||
+            matchesBoundedStringSplitPart(base, partIndex, context) ||
             (partIndex === 1 && isFirstSplitPartProvenByStringPrefix(node, base, context))
           ) {
             stringSplitPrototypeExposed ??= hasStringSplitPrototypeExposure(context.scopes);

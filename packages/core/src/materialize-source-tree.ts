@@ -18,6 +18,7 @@ import {
   mayUseAppendOnlyExternalStoreProvider,
   mayUseClosedFluentClassCleanup,
   mayUseFixedLiteralJsxReduction,
+  mayUseStaticOwnJsxKeySpread,
   hasStockInstalledReactJsxRuntime,
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
@@ -195,7 +196,8 @@ export const materializeSourceTree = (input: {
           if (directory === resolvedTempDirectory) break;
         }
       }
-      const mayUseLiteralReduction = mayUseFixedLiteralJsxReduction(content);
+      const needsSelectedJsxConfig =
+        mayUseFixedLiteralJsxReduction(content) || mayUseStaticOwnJsxKeySpread(content);
       const needsPhysicalReactProvider =
         mayUseGuardedNestedCopyReactHost(content) ||
         mayUseQualifiedSharedWindowTimeoutCleanup(content);
@@ -210,7 +212,7 @@ export const materializeSourceTree = (input: {
       }
       if (
         !input.readSnapshotConfig ||
-        (!mayUseLiteralReduction && !mayNeedJsxRuntimeConfiguration(content))
+        (!needsSelectedJsxConfig && !mayNeedJsxRuntimeConfiguration(content))
       )
         continue;
       for (const ancestor of ancestorDirectories(path.dirname(candidateTargetPath), {

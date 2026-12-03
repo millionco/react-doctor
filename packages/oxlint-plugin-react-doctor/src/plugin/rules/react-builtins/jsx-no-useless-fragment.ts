@@ -2,6 +2,7 @@ import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { hasJsxKeyAttribute } from "../../utils/has-jsx-key-attribute.js";
+import { hasStaticOwnJsxKeySpread } from "../../utils/has-static-own-jsx-key-spread.js";
 import { isJsxFragmentElement } from "../../utils/is-jsx-fragment-element.js";
 import { isPossiblyUndefinedFragmentReturn } from "../../utils/is-possibly-undefined-fragment-return.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -142,7 +143,8 @@ export const jsxNoUselessFragment = defineRule({
       JSXElement(node: EsTreeNodeOfType<"JSXElement">) {
         const openingElement = node.openingElement;
         if (!isJsxFragmentElement(openingElement as EsTreeNode, context.scopes)) return;
-        if (hasJsxKeyAttribute(openingElement)) return;
+        if (hasJsxKeyAttribute(openingElement) || hasStaticOwnJsxKeySpread(openingElement, context))
+          return;
         const didReport = checkChildren(node, openingElement, node.children);
         if (didReport) return;
         if (isChildOfHtmlElement(node)) {

@@ -37,6 +37,7 @@ import {
   hasNamedReactCallbackRefImports,
   hasNamedReactStateImport,
   mayUseFixedLiteralJsxReduction,
+  mayUseStaticOwnJsxKeySpread,
   mayUseNativeSearchParamsMemo,
   mayUseNativeMeasurementHelper,
   hasNamedReactMeasurementImports,
@@ -1180,6 +1181,11 @@ const collectRnNoRawTextDependencies: CrossFileDependencyCollector = (input) => 
   });
 };
 
+const collectOwnJsxSpreadKeyDependencies: CrossFileDependencyCollector = (input) => {
+  if (mayUseStaticOwnJsxKeySpread(input.sourceText))
+    resolveStockReactJsxDialect(input.absoluteFilePath);
+};
+
 // The fixed ordinal renderer exception can resolve only the bare React
 // specifier, and only for a direct named memo import. Skip the in-file
 // renderer shape checks so the collector covers every possible resolution.
@@ -1466,6 +1472,8 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["nextjs-async-dynamic-api-not-awaited", collectNearestManifestDependencies],
     ["nextjs-missing-metadata", collectNextjsMissingMetadataDependencies],
     ["nextjs-no-use-search-params-without-suspense", collectNextjsSearchParamsDependencies],
+    ["jsx-no-useless-fragment", collectOwnJsxSpreadKeyDependencies],
+    ["motion-animate-presence-requires-key", collectOwnJsxSpreadKeyDependencies],
     ["no-array-index-as-key", collectNoArrayIndexAsKeyDependencies],
     ["no-dynamic-import-path", collectNearestManifestDependencies],
     ["no-full-lodash-import", collectNearestManifestDependencies],

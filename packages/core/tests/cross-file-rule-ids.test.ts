@@ -175,6 +175,8 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "ink-use-string-width-for-cursor",
       "ink-use-suspend-terminal",
       "ink-valid-aria-semantics",
+      "jsx-no-useless-fragment",
+      "motion-animate-presence-requires-key",
       "nextjs-async-dynamic-api-not-awaited",
       "nextjs-missing-metadata",
       "nextjs-no-img-element",

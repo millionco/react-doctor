@@ -9,6 +9,7 @@ import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
+import { getRuntimeGuardedStringBinding } from "../../utils/get-runtime-guarded-string-binding.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { isAlwaysMatchingRegexPattern } from "../../utils/is-always-matching-regex-pattern.js";
 import { isAlwaysMatchingLiteralStarRegexCall } from "./utils/is-always-matching-literal-star-regex-call.js";
@@ -340,6 +341,81 @@ const isAlwaysMatchRegexResult = (
   return (
     isAlwaysMatchingRegexPattern(regexOperand.regex?.pattern, regexOperand.regex?.flags) ||
     isAlwaysMatchingLiteralStarRegexCall(regexResultCall, context)
+  );
+};
+
+// The single required capture participates even for the empty string. Keep
+// this to a self-contained formatter with no executable module initializer
+// or preceding user code that could install a different RegExp exec method.
+const isClosedDotAllCaptureDeref = (
+  dereference: EsTreeNodeOfType<"MemberExpression">,
+  call: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  if (
+    !isNodeOfType(call, "CallExpression") ||
+    call.optional ||
+    call.arguments.length !== 1 ||
+    !isNodeOfType(call.callee, "MemberExpression") ||
+    call.callee.computed ||
+    call.callee.optional ||
+    getStaticPropertyName(call.callee) !== "exec"
+  )
+    return false;
+  const receiver = stripParenExpression(call.callee.object);
+  if (
+    !isNodeOfType(receiver, "Literal") ||
+    !("regex" in receiver) ||
+    receiver.regex?.pattern !== "^(.*)$" ||
+    receiver.regex.flags !== "s"
+  )
+    return false;
+
+  const formatter = findEnclosingFunction(dereference);
+  if (!isNodeOfType(formatter, "FunctionDeclaration") || formatter.async || formatter.generator)
+    return false;
+  const [parameter] = formatter.params;
+  if (formatter.params.length > 1 || (parameter && !isNodeOfType(parameter, "Identifier")))
+    return false;
+  const argument = call.arguments[0];
+  if (!isNodeOfType(argument, "Literal") || typeof argument.value !== "string") {
+    if (!isNodeOfType(argument, "ConditionalExpression") || !parameter) return false;
+    if (
+      getRuntimeGuardedStringBinding(argument, context.scopes)?.bindingIdentifier !== parameter ||
+      !isNodeOfType(argument.alternate, "Literal") ||
+      typeof argument.alternate.value !== "string"
+    ) {
+      return false;
+    }
+  }
+  const returned = singleExpressionPredicateBody(formatter);
+  const propertyName = getStaticPropertyName(dereference);
+  if (
+    dereference.computed ||
+    !(
+      (returned === dereference && propertyName === "length") ||
+      (propertyName === "trim" &&
+        isNodeOfType(returned, "CallExpression") &&
+        !returned.optional &&
+        returned.callee === dereference &&
+        returned.arguments.length === 0)
+    )
+  )
+    return false;
+
+  const declaration = formatter.parent;
+  const program = context.scopes.rootScope.node;
+  return (
+    isNodeOfType(declaration, "ExportNamedDeclaration") &&
+    declaration.declaration === formatter &&
+    isNodeOfType(program, "Program") &&
+    program.body.every(
+      (statement) =>
+        statement === declaration ||
+        isNodeOfType(statement, "TSInterfaceDeclaration") ||
+        isNodeOfType(statement, "TSTypeAliasDeclaration") ||
+        (isNodeOfType(statement, "ImportDeclaration") && statement.importKind === "type"),
+    )
   );
 };
 
@@ -809,6 +885,7 @@ export const noArrayIndexDerefWithoutBoundsOrEmptyGuard = defineRule({
           const partIndex = isNumericLiteral(index)
             ? Number((index as EsTreeNodeOfType<"Literal">).value)
             : -1;
+          if (partIndex === 1 && isClosedDotAllCaptureDeref(node, base, context)) return;
           if (partIndex >= 0 && isRegexResultDerefGuarded(node, base, partIndex)) return;
           context.report({ node, message: MESSAGE });
           return;

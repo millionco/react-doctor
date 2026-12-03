@@ -140,6 +140,11 @@ export const mayUseNativeSearchParamsMemo = (source: string): boolean =>
   source.includes("new") &&
   ((source.includes("URLSearchParams") && source.includes("toString")) || source.includes("\\u"));
 
+export const mayUseNativeMapMemo = (source: string): boolean =>
+  source.includes("import") &&
+  source.includes("new") &&
+  ((source.includes("Map") && source.includes("get")) || source.includes("\\u"));
+
 export const mayUsePushedNativeListenerCleanup = (source: string): boolean =>
   source.includes("import") &&
   source.includes("for") &&
@@ -272,7 +277,7 @@ export const getReactProviderMaterializationKind = (
     return "react";
   }
   if (
-    mayUseNativeSearchParamsMemo(source) &&
+    (mayUseNativeSearchParamsMemo(source) || mayUseNativeMapMemo(source)) &&
     (imports === undefined ||
       imports.some(
         ({ moduleRequest, entries }) =>
@@ -351,6 +356,7 @@ export const captureReactStateProviderSnapshot = (
       } else if (
         mayUseIdentityUpdaterReactProvider(source) ||
         mayUseMemoRefGetterProvider(source) ||
+        mayUseNativeMapMemo(source) ||
         externalStoreProviders !== undefined
       ) {
         decisions.push({

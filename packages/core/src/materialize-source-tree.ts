@@ -22,6 +22,7 @@ import {
   mayUseGuardedNestedCopyReactHost,
   mayUseIdentityUpdaterReactProvider,
   mayUseMemoRefGetterProvider,
+  mayUseNativeMapMemo,
   mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
   UNVERIFIED_REACT_IMPORT_SNAPSHOT_FILENAME,
@@ -58,7 +59,8 @@ const readReactProviderMaterializationKind = (filename: string, source: string) 
     !mayUseReactStateProvider(source) &&
     !mayUseClosedFluentClassCleanup(source) &&
     !mayUseIdentityUpdaterReactProvider(source) &&
-    !mayUseMemoRefGetterProvider(source)
+    !mayUseMemoRefGetterProvider(source) &&
+    !mayUseNativeMapMemo(source)
   )
     return null;
   try {

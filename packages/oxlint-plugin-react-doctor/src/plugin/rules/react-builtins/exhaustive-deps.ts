@@ -106,6 +106,7 @@ import { isLocalReturnedRefCurrentWrite } from "./exhaustive-deps-local-returned
 import { resolveDebouncedDependencyCallback } from "./exhaustive-deps-debounced-callback.js";
 import { resolvePrivateLiteralReadSourceKeys } from "./exhaustive-deps-private-literal-read.js";
 import { findNativeSearchParamsMemoReadCoverage } from "./exhaustive-deps-native-search-params.js";
+import { findPrivateMapMemoReadCoverage } from "./exhaustive-deps-private-map-lookup.js";
 import { findDeferredBooleanMemoGuard } from "./exhaustive-deps-deferred-boolean-projection.js";
 import { resolveImportedForwarderSourceKeys } from "./exhaustive-deps-imported-forwarder.js";
 import { isClosedMemoRefGetterCapture } from "./exhaustive-deps-closed-memo-ref-getter.js";
@@ -4003,9 +4004,10 @@ If the missing value is recreated every render, move it inside the hook or stabi
           missingCaptureKeys,
           scopes: context.scopes,
         });
-        const nativeQueryCoverage =
+        const nativeMemoReadCoverage =
           hookName === "useMemo"
-            ? findNativeSearchParamsMemoReadCoverage(node, missingCaptureKeys, context)
+            ? (findNativeSearchParamsMemoReadCoverage(node, missingCaptureKeys, context) ??
+              findPrivateMapMemoReadCoverage(node, missingCaptureKeys, context))
             : null;
         let coveredReadonlyMemberKey: string | undefined;
         const [missingCaptureKey] = missingCaptureKeys;
@@ -4049,7 +4051,7 @@ If the missing value is recreated every render, move it inside the hook or stabi
         const reportableMissingCaptureKeys = missingCaptureKeys.filter(
           (captureKey) =>
             captureKey !== coveredReadonlyMemberKey &&
-            captureKey !== nativeQueryCoverage &&
+            captureKey !== nativeMemoReadCoverage &&
             !literalIndexCoverage.has(captureKey) &&
             !callbackCoveredKeys?.has(captureKey),
         );

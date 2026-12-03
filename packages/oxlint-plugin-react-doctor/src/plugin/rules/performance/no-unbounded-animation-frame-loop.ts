@@ -1,12 +1,21 @@
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { getFunctionBindingName } from "../../utils/get-function-binding-name.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { isAstDescendant } from "../../utils/is-ast-descendant.js";
+import { isBindingAssignmentTarget } from "../../utils/is-binding-assignment-target.js";
 import { isGlobalAnimationFrameCallee } from "../../utils/is-global-animation-frame-callee.js";
+import { isErasedTypeScriptBinding } from "../../utils/is-erased-typescript-binding.js";
 import { isFunctionLike } from "../../utils/is-function-like.js";
+import { isLiteralVoidExpression } from "../../utils/is-literal-void-expression.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isPrimitiveLiteral } from "../../utils/is-primitive-literal.js";
 import { isTestlikeFilename } from "../../utils/is-testlike-filename.js";
 import type { RuleContext } from "../../utils/rule-context.js";
+import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 
 const STOP_GATE_NODE_TYPES: ReadonlySet<string> = new Set([
@@ -23,6 +32,104 @@ const isRequestIdRetained = (callExpression: EsTreeNode): boolean => {
   if (isNodeOfType(parent, "VariableDeclarator") && parent.init === callExpression) return true;
   if (isNodeOfType(parent, "AssignmentExpression") && parent.right === callExpression) return true;
   return isNodeOfType(parent, "ReturnStatement") && parent.argument === callExpression;
+};
+
+const isTerminalFrameExpression = (expression: EsTreeNode, context: RuleContext): boolean => {
+  const value = stripParenExpression(expression);
+  if (isPrimitiveLiteral(value) || isLiteralVoidExpression(value)) return true;
+  if (
+    !isNodeOfType(value, "AssignmentExpression") ||
+    value.operator !== "=" ||
+    !isNodeOfType(value.left, "Identifier") ||
+    !isPrimitiveLiteral(stripParenExpression(value.right))
+  ) {
+    return false;
+  }
+  const binding = context.scopes.symbolFor(value.left);
+  if (
+    binding?.kind !== "let" ||
+    isErasedTypeScriptBinding(binding) ||
+    !isNodeOfType(binding.declarationNode, "VariableDeclarator") ||
+    binding.declarationNode.id !== binding.bindingIdentifier ||
+    binding.references.some(({ identifier }) => isNodeOfType(identifier.parent, "ExportSpecifier"))
+  ) {
+    return false;
+  }
+  const declarationScope = binding.declarationNode.parent?.parent;
+  if (
+    !isNodeOfType(declarationScope, "Program") &&
+    !isNodeOfType(declarationScope, "BlockStatement")
+  ) {
+    return false;
+  }
+  // Exported or namespace storage can lower to a property write that invokes a setter.
+  let ancestor = value.parent;
+  while (ancestor) {
+    if (isNodeOfType(ancestor, "TSModuleDeclaration") || isNodeOfType(ancestor, "TSModuleBlock")) {
+      return false;
+    }
+    ancestor = ancestor.parent;
+  }
+  return true;
+};
+
+const isTerminalFrameCallback = (node: EsTreeNode, context: RuleContext): boolean => {
+  if (
+    !isFunctionLike(node) ||
+    node.async ||
+    node.generator ||
+    !node.params.every((parameter) => isNodeOfType(parameter, "Identifier"))
+  ) {
+    return false;
+  }
+  const body = node.body;
+  if (!isNodeOfType(body, "BlockStatement")) return isTerminalFrameExpression(body, context);
+  return body.body.every(
+    (statement) =>
+      isNodeOfType(statement, "EmptyStatement") ||
+      (isNodeOfType(statement, "ExpressionStatement") &&
+        isTerminalFrameExpression(statement.expression, context)) ||
+      (isNodeOfType(statement, "ReturnStatement") &&
+        (!statement.argument || isTerminalFrameExpression(statement.argument, context))),
+  );
+};
+
+const isDistinctLocalFrameCallback = (
+  callback: EsTreeNodeOfType<"Identifier">,
+  owner: EsTreeNode,
+  context: RuleContext,
+): boolean => {
+  const { scopes } = context;
+  const binding = scopes.symbolFor(callback);
+  if (
+    !binding ||
+    findEnclosingFunction(binding.declarationNode) !== owner ||
+    isErasedTypeScriptBinding(binding) ||
+    binding.references.some(
+      ({ flag, identifier }) => flag !== "read" || isBindingAssignmentTarget(identifier),
+    ) ||
+    binding.scope.symbols.some((symbol) => symbol !== binding && symbol.name === binding.name)
+  ) {
+    return false;
+  }
+  // A same-named alias can still point back to the owner. Only a separately
+  // declared function in this activation establishes a different callback.
+  const declaration = binding.declarationNode;
+  if (binding.kind === "function") {
+    // A block declaration can be represented as hoisted by scope analysis.
+    // Its callable value is only proven for reads within the declaring block.
+    const block = declaration.parent;
+    if (!isNodeOfType(block, "BlockStatement") || !isAstDescendant(callback, block)) {
+      return false;
+    }
+  }
+  const initializer =
+    binding.kind === "function" ? declaration : getDirectConstInitializer(binding);
+  return Boolean(
+    initializer &&
+    isTerminalFrameCallback(stripParenExpression(initializer), context) &&
+    !hasDynamicScope(scopes),
+  );
 };
 
 const findUnboundedRecursiveRequest = (
@@ -42,7 +149,12 @@ const findUnboundedRecursiveRequest = (
     if (!isGlobalAnimationFrameCallee(child.callee, context.scopes)) return;
     const callback = child.arguments?.[0];
     if (!isNodeOfType(callback, "Identifier") || callback.name !== functionName) return;
-    if (isRequestIdRetained(child)) return;
+    if (
+      isRequestIdRetained(child) ||
+      isDistinctLocalFrameCallback(callback, functionNode, context)
+    ) {
+      return;
+    }
     recursiveRequest = child;
   });
 

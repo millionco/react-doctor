@@ -160,3 +160,9 @@ export {
   recordDirectoryProbe,
   recordRealpathProbe,
 } from "./plugin/utils/cross-file-probe-recorder.js";
+export {
+  hasVerifiedSelectedR3fPointerProject,
+  hasVerifiedSelectedViteGeometryProject,
+  readVerifiedR3fPointerCall,
+} from "./plugin/utils/read-verified-vite-geometry-project.js";
+export { matchesClosedR3fPointerSceneCall } from "./plugin/utils/has-closed-r3f-pointer-application.js";

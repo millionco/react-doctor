@@ -1,8 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import { matchesClosedR3fPointerSceneCall } from "oxlint-plugin-react-doctor/core";
 import {
   computeDiagnosticDelta,
   classifyFileContext,
@@ -34,9 +35,11 @@ import { copyUnchangedBaselineSources } from "./copy-unchanged-baseline-sources.
 import { readBaselineLineMap } from "./read-baseline-line-map.js";
 import { withDiagnosticFingerprints } from "./with-diagnostic-fingerprints.js";
 import { materializeBaselineFiles } from "./materialize-baseline-files.js";
+import { mayUseR3fPointerProof } from "./may-use-r3f-pointer-proof.js";
 import { makeNoopConsole } from "./noop-console.js";
 import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { createStencilPropertyClassifier } from "./classify-stencil-property-diagnostic.js";
+import { resolveSafeSourcePath } from "./read-diagnostic-evidence.js";
 import { selectBaselineStencilJsxFiles } from "./select-baseline-stencil-jsx-files.js";
 import { hasUnlintedSurvivingBaseFile } from "./has-unlinted-surviving-base-file.js";
 import { toForwardSlashes } from "./path-format.js";
@@ -49,6 +52,7 @@ export interface BaselineComparison {
   readonly baselineDelta: NonNullable<InspectResult["baselineDelta"]>;
   readonly hasProviderSensitiveBaseLint: boolean;
   readonly unattributedStencilFiles?: ReadonlyArray<string>;
+  readonly unattributedR3fPointerWarnings?: ReadonlyArray<Diagnostic>;
 }
 
 export interface RunBaselineComparisonInput {
@@ -72,6 +76,28 @@ const silentConsole = makeNoopConsole();
 
 export const countIncompleteLintFiles = (lintPartialFailures: ReadonlyArray<string>): number =>
   countDroppedLintFiles(lintPartialFailures) + countDeadlineSkippedFiles(lintPartialFailures);
+
+const isClosedR3fPointerWarning = (directory: string, diagnostic: Diagnostic): boolean => {
+  if (
+    diagnostic.plugin !== "react-doctor" ||
+    diagnostic.rule !== "r3f-no-state-in-pointer-move" ||
+    diagnostic.offset === undefined ||
+    diagnostic.length === undefined
+  )
+    return false;
+  const filename = resolveSafeSourcePath(directory, diagnostic.filePath);
+  if (!filename) return false;
+  try {
+    return matchesClosedR3fPointerSceneCall(
+      filename,
+      readFileSync(filename, "utf8"),
+      diagnostic.offset,
+      diagnostic.length,
+    );
+  } catch {
+    return false;
+  }
+};
 
 export const runBaselineComparison = async (
   input: RunBaselineComparisonInput,
@@ -131,6 +157,8 @@ export const runBaselineComparison = async (
   const temporaryDirectory = mkdtempSync(
     path.join(realpathSync(tmpdir()), BASELINE_FILES_TEMP_DIR_PREFIX),
   );
+  const captureSelectedViteSource =
+    input.options.lint && mayUseR3fPointerProof(input.directory, input.userConfig);
   const snapshot = await materializeBaselineFiles({
     directory: input.directory,
     ref: selectedBaselineRef,
@@ -139,6 +167,7 @@ export const runBaselineComparison = async (
     baseFiles: input.options.deadCode ? input.baseFiles : baselineBaseFiles,
     headFiles: input.options.deadCode ? input.headFiles : baselineHeadFiles,
     tempDirectory: temporaryDirectory,
+    captureSelectedViteSource,
   }).catch((error: unknown) => {
     rmSync(temporaryDirectory, { recursive: true, force: true });
     throw error;
@@ -384,6 +413,43 @@ export const runBaselineComparison = async (
         ].sort();
       }
     }
+    let unattributedR3fPointerWarnings: ReadonlyArray<Diagnostic> | undefined;
+    const uncertainPointerBase = comparableBaseDiagnostics.filter((diagnostic) =>
+      isClosedR3fPointerWarning(snapshot.tempDirectory, diagnostic),
+    );
+    if (uncertainPointerBase.length) {
+      // A retained closed-wrapper warning has no affirmative base ownership proof.
+      const headPath = (diagnostic: Diagnostic, isBase: boolean): string => {
+        const filename = toForwardSlashes(diagnostic.filePath);
+        return isBase ? (snapshot.renamedFiles?.[filename] ?? filename) : filename;
+      };
+      const candidateHeadFiles = new Set(
+        uncertainPointerBase.map((diagnostic) => headPath(diagnostic, true)),
+      );
+      const candidateHead = comparableHeadDiagnostics.filter(
+        (diagnostic) =>
+          candidateHeadFiles.has(headPath(diagnostic, false)) &&
+          isClosedR3fPointerWarning(input.directory, diagnostic),
+      );
+      const uncertainMatches = computeDiagnosticDelta({
+        ...comparison,
+        headDiagnostics: candidateHead,
+        baseDiagnostics: uncertainPointerBase,
+        groupDiscriminator: headPath,
+      });
+      const knownNew = new Set(uncertainMatches.newDiagnostics);
+      unattributedR3fPointerWarnings = candidateHead.filter(
+        (diagnostic) => !knownNew.has(diagnostic),
+      );
+      const unattributedBase = new Set(uncertainPointerBase);
+      const unattributedHead = new Set(unattributedR3fPointerWarnings);
+      comparableBaseDiagnostics = comparableBaseDiagnostics.filter(
+        (diagnostic) => !unattributedBase.has(diagnostic),
+      );
+      comparableHeadDiagnostics = comparableHeadDiagnostics.filter(
+        (diagnostic) => !unattributedHead.has(diagnostic),
+      );
+    }
     const diagnosticDelta = computeDiagnosticDelta({
       ...comparison,
       headDiagnostics: comparableHeadDiagnostics,
@@ -392,9 +458,11 @@ export const runBaselineComparison = async (
     });
     return {
       unattributedStencilFiles,
+      unattributedR3fPointerWarnings,
       hasUnfingerprintableLintInput:
-        input.options.lint &&
-        hasUnfingerprintableStencilLintInput(snapshot.tempDirectory, materializedLintPaths),
+        uncertainPointerBase.length > 0 ||
+        (input.options.lint &&
+          hasUnfingerprintableStencilLintInput(snapshot.tempDirectory, materializedLintPaths)),
       hasProviderSensitiveBaseLint:
         input.options.lint &&
         Boolean(

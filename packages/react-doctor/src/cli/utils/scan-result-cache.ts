@@ -54,6 +54,7 @@ import {
 import { canUseWorkspaceIndependentScanCache } from "./can-use-workspace-independent-scan-cache.js";
 import { hasUnfingerprintableStencilLintInput } from "./has-unfingerprintable-stencil-lint-input.js";
 import { isCacheGloballyDisabled } from "./is-cache-globally-disabled.js";
+import { mayUseR3fPointerProof } from "./may-use-r3f-pointer-proof.js";
 import { resolveMirroredLoadingProviderStamp } from "./resolve-mirrored-loading-provider-stamp.js";
 import { decodeCachedScanPayload, type CachedScanPayload } from "./scan-result-cache-payload.js";
 import { shouldBypassNamedViteScanResultCache } from "./should-bypass-named-vite-scan-result-cache.js";
@@ -486,12 +487,17 @@ export const resolveScanResultToolchainFingerprint = (
   return fingerprints;
 };
 
-const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean => {
+const mayUseStandaloneViteApplicationProof = (input: ScanResultCacheKeyInput): boolean => {
   if (!input.options.lint) return false;
-  const overrides = Object.entries(input.userConfig?.rules ?? {}).filter(
+  const indexOverrides = Object.entries(input.userConfig?.rules ?? {}).filter(
     ([ruleKey]) => canonicalizeUserRuleKey(ruleKey) === "react-doctor/no-array-index-as-key",
   );
-  if (overrides.length > 0 && overrides.every(([, override]) => override === "off")) return false;
+  const mayUseIndexProof =
+    !indexOverrides.length || indexOverrides.some(([, override]) => override !== "off");
+  const mayUseR3fProof = mayUseR3fPointerProof(input.projectDirectory, input.userConfig);
+  if (!mayUseIndexProof && !mayUseR3fProof) return false;
+  // The merge-base build and lock may differ from the working tree.
+  if (mayUseR3fProof && input.options.baseline) return true;
   try {
     const hasConfig = [
       "vite.config.js",
@@ -514,7 +520,10 @@ const mayUseStandaloneViteIndexProof = (input: ScanResultCacheKeyInput): boolean
     const build = manifest.scripts.build;
     return (
       typeof build === "string" &&
-      /^[ \t]*(?:tsc[ \t]*&&[ \t]*)?vite[ \t]+build[ \t]*$/u.test(build)
+      ((mayUseIndexProof && /^[ \t]*(?:tsc[ \t]*&&[ \t]*)?vite[ \t]+build[ \t]*$/u.test(build)) ||
+        (mayUseR3fProof &&
+          /^[ \t]*tsc[ \t]*&&[ \t]*vite[ \t]+build[ \t]*$/u.test(build) &&
+          fs.existsSync(path.join(input.projectDirectory, "package-lock.json"))))
     );
   } catch {
     return true;
@@ -558,7 +567,7 @@ export const buildScanResultCacheKey = async (
     (input.options.baseline && canHaveDelegatedIntervalEvidence(input.projectDirectory)) ||
     input.options.baselineReport ||
     input.options.jsxRuntimeConfigRoot ||
-    mayUseStandaloneViteIndexProof(input) ||
+    mayUseStandaloneViteApplicationProof(input) ||
     input.options.reactStateProviderScope ||
     mayUseProjectJsxRuntimeProof(input)
   )

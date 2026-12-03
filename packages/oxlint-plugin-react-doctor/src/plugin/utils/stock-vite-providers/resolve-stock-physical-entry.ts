@@ -289,15 +289,18 @@ const findPackageDirectory = (
  * transforms and the ordinary resolver graph before treating this receipt as
  * runtime evidence. Unknown roots and package shapes fail closed.
  */
-export const resolveStockPhysicalEntry = (
-  request: StockPhysicalProviderRequest,
+type StockPhysicalPackageRequest = Pick<
+  StockPhysicalProviderRequest,
+  "specifier" | "profile" | "contract"
+>;
+
+export const resolveStockPhysicalPackage = (
+  directory: string,
+  { specifier, profile, contract }: StockPhysicalPackageRequest,
 ): StockPhysicalEntry | null => {
-  const { projectRoot, importerDirectory, specifier, profile, contract } = request;
   if (
-    !path.isAbsolute(projectRoot) ||
-    !path.isAbsolute(importerDirectory) ||
+    !path.isAbsolute(directory) ||
     !Object.hasOwn(CONDITIONS, profile) ||
-    !isPathInside(importerDirectory, projectRoot) ||
     !barePackage.test(contract.packageName) ||
     contract.packageName
       .split("/")
@@ -308,25 +311,7 @@ export const resolveStockPhysicalEntry = (
     return null;
   const subpath = "." + specifier.slice(contract.packageName.length);
   if (subpath !== "." && !isMemberPath(subpath.slice(2))) return null;
-  recordExistenceProbe(projectRoot);
-  recordRealpathProbe(projectRoot);
-  recordExistenceProbe(importerDirectory);
-  recordRealpathProbe(importerDirectory);
   try {
-    const root = realpathSync(projectRoot);
-    const issuer = realpathSync(importerDirectory);
-    if (!isPathInside(issuer, root) || !lstatSync(issuer).isDirectory()) return null;
-    const scope = readIssuerPackageScope(root, issuer);
-    if (!scope) return null;
-    const self =
-      scope.manifest.name === contract.packageName &&
-      scope.manifest.exports !== undefined &&
-      scope.manifest.exports !== null;
-    const rejectFileCandidates = profile === "node-require" || profile === "jest-browser";
-    const directory = self
-      ? scope.directory
-      : findPackageDirectory(root, issuer, contract.packageName, rejectFileCandidates);
-    if (!directory || !isPathInside(directory, path.join(root, "node_modules"))) return null;
     const bytes = readProviderMember(
       path.join(directory, "package.json"),
       contract.files["package.json"]!,
@@ -347,6 +332,45 @@ export const resolveStockPhysicalEntry = (
         return null;
     }
     return { packageDirectory: directory, entry: path.join(directory, choice) };
+  } catch {
+    return null;
+  }
+};
+
+export const resolveStockPhysicalEntry = (
+  request: StockPhysicalProviderRequest,
+): StockPhysicalEntry | null => {
+  const { projectRoot, importerDirectory, profile, contract } = request;
+  if (
+    !path.isAbsolute(projectRoot) ||
+    !path.isAbsolute(importerDirectory) ||
+    !isPathInside(importerDirectory, projectRoot) ||
+    !barePackage.test(contract.packageName) ||
+    contract.packageName
+      .split("/")
+      .some((name) => name === "." || name === ".." || name === "node_modules")
+  )
+    return null;
+  recordExistenceProbe(projectRoot);
+  recordRealpathProbe(projectRoot);
+  recordExistenceProbe(importerDirectory);
+  recordRealpathProbe(importerDirectory);
+  try {
+    const root = realpathSync(projectRoot);
+    const issuer = realpathSync(importerDirectory);
+    if (!isPathInside(issuer, root) || !lstatSync(issuer).isDirectory()) return null;
+    const scope = readIssuerPackageScope(root, issuer);
+    if (!scope) return null;
+    const self =
+      scope.manifest.name === contract.packageName &&
+      scope.manifest.exports !== undefined &&
+      scope.manifest.exports !== null;
+    const rejectFileCandidates = profile === "node-require" || profile === "jest-browser";
+    const directory = self
+      ? scope.directory
+      : findPackageDirectory(root, issuer, contract.packageName, rejectFileCandidates);
+    if (!directory || !isPathInside(directory, path.join(root, "node_modules"))) return null;
+    return resolveStockPhysicalPackage(directory, request);
   } catch {
     return null;
   }

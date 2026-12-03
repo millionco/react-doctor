@@ -77,6 +77,27 @@ describe("no-derived-state cached async result identity", () => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  it("accepts the same render guard with the strict equality operands reversed", () => {
+    const code = cachedResultComponent.replace("loadedId === itemId", "itemId === loadedId");
+    for (const rule of [noDerivedState, noDerivedStateEffect]) {
+      const result = runRule(rule, code);
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    }
+  });
+
+  it.each(["itemId == loadedId", "itemId !== loadedId", '"unrelated" === loadedId'])(
+    "retains the warning for a different reversed render guard: %s",
+    (guard) => {
+      const code = cachedResultComponent.replace("loadedId === itemId", guard);
+      for (const rule of [noDerivedState, noDerivedStateEffect]) {
+        const result = runRule(rule, code);
+        expect(result.parseErrors).toEqual([]);
+        expect(result.diagnostics).toHaveLength(1);
+      }
+    },
+  );
+
   it("supports paired resets and closed cache cleanup after the payload is cleared", () => {
     const result = runRule(noDerivedState, cachedResultWithCleanup);
     expect(result.parseErrors).toEqual([]);

@@ -1,8 +1,16 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { runRule } from "../../../test-utils/run-rule.js";
 import { ariaRole } from "./aria-role.js";
 
 describe("a11y/aria-role regressions", () => {
+  const filename = join(process.cwd(), "authored-implicit-role.tsx");
+  const lintWithRuntime = (source: string, stock = true) =>
+    runRule(ariaRole, source, {
+      filename,
+      settings: { "react-doctor": { intrinsicRoleStockBuildFiles: stock ? [filename] : [] } },
+    });
+
   it("does not flag a domain role prop on a custom component", () => {
     const result = runRule(
       ariaRole,
@@ -26,6 +34,79 @@ describe("a11y/aria-role regressions", () => {
       filename: "src/components/button/__tests__/CButton.spec.tsx",
     });
     expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    `export const A = () => <nav {...{ role: "region" }} role={undefined}>Orders</nav>;`,
+    `const props = { role: "region" }; export const A = () => <nav {...props} role={undefined} />;`,
+    `const role = { role: "region" }; const props = { ...role, id: "nav" };
+      export const A = () => <nav {...props} role={undefined} />;`,
+  ])("accepts clearing an explicit role on an intrinsic React element in %s", (source) => {
+    const result = lintWithRuntime(source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("keeps the warning when the selected React build is unverified", () => {
+    const result = lintWithRuntime(`export const A = () => <nav role={undefined} />;`, false);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    [`const undefined = "datepicker"; export const A = () => <nav role={undefined} />;`],
+    [`export const A = () => <nav Role={undefined} />;`],
+    [`export const A = () => <nav is="site-navigation" role={undefined} />;`],
+    [`export const A = ({ options }) => <nav {...options} role={undefined} />;`],
+    [`export const A = ({ options }) => <nav role={undefined} {...options} />;`],
+    [`export const A = () => <nav {...{ Role: "datepicker" }} role={undefined} />;`],
+    [
+      `const props = { Role: "datepicker" }; export const A = () => <nav {...props} role={undefined} />;`,
+    ],
+    [
+      `const source = { rOLE: "datepicker" }; const props = { ...source, id: "nav" };
+      export const A = () => <nav {...props} role={undefined} />;`,
+    ],
+    [`export const A = () => <nav role={undefined} {...{ Role: "datepicker" }} />;`],
+    [
+      `const props = { role: "region" }; const alias = props; alias.Role = "datepicker";
+      export const A = () => <nav {...props} role={undefined} />;`,
+    ],
+    [
+      `const props = { get id() { this.Role = "datepicker"; return "nav"; } };
+      export const A = () => <nav {...props} role={undefined} />;`,
+    ],
+    [
+      `export const props = { role: "region" };
+      export const A = () => <nav {...props} role={undefined} />;`,
+    ],
+    [
+      `/** @jsx Runtime */
+      const Runtime = (_tag, _props) => null;
+      export const A = () => <nav role={undefined} />;`,
+    ],
+    [
+      `/** @jsxImportSource alternate */
+      export const A = () => <nav role={undefined} />;`,
+    ],
+    [`import "./bootstrap"; export const A = () => <nav role={undefined} />;`],
+  ])("keeps checking other role surfaces in %s", (source) => {
+    const result = lintWithRuntime(source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("preserves upstream handling of an explicit undefined role", () => {
+    const result = runRule(ariaRole, `export const A = () => <nav role={undefined} />;`, {
+      settings: { "react-doctor": { portedRuleMode: "upstream" } },
+    });
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
+  it("keeps checking an aliased component role", () => {
+    const result = runRule(ariaRole, `export const A = () => <Nav role={undefined} />;`, {
+      settings: { "jsx-a11y": { components: { Nav: "nav" } } },
+    });
+    expect(result.diagnostics).toHaveLength(1);
   });
 
   it("still flags an invalid role on a DOM element", () => {

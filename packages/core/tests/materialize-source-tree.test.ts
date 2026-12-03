@@ -420,6 +420,25 @@ export function useRegistry() {
     expect(fs.existsSync(path.join(temporary, ".react-doctor-unverified-jsx-config"))).toBe(true);
   });
 
+  it("materializes the selected JSX compiler for a nullish checked input", async () => {
+    const relativeConfig = "src/tsconfig.json";
+    const compiler = '{"compilerOptions":{"jsx":"react","jsxFactory":"configuredElement"}}';
+    const source = "export const Field = () => <input checked={undefined} defaultChecked />;";
+    await Effect.runPromise(
+      materializeSourceTree({
+        directory,
+        files: ["src/Field.tsx"],
+        tempDirectory,
+        readContent: () => Effect.succeed(source),
+        readSnapshotConfig: (paths) => {
+          expect(paths.has(relativeConfig)).toBe(true);
+          return Effect.succeed({ configs: new Map([[relativeConfig, compiler]]) });
+        },
+      }),
+    );
+    expect(fs.readFileSync(path.join(tempDirectory, relativeConfig), "utf8")).toBe(compiler);
+  });
+
   it("retains the compiler veto from an ancestor outside the selected checkout", async () => {
     const checkout = path.join(directory, "checkout");
     fs.mkdirSync(checkout);

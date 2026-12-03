@@ -145,6 +145,7 @@ describe("CROSS_FILE_RULE_IDS", () => {
       "advanced-event-handler-refs",
       "anchor-target-exists",
       "async-await-in-loop",
+      "checked-requires-onchange-or-readonly",
       "class-component-missing-component-will-unmount-teardown",
       "client-passive-event-listeners",
       "effect-listener-cleanup-reference-mismatch",

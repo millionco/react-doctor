@@ -16,6 +16,7 @@ import {
   isPlainMediaListenerCall,
 } from "./utils/is-closed-branch-media-effect.js";
 import { hasViteDefaultCallSourceProof } from "../../utils/read-vite-default-call-source-proof.js";
+import { hasUnsafeArrayIterationIntrinsics } from "../../utils/has-unsafe-array-iteration-intrinsics.js";
 import { flattenLogicalAndChain } from "../../utils/flatten-logical-and-chain.js";
 import { areNodesInMutuallyExclusiveBranches } from "../../utils/are-nodes-in-mutually-exclusive-branches.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
@@ -30,7 +31,10 @@ import { isInsideTryStatement } from "../../utils/is-inside-try-statement.js";
 import { hasAlternateReactHookProvider } from "../../utils/has-alternate-installed-react-provider.js";
 import { hasDeclaredCallableListenerRegistration } from "../../utils/has-declared-callable-listener-registration.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
-import { hasOwnedDocumentListenerPair } from "../../utils/has-owned-document-listener-pair.js";
+import {
+  hasOwnedDocumentListenerPair,
+  hasUnmodifiedGlobalDomListeners,
+} from "../../utils/has-owned-document-listener-pair.js";
 import { hasConfiguredReactJsxOverride } from "../../utils/has-configured-react-import-override.js";
 import { getClosedClassicReactJsxReceiver } from "../../utils/get-closed-classic-react-jsx-receiver.js";
 import { hasOpenJsxRefEventReceiver } from "../../utils/has-open-jsx-ref-event-receiver.js";
@@ -2641,7 +2645,11 @@ const resolveClosedDefaultEventList = (
       return false;
     }
   });
-  return hasUnmodeledEvaluation ? null : initial;
+  return hasUnmodeledEvaluation ||
+    hasUnsafeArrayIterationIntrinsics(program, context.scopes) ||
+    !hasUnmodifiedGlobalDomListeners(context.scopes, true)
+    ? null
+    : initial;
 };
 
 const resolvePrimitiveReplayableIteratorCollectionKey = (
@@ -2659,8 +2667,6 @@ const resolvePrimitiveReplayableIteratorCollectionKey = (
       ? `symbol:${symbol.id}`
       : null;
   }
-  if (!isPrivatePlainConstIdentifier(unwrappedExpression, context)) return null;
-  visitedSymbolIds.add(symbol.id);
   if (symbol.kind === "parameter") {
     const selectedDefault = resolveClosedDefaultEventList(symbol, context);
     if (!selectedDefault) return null;
@@ -2678,6 +2684,7 @@ const resolvePrimitiveReplayableIteratorCollectionKey = (
     return `symbol:${selectedSymbol.id}`;
   }
   if (!isPrivatePlainConstIdentifier(unwrappedExpression, context)) return null;
+  visitedSymbolIds.add(symbol.id);
   const initializer = symbol.initializer ? stripParenExpression(symbol.initializer) : null;
   const isPrimitiveArrayCollection = (collection: EsTreeNode | null): boolean => {
     if (!collection) return false;

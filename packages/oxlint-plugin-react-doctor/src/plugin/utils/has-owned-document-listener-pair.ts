@@ -51,9 +51,10 @@ const DOM_CAPABILITY_PROPERTIES = new Set([
 
 const JSX_FACTORY_DIRECTIVE = /@jsx(?:Runtime|ImportSource|Frag|Factory)?\b/i;
 
-const getDirectDocumentCall = (
+const getDirectGlobalListenerCall = (
   node: EsTreeNode | null | undefined,
   scopes: ScopeAnalysis,
+  allowWindowAndLiteralCapture = false,
 ): EsTreeNodeOfType<"CallExpression"> | null => {
   if (
     !isNodeOfType(node, "CallExpression") ||
@@ -62,15 +63,25 @@ const getDirectDocumentCall = (
     node.callee.computed ||
     node.callee.optional ||
     !isNodeOfType(node.callee.object, "Identifier") ||
-    node.callee.object.name !== "document" ||
+    (node.callee.object.name !== "document" &&
+      !(allowWindowAndLiteralCapture && node.callee.object.name === "window")) ||
     !scopes.isGlobalReference(node.callee.object) ||
-    node.arguments.length !== 2
+    (node.arguments.length !== 2 &&
+      !(
+        allowWindowAndLiteralCapture &&
+        node.arguments.length === 3 &&
+        isNodeOfType(node.arguments[2], "Literal") &&
+        typeof node.arguments[2].value === "boolean"
+      ))
   )
     return null;
   return node;
 };
 
-const hasUnmodifiedDocumentListeners = (scopes: ScopeAnalysis): boolean => {
+export const hasUnmodifiedGlobalDomListeners = (
+  scopes: ScopeAnalysis,
+  allowWindowAndLiteralCapture = false,
+): boolean => {
   let valid = true;
   walkAst(scopes.rootScope.node, (node) => {
     if (!valid) return false;
@@ -109,9 +120,8 @@ const hasUnmodifiedDocumentListeners = (scopes: ScopeAnalysis): boolean => {
     )
       return;
     const member = node.parent;
-    const call = getDirectDocumentCall(member?.parent, scopes);
+    const call = getDirectGlobalListenerCall(member?.parent, scopes, allowWindowAndLiteralCapture);
     valid =
-      node.name === "document" &&
       !!call &&
       call.callee === member &&
       (getStaticPropertyKeyName(call.callee) === "addEventListener" ||
@@ -150,7 +160,7 @@ const getStoredListenerFields = (
 ): ListenerField[] | null => {
   const fields: ListenerField[] = [];
   for (const statement of addStatements) {
-    const call = getDirectDocumentCall(getExpression(statement), scopes);
+    const call = getDirectGlobalListenerCall(getExpression(statement), scopes);
     if (!call || getStaticPropertyKeyName(call.callee) !== "addEventListener") return null;
     const [event, listener] = call.arguments;
     if (
@@ -495,7 +505,7 @@ export const hasOwnedDocumentListenerPair = (
   if (!fields) return false;
   const recordUses = new Set<EsTreeNode>([recordGuardRead]);
   for (const cleanupStatement of cleanup.slice(0, 2)) {
-    const call = getDirectDocumentCall(getExpression(cleanupStatement), scopes);
+    const call = getDirectGlobalListenerCall(getExpression(cleanupStatement), scopes);
     if (!call || getStaticPropertyKeyName(call.callee) !== "removeEventListener") return false;
     const [event, listener] = call.arguments;
     if (
@@ -533,7 +543,7 @@ export const hasOwnedDocumentListenerPair = (
   return (
     !!source &&
     !JSX_FACTORY_DIRECTIVE.test(source) &&
-    hasUnmodifiedDocumentListeners(scopes) &&
+    hasUnmodifiedGlobalDomListeners(scopes) &&
     ownsMountedGuard(owner.body, guardRead, mounted, releaseSymbol, scopes)
   );
 };

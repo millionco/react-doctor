@@ -48,6 +48,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   ...INK_RULE_IDS,
   "advanced-event-handler-refs",
   "async-await-in-loop",
+  "checked-requires-onchange-or-readonly",
   "client-passive-event-listeners",
   "class-component-missing-component-will-unmount-teardown",
   "effect-needs-cleanup",

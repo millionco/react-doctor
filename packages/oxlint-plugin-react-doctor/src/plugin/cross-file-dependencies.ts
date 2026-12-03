@@ -133,6 +133,7 @@ import { attachParentReferences } from "./utils/attach-parent-references.js";
 import {
   hasConfiguredJsxRuntime,
   mayNeedJsxRuntimeConfiguration,
+  mayUseNullishCheckedInputRuntime,
 } from "./utils/has-configured-jsx-runtime.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
@@ -1421,6 +1422,12 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["ink-no-raw-text", collectInkNoRawTextDependencies],
     ["advanced-event-handler-refs", collectImportedMemoizedHandlerDependencies],
     ["async-await-in-loop", collectImportedHostYieldDependencies],
+    [
+      "checked-requires-onchange-or-readonly",
+      ({ absoluteFilePath, sourceText }) => {
+        if (mayUseNullishCheckedInputRuntime(sourceText)) hasConfiguredJsxRuntime(absoluteFilePath);
+      },
+    ],
     ["client-passive-event-listeners", collectEffectValueHelperDependencies],
     [
       "class-component-missing-component-will-unmount-teardown",

@@ -127,8 +127,21 @@ export const hasConfiguredJsxRuntimeInManifest = (source: string): boolean => {
   }
 };
 
+export const mayUseNullishCheckedInputRuntime = (source: string): boolean => {
+  const hasEscape = source.includes("\\u");
+  return (
+    (source.includes("checked") || hasEscape) &&
+    (source.includes("<") || source.includes("createElement") || hasEscape) &&
+    (source.includes("null") ||
+      source.includes("undefined") ||
+      source.includes("void") ||
+      hasEscape)
+  );
+};
+
 export const mayNeedJsxRuntimeConfiguration = (source: string): boolean =>
-  source.includes("<") && (source.includes("map") || source.includes("\\u"));
+  (source.includes("<") && (source.includes("map") || source.includes("\\u"))) ||
+  mayUseNullishCheckedInputRuntime(source);
 
 const hasConfiguredJsxRuntimeFiles = (
   directory: string,

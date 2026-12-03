@@ -1,9 +1,18 @@
+import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { getClosedClassicReactJsxReceiver } from "../../utils/get-closed-classic-react-jsx-receiver.js";
+import { hasStockJsxRuntime } from "../../utils/has-configured-jsx-runtime.js";
+import { hasClosedStockReactObjectReferences } from "../../utils/has-closed-stock-react-object-references.js";
+import { hasDynamicScope } from "../../utils/has-dynamic-scope.js";
+import { hasJsxRuntimePragma } from "../../utils/has-jsx-runtime-pragma.js";
+import { isProvenUnmodifiedReactApiCall } from "../../utils/is-proven-unmodified-react-api-call.js";
 import { getJsxAttributeName } from "../../utils/get-jsx-attribute-name.js";
 import { isCreateElementCall } from "../../utils/is-create-element-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isNullishExpression } from "../../utils/is-nullish-expression.js";
+import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { resolveJsxElementType } from "../../utils/resolve-jsx-element-type.js";
 
 const MISSING_MESSAGE = "Your users can't toggle this input because `checked` has no `onChange`.";
@@ -37,7 +46,30 @@ interface AttributePresence {
   hasOnChangeOrReadOnly: boolean;
   hasSpread: boolean;
   hasTruthyDisabled: boolean;
+  hasAmbiguousCheckedValues: boolean;
 }
+
+const readStaticNullishProp = (
+  attribute: EsTreeNode | null,
+  scopes: ScopeAnalysis,
+): "null" | "undefined" | undefined => {
+  const value = isNodeOfType(attribute, "Property")
+    ? attribute.value
+    : isNodeOfType(attribute, "JSXAttribute") &&
+        isNodeOfType(attribute.value, "JSXExpressionContainer")
+      ? attribute.value.expression
+      : null;
+  if (!value || !isNullishExpression(value)) return undefined;
+  const expression = stripParenExpression(value);
+  if (isNodeOfType(expression, "Literal")) return "null";
+  if (
+    isNodeOfType(expression, "Identifier") &&
+    (!scopes.isGlobalReference(expression) || hasDynamicScope(scopes))
+  ) {
+    return undefined;
+  }
+  return "undefined";
+};
 
 // `checked={checked} defaultChecked={defaultChecked}` where BOTH values are
 // plain variable/member reads is the standard design-system forwarding
@@ -71,6 +103,7 @@ const collectFromJsxAttributes = (attributes: ReadonlyArray<EsTreeNode>): Attrib
   let hasOnChangeOrReadOnly = false;
   let hasSpread = false;
   let hasTruthyDisabled = false;
+  let hasAmbiguousCheckedValues = false;
   for (const attribute of attributes) {
     if (isNodeOfType(attribute, "JSXSpreadAttribute")) {
       hasSpread = true;
@@ -78,10 +111,16 @@ const collectFromJsxAttributes = (attributes: ReadonlyArray<EsTreeNode>): Attrib
     }
     if (!isNodeOfType(attribute, "JSXAttribute")) continue;
     const name = getJsxAttributeName(attribute.name);
+    if (name === "__proto__") hasAmbiguousCheckedValues = true;
     if (name === "checked") {
+      if (checkedNode) hasAmbiguousCheckedValues = true;
       checkedNode = attribute;
       checkedForwarded = jsxAttributeForwardsValue(attribute);
-    } else if (name === "defaultChecked" && !defaultCheckedNode) {
+    } else if (name === "defaultChecked") {
+      if (defaultCheckedNode) {
+        hasAmbiguousCheckedValues = true;
+        continue;
+      }
       defaultCheckedNode = attribute;
       defaultCheckedForwarded = jsxAttributeForwardsValue(attribute);
     } else if (name === "onChange" || name === "readOnly") hasOnChangeOrReadOnly = true;
@@ -94,6 +133,7 @@ const collectFromJsxAttributes = (attributes: ReadonlyArray<EsTreeNode>): Attrib
     hasOnChangeOrReadOnly,
     hasSpread,
     hasTruthyDisabled,
+    hasAmbiguousCheckedValues,
   };
 };
 
@@ -107,22 +147,30 @@ const collectFromObjectProperties = (
   let hasOnChangeOrReadOnly = false;
   let hasSpread = false;
   let hasTruthyDisabled = false;
+  let hasAmbiguousCheckedValues = false;
   for (const property of objectExpression.properties) {
     if (isNodeOfType(property, "SpreadElement")) {
       hasSpread = true;
       continue;
     }
     if (!isNodeOfType(property, "Property")) continue;
+    if (property.computed || property.kind !== "init") hasAmbiguousCheckedValues = true;
     const key = property.key;
     let propertyName: string | null = null;
     if (isNodeOfType(key, "Identifier")) propertyName = key.name;
     else if (isNodeOfType(key, "Literal") && typeof key.value === "string")
       propertyName = key.value;
     if (!propertyName) continue;
+    if (propertyName === "__proto__") hasAmbiguousCheckedValues = true;
     if (propertyName === "checked") {
+      if (checkedNode) hasAmbiguousCheckedValues = true;
       checkedNode = property;
       checkedForwarded = isForwardedValueExpression(property.value as EsTreeNode);
-    } else if (propertyName === "defaultChecked" && !defaultCheckedNode) {
+    } else if (propertyName === "defaultChecked") {
+      if (defaultCheckedNode) {
+        hasAmbiguousCheckedValues = true;
+        continue;
+      }
       defaultCheckedNode = property;
       defaultCheckedForwarded = isForwardedValueExpression(property.value as EsTreeNode);
     } else if (propertyName === "onChange" || propertyName === "readOnly")
@@ -140,6 +188,7 @@ const collectFromObjectProperties = (
     hasOnChangeOrReadOnly,
     hasSpread,
     hasTruthyDisabled,
+    hasAmbiguousCheckedValues,
   };
 };
 
@@ -157,17 +206,56 @@ export const checkedRequiresOnchangeOrReadonly = defineRule({
   create: (context) => {
     const settings = resolveSettings(context.settings);
 
-    const reportFromPresence = (presence: AttributePresence): void => {
+    let hasStockRuntime: boolean | undefined;
+    let hasClosedReactReferences: boolean | undefined;
+    let hasOrdinaryJsxFactory: boolean | undefined;
+    const { scopes } = context;
+    const program = scopes.rootScope.node;
+    const preservesExplicitValues = (call?: EsTreeNodeOfType<"CallExpression">): boolean => {
+      hasStockRuntime ??= hasStockJsxRuntime(context);
+      if (!hasStockRuntime) return false;
+      hasClosedReactReferences ??= hasClosedStockReactObjectReferences(program, scopes);
+      if (!hasClosedReactReferences) return false;
+      if (call)
+        return !call.optional && isProvenUnmodifiedReactApiCall(call, "createElement", scopes);
+      if (hasOrdinaryJsxFactory === undefined) {
+        const sourceText = context.getSourceText?.();
+        hasOrdinaryJsxFactory =
+          sourceText !== undefined &&
+          !hasJsxRuntimePragma({ program, filename: context.filename ?? "", sourceText }) &&
+          getClosedClassicReactJsxReceiver(scopes) !== null;
+      }
+      return hasOrdinaryJsxFactory;
+    };
+
+    const reportFromPresence = (
+      presence: AttributePresence,
+      call?: EsTreeNodeOfType<"CallExpression">,
+    ): void => {
+      const { checkedNode, defaultCheckedNode } = presence;
+      if (!checkedNode) return;
+      const canReadValue = !presence.hasSpread && !presence.hasAmbiguousCheckedValues;
+      let checkedValue = canReadValue ? readStaticNullishProp(checkedNode, scopes) : undefined;
+      let defaultCheckedValue = canReadValue
+        ? readStaticNullishProp(defaultCheckedNode, scopes)
+        : undefined;
+      if ((checkedValue || defaultCheckedValue) && !preservesExplicitValues(call)) {
+        checkedValue = undefined;
+        defaultCheckedValue = undefined;
+      }
+      // React treats only undefined as absent for the mixed-prop warning.
       if (
-        presence.checkedNode &&
-        presence.defaultCheckedNode &&
+        defaultCheckedNode &&
+        checkedValue !== "undefined" &&
+        defaultCheckedValue !== "undefined" &&
         !presence.bothCheckedAndDefaultForwarded &&
         !settings.ignoreExclusiveCheckedAttribute
       ) {
-        context.report({ node: presence.checkedNode, message: EXCLUSIVE_MESSAGE });
+        context.report({ node: checkedNode, message: EXCLUSIVE_MESSAGE });
       }
+      // Neither null nor undefined makes a checked input controlled.
       if (
-        presence.checkedNode &&
+        checkedValue === undefined &&
         !presence.hasOnChangeOrReadOnly &&
         !presence.hasSpread &&
         !presence.hasTruthyDisabled &&
@@ -177,7 +265,7 @@ export const checkedRequiresOnchangeOrReadonly = defineRule({
         // runtime, so their absence in the explicit attributes isn't
         // proof, and React's own controlled-checkbox warning exempts
         // `disabled` inputs (users can't toggle them anyway).
-        context.report({ node: presence.checkedNode, message: MISSING_MESSAGE });
+        context.report({ node: checkedNode, message: MISSING_MESSAGE });
       }
     };
 
@@ -193,7 +281,7 @@ export const checkedRequiresOnchangeOrReadonly = defineRule({
         if (!isNodeOfType(firstArgument, "Literal") || firstArgument.value !== "input") return;
         const propsArgument = node.arguments[1];
         if (!propsArgument || !isNodeOfType(propsArgument, "ObjectExpression")) return;
-        reportFromPresence(collectFromObjectProperties(propsArgument));
+        reportFromPresence(collectFromObjectProperties(propsArgument), node);
       },
     };
   },

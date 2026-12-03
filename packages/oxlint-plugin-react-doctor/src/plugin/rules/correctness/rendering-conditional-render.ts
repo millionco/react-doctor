@@ -1,7 +1,7 @@
 import { isLocalStringFormatterResult } from "./utils/is-local-string-formatter-result.js";
 import { isClosedStringStateBinding } from "./utils/is-closed-string-state-binding.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
-import { isBooleanResultExpression } from "../../utils/is-boolean-result-expression.js";
+import { hasOnlyBooleanResults } from "./utils/has-only-boolean-results.js";
 import { defineRule } from "../../utils/define-rule.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
@@ -91,7 +91,7 @@ export const renderingConditionalRender = defineRule({
         const symbol = context.scopes.symbolFor(left);
         if (
           symbol &&
-          (isBooleanResultExpression(getDirectConstInitializer(symbol)) ||
+          (hasOnlyBooleanResults(getDirectConstInitializer(symbol)) ||
             isLocalStringFormatterResult(symbol, context.scopes) ||
             isClosedStringStateBinding(symbol, context.scopes))
         )

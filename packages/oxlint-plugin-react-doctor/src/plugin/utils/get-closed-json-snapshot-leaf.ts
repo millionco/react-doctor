@@ -333,6 +333,7 @@ export const getClosedJsonSnapshotLeaf = ({
     if (isNodeOfType(child, "JSXText")) continue;
     if (!isNodeOfType(child, "JSXExpressionContainer")) return null;
     const expression = stripParenExpression(child.expression);
+    if (isNodeOfType(expression, "JSXEmptyExpression")) continue;
     if (isNodeOfType(expression, "Identifier") && scopes.symbolFor(expression) === itemSymbol)
       itemChildCount += 1;
     else if (!isClosedJsonSnapshotOrdinalPresentation(expression, indexSymbol, scopes)) return null;

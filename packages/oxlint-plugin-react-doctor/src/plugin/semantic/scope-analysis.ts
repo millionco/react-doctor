@@ -40,7 +40,6 @@ export type ScopeKind =
   | "function"
   | "function-body"
   | "arrow-function"
-  | "function-body"
   | "method"
   | "block"
   | "class"

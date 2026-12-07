@@ -102,6 +102,20 @@ describe("loadFuzzCorpus", () => {
     expect(isolated.find((entry) => entry.relativePath === "logical.tsx")).not.toHaveProperty(
       "fixtureFilename",
     );
+    expect(loadFuzzCorpus(directory, { isolatedFixtureDirectory })).toHaveLength(2);
+  });
+
+  it("ignores symlinks while loading corpus seeds", () => {
+    const directory = makeCorpusDirectory();
+    const externalDirectory = makeCorpusDirectory();
+    fs.writeFileSync(path.join(externalDirectory, "external.tsx"), "export const external = true;");
+    fs.writeFileSync(path.join(directory, "local.tsx"), "export const local = true;");
+    fs.symlinkSync(
+      path.join(externalDirectory, "external.tsx"),
+      path.join(directory, "linked.tsx"),
+    );
+
+    expect(loadFuzzCorpus(directory).map((entry) => entry.relativePath)).toEqual(["local.tsx"]);
   });
 
   it.each(["tsx", "ts", "jsx", "js"])("loads .%s source files", (extension) => {

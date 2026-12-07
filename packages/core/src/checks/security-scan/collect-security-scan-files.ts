@@ -29,11 +29,11 @@ interface SecurityScanCandidate {
 const readScannedFile = (candidate: SecurityScanCandidate): ScannedFile | null => {
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(candidate.absolutePath);
+    stat = fs.lstatSync(candidate.absolutePath);
   } catch {
     return null;
   }
-  if (!stat.isFile()) return null;
+  if (stat.isSymbolicLink() || !stat.isFile()) return null;
 
   const isGeneratedBundle =
     candidate.isGeneratedBundleByName || isLargeMinifiedFile(candidate.absolutePath);

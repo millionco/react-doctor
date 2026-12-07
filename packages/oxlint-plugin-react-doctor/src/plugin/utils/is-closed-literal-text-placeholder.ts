@@ -10,6 +10,7 @@ import { getRuntimeGuardedStringBinding } from "./get-runtime-guarded-string-bin
 import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
+import { getStaticStringExpression } from "./get-static-string-expression.js";
 import { getStaticTemplateLiteralValue } from "./get-static-template-literal-value.js";
 import { isFunctionLike } from "./is-function-like.js";
 import { isNodeOfType } from "./is-node-of-type.js";
@@ -26,16 +27,6 @@ interface TextPlaceholderInput {
 }
 
 const EMPTY_PRIMITIVE_BINDINGS: ReadonlySet<SymbolDescriptor> = new Set();
-
-const getStaticString = (node: EsTreeNode): string | null => {
-  const expression = stripParenExpression(node);
-  if (isNodeOfType(expression, "Literal") && typeof expression.value === "string") {
-    return expression.value;
-  }
-  return isNodeOfType(expression, "TemplateLiteral")
-    ? getStaticTemplateLiteralValue(expression)
-    : null;
-};
 
 const isPrimitiveLiteral = (node: EsTreeNode): boolean =>
   (isNodeOfType(node, "Literal") &&
@@ -273,7 +264,9 @@ const isClosedTemplateTableRead = (
     !table ||
     !isNodeOfType(array, "ArrayExpression") ||
     !array.elements.length ||
-    !array.elements.every((element) => element !== null && getStaticString(element) !== null) ||
+    !array.elements.every(
+      (element) => element !== null && getStaticStringExpression(element) !== null,
+    ) ||
     isNodeOfType(table.declarationNode.parent?.parent, "ExportNamedDeclaration")
   ) {
     return false;
@@ -430,7 +423,7 @@ export const isClosedLiteralTextPlaceholder = ({
   }
   const splitMember = stripParenExpression(split.callee);
   if (!isNodeOfType(splitMember, "MemberExpression")) return false;
-  if (getStaticString(split.arguments[0]) === null) return false;
+  if (getStaticStringExpression(split.arguments[0]) === null) return false;
 
   const sourceAliases = new WeakSet<EsTreeNode>();
   let source = stripParenExpression(splitMember.object);
@@ -441,7 +434,7 @@ export const isClosedLiteralTextPlaceholder = ({
     sourceAliases.add(initializer);
     source = stripParenExpression(initializer);
   }
-  const literal = getStaticString(source);
+  const literal = getStaticStringExpression(source);
   const selection = isNodeOfType(source, "MemberExpression") ? source : undefined;
   if (selection ? !isClosedTemplateTableRead(selection, scopes) : literal === null) {
     return false;

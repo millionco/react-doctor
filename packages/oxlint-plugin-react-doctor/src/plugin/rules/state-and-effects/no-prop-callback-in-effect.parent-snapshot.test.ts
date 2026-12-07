@@ -68,6 +68,17 @@ describe("no-prop-callback-in-effect parent snapshots", () => {
     expect(result.diagnostics).toHaveLength(0);
   });
 
+  it("recognizes a snapshot guarded by a swapped typeof string check", () => {
+    const result = runSnapshotWithProvider(
+      normalizedModuleSource.replace(
+        'typeof committed === "string"',
+        '"string" === typeof committed',
+      ),
+    );
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
   it.each(["react", "react-dom"] as const)(
     "retains a guarded snapshot warning for an alternate installed %s",
     (packageName) => {

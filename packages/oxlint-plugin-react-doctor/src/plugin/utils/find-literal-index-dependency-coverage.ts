@@ -20,17 +20,21 @@ interface LiteralIndexDependencyInput {
   scopes: ScopeAnalysis;
 }
 
+interface LiteralIndexRead {
+  readonly index: number;
+  readonly optional: boolean;
+}
+
 const hasOpaqueScopeCache = new WeakMap<EsTreeNode, boolean>();
 const symbolSupportByAnalysis = new WeakMap<ScopeAnalysis, WeakMap<SymbolDescriptor, boolean>>();
 
-const getLiteralIndexRead = (identifier: EsTreeNode): number | null => {
+const getLiteralIndexRead = (identifier: EsTreeNode): LiteralIndexRead | null => {
   const referenceRoot = findTransparentExpressionRoot(identifier);
   const member = referenceRoot.parent;
   if (
     !isNodeOfType(member, "MemberExpression") ||
     member.object !== referenceRoot ||
     !member.computed ||
-    member.optional ||
     !isNodeOfType(member.property, "Literal") ||
     typeof member.property.value !== "number" ||
     !Number.isSafeInteger(member.property.value) ||
@@ -49,8 +53,11 @@ const getLiteralIndexRead = (identifier: EsTreeNode): number | null => {
   ) {
     return null;
   }
-  return member.property.value;
+  return { index: member.property.value, optional: member.optional };
 };
+
+const getLiteralIndexReadKey = (read: LiteralIndexRead): string =>
+  `${read.optional ? "optional" : "direct"}:${read.index}`;
 
 const hasSupportedIndexProvider = (symbol: SymbolDescriptor, owner: EsTreeNode): boolean => {
   if (symbol.kind === "parameter") {
@@ -120,21 +127,21 @@ export const findLiteralIndexDependencyCoverage = ({
   const coveredRoots = new Set<string>();
   if (missingCaptureKeys.length === 0) return coveredRoots;
   const missingNames = new Set(missingCaptureKeys);
-  const declaredIndexesBySymbol = new Map<SymbolDescriptor, Set<number>>();
+  const declaredIndexKeysBySymbol = new Map<SymbolDescriptor, Set<string>>();
   for (const dependency of dependencies.elements) {
     if (!dependency || isNodeOfType(dependency, "SpreadElement")) return coveredRoots;
     const member = stripParenExpression(dependency);
     if (!isNodeOfType(member, "MemberExpression")) continue;
     const identifier = stripParenExpression(member.object);
     if (!isNodeOfType(identifier, "Identifier") || !missingNames.has(identifier.name)) continue;
-    const index = getLiteralIndexRead(identifier);
+    const read = getLiteralIndexRead(identifier);
     const symbol = scopes.symbolFor(identifier);
-    if (index === null || !symbol) continue;
-    const declaredIndexes = declaredIndexesBySymbol.get(symbol) ?? new Set<number>();
-    declaredIndexes.add(index);
-    declaredIndexesBySymbol.set(symbol, declaredIndexes);
+    if (!read || !symbol) continue;
+    const declaredIndexKeys = declaredIndexKeysBySymbol.get(symbol) ?? new Set<string>();
+    declaredIndexKeys.add(getLiteralIndexReadKey(read));
+    declaredIndexKeysBySymbol.set(symbol, declaredIndexKeys);
   }
-  if (declaredIndexesBySymbol.size === 0) return coveredRoots;
+  if (declaredIndexKeysBySymbol.size === 0) return coveredRoots;
   const capturesBySymbol = new Map<SymbolDescriptor, ReferenceDescriptor[]>();
   const symbolsByName = new Map<string, SymbolDescriptor>();
   const ambiguousNames = new Set<string>();
@@ -144,7 +151,7 @@ export const findLiteralIndexDependencyCoverage = ({
     const previousSymbol = symbolsByName.get(symbol.name);
     if (previousSymbol && previousSymbol !== symbol) ambiguousNames.add(symbol.name);
     symbolsByName.set(symbol.name, symbol);
-    if (!declaredIndexesBySymbol.has(symbol)) continue;
+    if (!declaredIndexKeysBySymbol.has(symbol)) continue;
     const captures = capturesBySymbol.get(symbol) ?? [];
     captures.push(reference);
     capturesBySymbol.set(symbol, captures);
@@ -162,17 +169,18 @@ export const findLiteralIndexDependencyCoverage = ({
       symbolSupport.set(symbol, isSupported);
     }
     if (!isSupported) continue;
-    const declaredIndexes = declaredIndexesBySymbol.get(symbol);
-    if (!declaredIndexes) continue;
+    const declaredIndexKeys = declaredIndexKeysBySymbol.get(symbol);
+    if (!declaredIndexKeys) continue;
     const initializer = symbol.initializer ? stripParenExpression(symbol.initializer) : null;
     if (
       captures.every((reference) => {
-        const index = getLiteralIndexRead(reference.identifier);
+        const read = getLiteralIndexRead(reference.identifier);
         return (
           findEnclosingFunction(reference.identifier) === callback &&
-          index !== null &&
-          declaredIndexes.has(index) &&
-          (!isNodeOfType(initializer, "ArrayExpression") || Boolean(initializer.elements[index]))
+          read !== null &&
+          declaredIndexKeys.has(getLiteralIndexReadKey(read)) &&
+          (!isNodeOfType(initializer, "ArrayExpression") ||
+            Boolean(initializer.elements[read.index]))
         );
       })
     ) {

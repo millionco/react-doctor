@@ -1,8 +1,10 @@
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { getFinalSequenceExpressionValue } from "../../utils/get-final-sequence-expression-value.js";
 import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isPrimitiveLiteral } from "../../utils/is-primitive-literal.js";
 import { isReactApiCall } from "../../utils/is-react-api-call.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
@@ -140,6 +142,31 @@ const isExemptNewExpression = (
   );
 };
 
+const getInitializerControlValue = (
+  expression: EsTreeNode,
+): { truthy: boolean; nullish: boolean } | null => {
+  const result = getFinalSequenceExpressionValue(expression);
+  if (isNodeOfType(result, "UnaryExpression")) {
+    if (result.operator === "void") return { truthy: false, nullish: true };
+    const argument = stripParenExpression(result.argument);
+    if (
+      (result.operator === "+" || result.operator === "-") &&
+      isNodeOfType(argument, "Literal") &&
+      typeof argument.value === "number"
+    ) {
+      return { truthy: Boolean(argument.value), nullish: false };
+    }
+  }
+  if (
+    !isNodeOfType(result, "Literal") ||
+    !isPrimitiveLiteral(result) ||
+    ("bigint" in result && typeof result.value !== "bigint")
+  ) {
+    return null;
+  }
+  return { truthy: Boolean(result.value), nullish: result.value === null };
+};
+
 const findReportableEagerNewExpression = (
   initializer: EsTreeNode,
   context: RuleContext,
@@ -161,13 +188,27 @@ const findReportableEagerNewExpression = (
       continue;
     }
     if (isNodeOfType(expression, "ConditionalExpression")) {
-      pendingExpressions.push(expression.alternate, expression.consequent, expression.test);
+      const test = getInitializerControlValue(expression.test);
+      if (test?.truthy !== true) pendingExpressions.push(expression.alternate);
+      if (test?.truthy !== false) pendingExpressions.push(expression.consequent);
+      // Knowing the test's value does not make its evaluation inert.
+      pendingExpressions.push(expression.test);
       continue;
     }
-    if (
-      isNodeOfType(expression, "LogicalExpression") ||
-      isNodeOfType(expression, "BinaryExpression")
-    ) {
+    if (isNodeOfType(expression, "LogicalExpression")) {
+      const left = getInitializerControlValue(expression.left);
+      if (
+        !left ||
+        (expression.operator === "&&" && left.truthy) ||
+        (expression.operator === "||" && !left.truthy) ||
+        (expression.operator === "??" && left.nullish)
+      ) {
+        pendingExpressions.push(expression.right);
+      }
+      pendingExpressions.push(expression.left);
+      continue;
+    }
+    if (isNodeOfType(expression, "BinaryExpression")) {
       pendingExpressions.push(expression.right, expression.left);
       continue;
     }

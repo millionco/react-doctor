@@ -127,8 +127,11 @@ export const hasConfiguredJsxRuntimeInManifest = (source: string): boolean => {
   }
 };
 
+export const mayHaveNativeDoubleClickHandler = (source: string): boolean =>
+  source.includes("<") && (source.includes("onDoubleClick") || source.includes("\\u"));
+
 export const mayNeedJsxRuntimeConfiguration = (source: string): boolean =>
-  source.includes("<") && (source.includes("map") || source.includes("\\u"));
+  mayHaveNativeDoubleClickHandler(source) || (source.includes("<") && source.includes("map"));
 
 const hasConfiguredJsxRuntimeFiles = (
   directory: string,

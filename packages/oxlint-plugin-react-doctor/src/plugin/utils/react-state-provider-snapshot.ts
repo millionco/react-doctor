@@ -7,7 +7,10 @@ import {
   hasAlternateInstalledReactProvider,
   hasStockInstalledReactJsxRuntime,
 } from "./has-alternate-installed-react-provider.js";
-import { hasConfiguredJsxRuntime } from "./has-configured-jsx-runtime.js";
+import {
+  hasConfiguredJsxRuntime,
+  mayHaveNativeDoubleClickHandler,
+} from "./has-configured-jsx-runtime.js";
 import {
   hasConfiguredReactHookOverride,
   hasConfiguredReactImportOverride,
@@ -152,6 +155,7 @@ export const mayUsePushedNativeListenerCleanup = (source: string): boolean =>
 
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseFixedLiteralJsxReduction(source) ||
+  mayHaveNativeDoubleClickHandler(source) ||
   mayUseCallbackRefReactStateProvider(source) ||
   mayUseNativeMeasurementHelper(source) ||
   mayUseClosedContextualCollectionCleanup(source) ||
@@ -242,6 +246,8 @@ export const getReactProviderMaterializationKind = (
 ): "react" | "jsx" | null => {
   if (
     mayUseFixedLiteralJsxReduction(source) ||
+    (mayHaveNativeDoubleClickHandler(source) &&
+      (imports === undefined || hasNamedReactStateImport(imports))) ||
     (mayUseNativeMeasurementHelper(source) &&
       (imports === undefined || hasNamedReactMeasurementImports(imports)))
   ) {
@@ -343,7 +349,8 @@ export const captureReactStateProviderSnapshot = (
           jsxDialect:
             mayUseCallbackRefReactStateProvider(source) ||
             mayUseNativeMeasurementHelper(source) ||
-            mayUseFixedLiteralJsxReduction(source)
+            mayUseFixedLiteralJsxReduction(source) ||
+            mayHaveNativeDoubleClickHandler(source)
               ? resolveStockReactJsxDialect(filename, scope)
               : undefined,
           externalStoreProviders,

@@ -46,6 +46,7 @@ import { walkOwnFunctionScope } from "../../utils/walk-own-function-scope.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
+import { collectDetachedNativeDivEvents } from "./utils/collect-detached-native-div-events.js";
 import { resolveStateWriteSite } from "./utils/collect-effect-state-write-facts.js";
 import { isClosedBooleanTimerWaiter } from "./utils/is-closed-boolean-timer-waiter.js";
 import { getProgramAnalysis } from "./utils/effect/get-program-analysis.js";
@@ -1099,6 +1100,7 @@ interface OwnedCancellationUses {
 
 interface AsyncCancellationAnalysis extends OwnedCancellationUses {
   readonly cleanupWrites: ReadonlyMap<string, boolean>;
+  readonly detachedNativeDivEvents: ReadonlySet<EsTreeNode>;
   readonly transfers?: WhileTransferStates;
 }
 
@@ -1217,12 +1219,16 @@ const collectOrderedAsyncEvents = (
 ): EsTreeNode[] => {
   const events: EsTreeNode[] = [];
   walkWithoutNestedFunctions(root, (child: EsTreeNode) => {
+    const preservesCancellationGuard = cancellation?.detachedNativeDivEvents.has(child);
     if (
       (isNodeOfType(child, "AwaitExpression") ||
         (isNodeOfType(child, "ForOfStatement") && child.await === true) ||
         (isNodeOfType(child, "CallExpression") &&
-          (cancellation || isStateDispatcherCall(child, context))) ||
-        (cancellation && isPotentiallyReentrantAsyncEvent(child, cancellation, context))) &&
+          ((cancellation && !preservesCancellationGuard) ||
+            isStateDispatcherCall(child, context))) ||
+        (cancellation &&
+          !preservesCancellationGuard &&
+          isPotentiallyReentrantAsyncEvent(child, cancellation, context))) &&
       isNodeReachableWithinFunction(child, context)
     ) {
       events.push(child);
@@ -2475,6 +2481,20 @@ const hasUnsafePostAwaitSetter = (
   const statements = isNodeOfType(body, "BlockStatement")
     ? (body.body as EsTreeNode[])
     : [body as EsTreeNode];
+  const ownedUses = collectOwnedCancellationUses(
+    effectCallback,
+    abortProtectedControllers,
+    cleanupFunctions,
+    context,
+  );
+  const reentryProbe: AsyncCancellationAnalysis = {
+    cleanupWrites,
+    ...ownedUses,
+    detachedNativeDivEvents: new Set(),
+  };
+  const detachedNativeDivEvents = collectDetachedNativeDivEvents(asyncFunction, context, (node) =>
+    isPotentiallyReentrantAsyncEvent(node, reentryProbe, context),
+  );
   return analyzeAsyncStatements(
     statements,
     [
@@ -2499,12 +2519,8 @@ const hasUnsafePostAwaitSetter = (
         cleanupWrites,
         context,
       ),
-      ...collectOwnedCancellationUses(
-        effectCallback,
-        abortProtectedControllers,
-        cleanupFunctions,
-        context,
-      ),
+      ...ownedUses,
+      detachedNativeDivEvents,
     },
   ).hasUnsafeSetter;
 };

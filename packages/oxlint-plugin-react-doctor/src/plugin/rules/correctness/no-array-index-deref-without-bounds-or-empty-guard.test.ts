@@ -351,6 +351,39 @@ describe("no-array-index-deref-without-bounds-or-empty-guard", () => {
     expect(result.diagnostics).toHaveLength(1);
   });
 
+  it.each([
+    'const read = () => `role::${"task"}`.split("::")[1].trim();',
+    'const read = () => `a::${0}::b`.split("::")[2].trim();',
+    'const read = () => `${"a"}aaaa`.split("aa")[2].trim();',
+    'const read = () => { const text = `hello:world`; return text.split(":")[1].trim(); };',
+    'const read = () => { const text = `hello\\x3A${"task"}`; return text.split(":")[1].trim(); };',
+    'const read = (input) => { const label = input; if (typeof label !== "string") return ""; return `a::${label}::b`.split("::")[2].trim(); };',
+  ])("accepts split parts guaranteed by a template with inert substitutions: %s", (code) => {
+    const result = runRule(noArrayIndexDerefWithoutBoundsOrEmptyGuard, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    'const read = (input) => `a::${input}`.split("::")[1].trim();',
+    'const read = (input) => `a::${input()}`.split("::")[1].trim();',
+    'const read = (input) => { const label = input; const other = "task"; if (typeof other === "string") return `a::${label}`.split("::")[1].trim(); };',
+    'const read = (input) => { const label = input; if (typeof label !== "string") return `a::${label}`.split("::")[1].trim(); };',
+    'const read = () => { const part = { toString: () => { replaceSplit(); return "task"; } }; return `a::${part}`.split("::")[1].trim(); };',
+    'const read = () => `a:${"x"}:b`.split("::")[1].trim();',
+    'const read = () => `a::${"x"}`.split("::")[2].trim();',
+    'const read = () => `a::${"x"}`.split("::", 1)[1].trim();',
+    'const read = () => `a::${"x"}`.split("::")[1.5].trim();',
+    'const read = () => `a::${"x"}`.split(/!/)[1].trim();',
+    'const read = (separator) => `a::${"x"}`.split(separator)[1].trim();',
+    'const read = () => tag`a::${"x"}`.split("::")[1].trim();',
+    'String.prototype.split = customSplit; const read = () => `a::${"x"}`.split("::")[1].trim();',
+  ])("retains unproven template split warnings: %s", (code) => {
+    const result = runRule(noArrayIndexDerefWithoutBoundsOrEmptyGuard, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
   it("does not flag the ternary double-match idiom (test repeats the same match call)", () => {
     const result = runRule(
       noArrayIndexDerefWithoutBoundsOrEmptyGuard,

@@ -2,6 +2,13 @@ import { defineRule } from "../../utils/define-rule.js";
 import { containsDirectAwait } from "../../utils/contains-direct-await.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import type { ScopeAnalysis } from "../../semantic/scope-analysis.js";
+import { isDescendantScope } from "../../semantic/scope-analysis.js";
+import { containsPotentialDirectEval } from "../../utils/contains-potential-direct-eval.js";
+import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
+import { findTransparentExpressionRoot } from "../../utils/find-transparent-expression-root.js";
+import { getStaticPropertyName } from "../../utils/get-static-property-name.js";
+import { isErasedTypeScriptBinding } from "../../utils/is-erased-typescript-binding.js";
+import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-target.js";
 import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import type { RuleContext } from "../../utils/rule-context.js";
@@ -107,43 +114,113 @@ const bodyAwaitsAccumulator = (fn: FunctionExpressionLike, accumulatorName: stri
   return awaitsAccumulator;
 };
 
+const isOtherArgumentsRead = (member: EsTreeNodeOfType<"MemberExpression">): boolean => {
+  const property = member.property;
+  const key =
+    getStaticPropertyName(member) ??
+    (member.computed && isNodeOfType(property, "Literal") && typeof property.value === "number"
+      ? String(property.value)
+      : null);
+  // Array reducers receive the value, index, and source array after the accumulator.
+  if (key !== "length" && key !== "1" && key !== "2" && key !== "3") return false;
+
+  const memberRoot = findTransparentExpressionRoot(member);
+  const consumer = memberRoot.parent;
+  // Calling a member or using it as a tag exposes the arguments object as its receiver.
+  return (
+    !isWithinAssignmentTarget(memberRoot) &&
+    !(isNodeOfType(consumer, "CallExpression") && consumer.callee === memberRoot) &&
+    !(isNodeOfType(consumer, "TaggedTemplateExpression") && consumer.tag === memberRoot)
+  );
+};
+
+const hasUninspectableAccumulatorAccess = (
+  reducer: FunctionExpressionLike,
+  scopes: ScopeAnalysis,
+): boolean => {
+  if (containsPotentialDirectEval(reducer)) return true;
+  const reducerScope = scopes.ownScopeFor(reducer);
+  let opaque = false;
+  walkAst(reducer, (node) => {
+    if (opaque) return false;
+    if (isNodeOfType(node, "WithStatement")) {
+      opaque = true;
+      return false;
+    }
+    if (
+      !isNodeOfType(reducer, "FunctionExpression") ||
+      !isNodeOfType(node, "Identifier") ||
+      node.name !== "arguments"
+    ) {
+      return;
+    }
+    const reference = scopes.referenceFor(node);
+    if (!reference) return;
+    let owner = findEnclosingFunction(node);
+    while (isNodeOfType(owner, "ArrowFunctionExpression")) owner = findEnclosingFunction(owner);
+    if (owner !== reducer) return;
+
+    // The scope table has no implicit arguments symbol. A binding outside this
+    // function cannot shadow its own arguments object.
+    const binding = reference.resolvedSymbol;
+    if (
+      binding &&
+      reducerScope &&
+      (binding.kind === "const" || binding.kind === "let" || binding.kind === "parameter") &&
+      isDescendantScope(binding.scope, reducerScope) &&
+      !isErasedTypeScriptBinding(binding)
+    ) {
+      return;
+    }
+    const receiver = findTransparentExpressionRoot(node);
+    const member = receiver.parent;
+    opaque =
+      !isNodeOfType(member, "MemberExpression") ||
+      member.object !== receiver ||
+      !isOtherArgumentsRead(member);
+  });
+  return opaque;
+};
+
 const bodyAwaitsLeadingAccumulatorAlias = (
   reducer: FunctionExpressionLike,
   accumulator: EsTreeNodeOfType<"Identifier">,
   scopes: ScopeAnalysis,
 ): boolean => {
   if (!isNodeOfType(reducer.body, "BlockStatement")) return false;
-  const [aliasStatement, resolutionStatement] = reducer.body.body;
-  if (
-    !isNodeOfType(aliasStatement, "VariableDeclaration") ||
-    aliasStatement.declarations.length !== 1 ||
-    !isNodeOfType(resolutionStatement, "VariableDeclaration") ||
-    resolutionStatement.declarations.length !== 1
-  ) {
-    return false;
+  let inputSymbol = scopes.symbolFor(accumulator);
+  if (!inputSymbol) return false;
+  let aliases = 0;
+
+  // Follow only a leading sequence of plain bindings. A property read, a
+  // write, or any other statement can observe the unresolved accumulator.
+  for (const statement of reducer.body.body) {
+    if (!isNodeOfType(statement, "VariableDeclaration") || statement.declarations.length !== 1) {
+      return false;
+    }
+    const [declaration] = statement.declarations;
+    if (!declaration.init || !isNodeOfType(declaration.id, "Identifier")) return false;
+
+    const initializer = stripParenExpression(declaration.init);
+    const awaited = isNodeOfType(initializer, "AwaitExpression");
+    const input = awaited ? stripParenExpression(initializer.argument) : initializer;
+    if (
+      !isNodeOfType(input, "Identifier") ||
+      scopes.symbolFor(input) !== inputSymbol ||
+      inputSymbol.references.some((reference) => reference.identifier !== input)
+    ) {
+      return false;
+    }
+    if (awaited) {
+      return aliases > 0 && (aliases === 1 || !hasUninspectableAccumulatorAccess(reducer, scopes));
+    }
+
+    const alias = scopes.symbolFor(declaration.id);
+    if (!alias || getDirectConstInitializer(alias) !== declaration.init) return false;
+    inputSymbol = alias;
+    aliases += 1;
   }
-
-  const resultDeclaration = resolutionStatement.declarations[0];
-  if (!resultDeclaration?.init || !isNodeOfType(resultDeclaration.id, "Identifier")) return false;
-  const awaitedExpression = stripParenExpression(resultDeclaration.init);
-  if (!isNodeOfType(awaitedExpression, "AwaitExpression")) return false;
-  const awaitedAlias = stripParenExpression(awaitedExpression.argument);
-  if (!isNodeOfType(awaitedAlias, "Identifier")) return false;
-
-  const aliasSymbol = scopes.symbolFor(awaitedAlias);
-  const accumulatorSymbol = scopes.symbolFor(accumulator);
-  if (!aliasSymbol || !accumulatorSymbol || aliasSymbol.declarationNode.parent !== aliasStatement) {
-    return false;
-  }
-
-  const initializer = getDirectConstInitializer(aliasSymbol);
-  const aliasedValue = initializer ? stripParenExpression(initializer) : null;
-  return (
-    isNodeOfType(aliasedValue, "Identifier") &&
-    scopes.symbolFor(aliasedValue) === accumulatorSymbol &&
-    accumulatorSymbol.references.every((reference) => reference.identifier === aliasedValue) &&
-    aliasSymbol.references.every((reference) => reference.identifier === awaitedAlias)
-  );
+  return false;
 };
 
 export const jsAsyncReduceWithoutAwaitedAcc = defineRule({

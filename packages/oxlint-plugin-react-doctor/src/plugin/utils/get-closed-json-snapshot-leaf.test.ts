@@ -108,6 +108,21 @@ describe("getClosedJsonSnapshotLeaf", () => {
     expect(certificate?.targetPath).toEqual(["articles"]);
   });
 
+  it("allows comments alongside the fixed native text value", () => {
+    const certificate = inspectLeaf(
+      `export const Leaf = props => <section>{props.articles.map((article, position) => <p key={position}>{/* Label */}{position + 1}. {article}{/* End */}</p>)}</section>;`,
+    );
+    expect(certificate?.targetPath).toEqual(["articles"]);
+  });
+
+  it("requires a text value when the keyed element contains only a comment", () => {
+    expect(
+      inspectLeaf(
+        `export const Leaf = props => <section>{props.articles.map((article, position) => <p key={position}>{/* Empty */}</p>)}</section>;`,
+      ),
+    ).toBeNull();
+  });
+
   it("resolves destructured props and a nested selected path", () => {
     const certificate = inspectLeaf(
       `export const Leaf = ({ config }) => <div>{config.details.articles.map((article, position) => <p key={position}>{article}</p>)}</div>;`,

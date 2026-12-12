@@ -3,6 +3,8 @@ import { enclosingComponentOrHookName } from "../../utils/enclosing-component-or
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 import { getImportBindingForName } from "../../utils/find-import-source-for-name.js";
+import { getImportedName } from "../../utils/get-imported-name.js";
+import { getValueImportSource } from "../../utils/get-value-import-declaration.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 
@@ -58,8 +60,7 @@ for (const factory of STORE_FACTORIES) {
   STORE_FACTORY_LOOKUP.set(factory.exportedName, [...bucket, factory]);
 }
 
-// Resolves a CallExpression callee to the StoreApi it points at, or
-// null if it doesn't point at one. Handles:
+// Looks up the possible store factory before requesting scope analysis. Handles:
 //
 //   1. Bare Identifier callees    — `create(...)` where `create` was
 //      named-imported (possibly renamed) from a supported library.
@@ -130,10 +131,21 @@ export const noCreateStoreInRender = defineRule({
     "Create stores at module scope so subscribers are not cut off and saved state does not reset every render.",
   create: (context: RuleContext) => ({
     CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
-      const factory = resolveStoreFactoryForCallee(node.callee);
+      const callee = node.callee;
+      const factory = resolveStoreFactoryForCallee(callee);
       if (!factory) return;
       const componentOrHookName = enclosingComponentOrHookName(node);
       if (!componentOrHookName) return;
+      const reference = isNodeOfType(callee, "MemberExpression") ? callee.object : callee;
+      const binding = context.scopes.symbolFor(reference);
+      if (
+        !binding ||
+        getValueImportSource(binding) !== factory.module ||
+        (isNodeOfType(callee, "Identifier") &&
+          getImportedName(binding.declarationNode) !== factory.exportedName)
+      ) {
+        return;
+      }
       context.report({
         node,
         message: `\`${factory.humanLabel}(...)\` builds a new store every render, so subscribers get cut off & saved state resets.`,

@@ -139,7 +139,7 @@ describe("no-create-store-in-render", () => {
     expect(result.diagnostics).toEqual([]);
   });
 
-  it("does not flag locally-named helpers that shadow the factory", () => {
+  it("does not flag a local helper when there is no factory import", () => {
     const result = runRule(
       noCreateStoreInRender,
       `
@@ -154,6 +154,57 @@ describe("no-create-store-in-render", () => {
     `,
     );
 
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a local function shadowing a renamed factory import",
+      `
+        import { createStore as makeStore } from "zustand/vanilla";
+        const sharedStore = makeStore(() => ({ count: 0 }));
+
+        function App() {
+          const makeStore = () => sharedStore;
+          return <Panel store={makeStore()} />;
+        }
+      `,
+    ],
+    [
+      "a local object shadowing a namespace import",
+      `
+        import * as stores from "zustand";
+        const sharedStore = stores.createStore(() => ({ count: 0 }));
+
+        function App() {
+          const stores = { createStore: () => sharedStore };
+          return <Panel store={stores.createStore()} />;
+        }
+      `,
+    ],
+    [
+      "a parameter shadowing a default import",
+      `
+        import stores from "zustand";
+
+        function App({ stores }) {
+          return <Panel store={stores.createStore()} />;
+        }
+      `,
+    ],
+    [
+      "a declaration-only factory binding",
+      `
+        import type { createStore } from "zustand/vanilla";
+
+        function App() {
+          return <Panel store={createStore(() => ({ count: 0 }))} />;
+        }
+      `,
+    ],
+  ])("does not report %s", (_name, code) => {
+    const result = runRule(noCreateStoreInRender, code);
+    expect(result.parseErrors).toEqual([]);
     expect(result.diagnostics).toEqual([]);
   });
 
@@ -188,6 +239,23 @@ describe("no-create-store-in-render", () => {
 
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0].message).toContain("zustand.create");
+  });
+
+  it("flags a factory member on a default-import receiver", () => {
+    const result = runRule(
+      noCreateStoreInRender,
+      `
+      import stores from "zustand";
+
+      function App() {
+        return <Panel store={stores.createStore(() => ({ count: 0 }))} />;
+      }
+    `,
+    );
+
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0].message).toContain("zustand.createStore");
   });
 
   it("flags `mobx.makeAutoObservable(...)` via a namespace import", () => {

@@ -19,6 +19,35 @@ describe("no-mixed-srcset-descriptors", () => {
     expect(result.diagnostics).toHaveLength(0);
   });
 
+  it("keeps interior URL commas separate from candidate delimiters", () => {
+    const result = runRule(
+      noMixedSrcsetDescriptors,
+      `const Gallery = () => <>
+        <img srcSet="w_400,c_fill.svg 400w,w_800,c_fill.svg 800w," />
+        <img srcSet="image.svg?width=400,fit=cover 400w, image.svg?width=800,fit=cover 800w" />
+        <img srcSet="w_400,c_fill.svg 400w, double,c_fill.svg 2x" />
+        <img srcSet="default.svg, w_800,c_fill.svg 800w" />
+      </>;`,
+    );
+    expect(result.diagnostics).toHaveLength(2);
+  });
+
+  it("leaves malformed separators and width descriptors on the existing rule path", () => {
+    const result = runRule(
+      noMixedSrcsetDescriptors,
+      `const Gallery = () => <>
+        <img srcSet="w_000,c_fill.svg 000w, w_800,c_fill.svg 800w" />
+        <img srcSet="w_0,c_fill.svg 0w, w_800,c_fill.svg 800w" />
+        <img srcSet="w_400,c_fill.svg 400w 400w, w_800,c_fill.svg 800w" />
+        <img srcSet="small.svg 400w,, large.svg 800w" />
+        <img srcSet=", small.svg 400w, large.svg 800w" />
+        <img srcSet="w_400,c_fill.svg 0400w, w_800,c_fill.svg 00800w" />
+        <img srcSet="first\u00a0junk,part.svg \u00a0400w, second.svg 2x" />
+      </>;`,
+    );
+    expect(result.diagnostics).toHaveLength(5);
+  });
+
   it("skips dynamic, data URL, spread-owned, and custom source sets", () => {
     const result = runRule(
       noMixedSrcsetDescriptors,

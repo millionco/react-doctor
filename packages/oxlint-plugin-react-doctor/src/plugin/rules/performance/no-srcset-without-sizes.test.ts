@@ -34,4 +34,16 @@ describe("no-srcset-without-sizes", () => {
     );
     expect(result.diagnostics).toHaveLength(0);
   });
+
+  it("still recognizes width descriptors when a URL contains a comma", () => {
+    const result = runRule(
+      noSrcsetWithoutSizes,
+      `const Gallery = () => <>
+        <img srcSet="w_400,c_fill.svg 400w, w_800,c_fill.svg 800w" />
+        <img srcSet="w_400,c_fill.svg 400w, w_800,c_fill.svg 800w" sizes="400px" />
+        <img srcSet="default,c_fill.svg 1x, double,c_fill.svg 2x" />
+      </>;`,
+    );
+    expect(result.diagnostics).toHaveLength(1);
+  });
 });

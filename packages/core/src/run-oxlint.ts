@@ -681,6 +681,10 @@ export const runOxlint = async (options: RunOxlintOptions): Promise<Diagnostic[]
         serverAuthFunctionNames,
         onlyExportComponents: userConfig?.onlyExportComponents,
         projectIndexModuleSources,
+        // A selected baseline cannot certify the working tree's installed browser toolchain.
+        // Keep both ends of a scoped comparison on the original rule behavior.
+        nativeTimerWaitFullProject:
+          includePaths === undefined && options.jsxRuntimeConfigRoot === undefined,
         jsxRuntimeStockDirectories,
         stockReactStateProviderFiles,
         appendOnlyExternalStoreStockFiles,

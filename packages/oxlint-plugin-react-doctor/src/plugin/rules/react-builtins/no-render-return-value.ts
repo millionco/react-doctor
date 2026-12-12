@@ -1,13 +1,43 @@
 import { defineRule } from "../../utils/define-rule.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
+import { getClosedLocalObjectMethod } from "../../utils/get-closed-local-object-method.js";
+import { getSingleReturnExpression } from "../../utils/get-single-return-expression.js";
+import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isGlobalMethodCall } from "../../utils/is-global-method-call.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
+import { isPrimitiveLiteral } from "../../utils/is-primitive-literal.js";
+import type { RuleContext } from "../../utils/rule-context.js";
+import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 
 const MESSAGE = "Your app breaks in React 19 because `ReactDOM.render` returns nothing there.";
 
 const isReactDomRenderCall = (node: EsTreeNodeOfType<"CallExpression">): boolean =>
   isGlobalMethodCall(node, "ReactDOM", "render");
+
+const isLocalLiteralRenderer = (
+  call: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
+): boolean => {
+  const callee = stripParenExpression(call.callee);
+  if (call.optional || !isNodeOfType(callee, "MemberExpression") || callee.optional) {
+    return false;
+  }
+  const receiver = stripParenExpression(callee.object);
+  if (!isNodeOfType(receiver, "Identifier")) return false;
+
+  const render = getClosedLocalObjectMethod(receiver, "render", context.scopes);
+  if (
+    !isFunctionLike(render) ||
+    render.async ||
+    render.generator ||
+    render.params.some((parameter) => !isNodeOfType(parameter, "Identifier"))
+  ) {
+    return false;
+  }
+  const returned = getSingleReturnExpression(render);
+  return returned !== null && isPrimitiveLiteral(stripParenExpression(returned));
+};
 
 const isUsedAsReturnValue = (parent: EsTreeNode | null | undefined): boolean => {
   if (!parent) return false;
@@ -43,7 +73,7 @@ export const noRenderReturnValue = defineRule({
   create: (context) => ({
     CallExpression(node: EsTreeNodeOfType<"CallExpression">) {
       if (!isReactDomRenderCall(node)) return;
-      if (!isUsedAsReturnValue(node.parent)) return;
+      if (!isUsedAsReturnValue(node.parent) || isLocalLiteralRenderer(node, context)) return;
       context.report({ node: node.callee, message: MESSAGE });
     },
   }),

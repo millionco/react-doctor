@@ -1,0 +1,20 @@
+// rule: no-is-mounted
+// weakness: wrapper-transparency
+// source: synthetic
+// verdict: pass
+import React from "react";
+
+export class Panel extends React.Component {
+  render() {
+    const marker = {
+      attached: true,
+      isMounted() {
+        return this.attached;
+      },
+      label() {
+        return this.isMounted();
+      },
+    };
+    return <output>{String(marker.label())}</output>;
+  }
+}

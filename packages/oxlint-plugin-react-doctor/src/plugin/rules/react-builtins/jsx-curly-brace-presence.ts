@@ -67,8 +67,9 @@ const containsUtf8Escape = (text: string): boolean => /\\u/.test(text);
 const containsBothQuotes = (text: string): boolean => text.includes('"') && text.includes("'");
 const containsAnyQuote = (text: string): boolean => /["']/.test(text);
 
-const hasAdjacentExpressionContainerSibling = (
+const hasAdjacentJsxChildBoundary = (
   container: EsTreeNodeOfType<"JSXExpressionContainer">,
+  includeText = false,
 ): boolean => {
   const parent = (container as EsTreeNode).parent;
   if (!parent) return false;
@@ -76,15 +77,14 @@ const hasAdjacentExpressionContainerSibling = (
     return false;
   }
   const children = parent.children;
+  const isBoundary = (child: EsTreeNode | undefined): boolean =>
+    isNodeOfType(child, "JSXExpressionContainer") ||
+    (includeText &&
+      isNodeOfType(child, "JSXText") &&
+      (child.value.trim().length > 0 || /^[ 	]+$/.test(child.value)));
   for (let index = 0; index < children.length; index += 1) {
     if ((children[index] as EsTreeNode) !== (container as EsTreeNode)) continue;
-    const previous = children[index - 1];
-    const next = children[index + 1];
-    if (previous && isNodeOfType(previous as EsTreeNode, "JSXExpressionContainer")) {
-      return true;
-    }
-    if (next && isNodeOfType(next as EsTreeNode, "JSXExpressionContainer")) return true;
-    return false;
+    return isBoundary(children[index - 1]) || isBoundary(children[index + 1]);
   }
   return false;
 };
@@ -103,7 +103,8 @@ const isAllowedStringLikeInContainer = (
   containsMultilineComment(text) ||
   containsLineBreakLiteral(text) ||
   containsUtf8Escape(text) ||
-  hasAdjacentExpressionContainerSibling(container);
+  // Removing braces next to rendered text would merge two children.
+  hasAdjacentJsxChildBoundary(container, !isProp && text.length > 0);
 
 const checkExpressionContainer = (
   container: EsTreeNodeOfType<"JSXExpressionContainer">,
@@ -162,7 +163,7 @@ const checkExpressionContainer = (
     if (
       !parentIsAttribute &&
       settings.children === "never" &&
-      !hasAdjacentExpressionContainerSibling(container)
+      !hasAdjacentJsxChildBoundary(container)
     ) {
       context.report({ node: container, message: UNNECESSARY_BRACES_MESSAGE });
     }
@@ -173,7 +174,7 @@ const checkExpressionContainer = (
       if (settings.propElementValues === "never" && !expression.closingElement) {
         context.report({ node: container, message: UNNECESSARY_BRACES_MESSAGE });
       }
-    } else if (settings.children === "never" && !hasAdjacentExpressionContainerSibling(container)) {
+    } else if (settings.children === "never" && !hasAdjacentJsxChildBoundary(container)) {
       context.report({ node: container, message: UNNECESSARY_BRACES_MESSAGE });
     }
     return;

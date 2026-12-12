@@ -156,6 +156,41 @@ describe("no-ref-callback-cleanup-before-react-19", () => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  it("ignores cleanup returns behind falsy literals and disabled pre-test loops", () => {
+    const result = runRuleForCode(`
+      const Component = ({ remove, observe }) => (
+        <>
+          <div ref={(node) => { if (0) return () => remove(node); }} />
+          <div ref={(node) => { if ("") return () => remove(node); }} />
+          <div ref={(node) => { if ("mounted") observe(node); else return () => remove(node); }} />
+          <div ref={(node) => { while (false) return () => remove(node); }} />
+          <div ref={(node) => { for (; null;) return () => remove(node); }} />
+          <div ref={(node) => { while (0n) return () => remove(node); }} />
+        </>
+      );
+    `);
+
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("retains cleanup returns in executable ref callback loops", () => {
+    const result = runRuleForCode(`
+      const Component = ({ remove, enabled }) => (
+        <>
+          <div ref={(node) => { while (enabled) return () => remove(node); }} />
+          <div ref={(node) => { while (/mounted/) return () => remove(node); }} />
+          <div ref={(node) => { while (1n) return () => remove(node); }} />
+          <div ref={(node) => { for (;;) return () => remove(node); }} />
+          <div ref={(node) => { do { return () => remove(node); } while (false); }} />
+        </>
+      );
+    `);
+
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(5);
+  });
+
   it("retains a conditionally reachable cleanup return after an early exit", () => {
     const result = runRuleForCode(`
       const Component = ({ remove, enabled }) => (

@@ -193,11 +193,23 @@ const decodeRuleset = (raw: unknown): DecodedRuleset | null => {
 
 const validateDiagnostics = (raw: ReadonlyArray<unknown>): ReadonlyArray<Diagnostic> | null => {
   try {
-    for (const entry of raw) validateDiagnostic(entry);
+    const diagnostics: Diagnostic[] = [];
+    for (const entry of raw) {
+      const diagnostic = validateDiagnostic(entry);
+      const { relatedLocations, ...diagnosticWithoutRelatedLocations } = diagnostic;
+      diagnostics.push(
+        relatedLocations === undefined
+          ? diagnosticWithoutRelatedLocations
+          : {
+              ...diagnosticWithoutRelatedLocations,
+              relatedLocations: [...relatedLocations],
+            },
+      );
+    }
+    return diagnostics;
   } catch {
     return null;
   }
-  return raw as ReadonlyArray<Diagnostic>;
 };
 
 // Re-interns a decoded bucket's probe ids into `table`, so entries from disk

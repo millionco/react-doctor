@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { isRecord } from "./is-record.js";
 
 interface EmitQuartetInput {
   trackedPaths: ReadonlySet<string>;
@@ -13,15 +14,17 @@ interface MapTargetInput {
 }
 
 const lastSourceMappingUrl = (fileContent: string): string | null => {
-  const references = [...fileContent.matchAll(/\/\/# sourceMappingURL=(\S+)/g)];
-  const lastReference = references.at(-1);
-  return lastReference ? lastReference[1] : null;
+  let url: string | null = null;
+  for (const reference of fileContent.matchAll(/\/\/# sourceMappingURL=(\S+)/g)) {
+    url = reference[1] ?? null;
+  }
+  return url;
 };
 
 const mapTargetsSource = (mapContent: string, input: MapTargetInput): boolean => {
   const parsedMap: unknown = JSON.parse(mapContent);
-  if (typeof parsedMap !== "object" || parsedMap === null) return false;
-  const { file, sources } = parsedMap as { file?: unknown; sources?: unknown };
+  if (!isRecord(parsedMap)) return false;
+  const { file, sources } = parsedMap;
   if (file !== input.expectedFile) return false;
   if (!Array.isArray(sources) || sources.length !== 1 || typeof sources[0] !== "string") {
     return false;

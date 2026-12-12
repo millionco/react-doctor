@@ -61,10 +61,11 @@ const collectCorpusFilePaths = (rootDirectory: string, budget: number): string[]
       const fullPath = path.join(directory, name);
       let stats: fs.Stats;
       try {
-        stats = fs.statSync(fullPath);
+        stats = fs.lstatSync(fullPath);
       } catch {
         continue;
       }
+      if (stats.isSymbolicLink()) continue;
       if (stats.isDirectory()) {
         if (!SKIPPED_DIRECTORY_NAMES.has(name)) walk(fullPath);
         continue;
@@ -109,10 +110,11 @@ export const loadFuzzCorpus = (
     const fullPath = path.join(corpusDirectory, name);
     let stats: fs.Stats;
     try {
-      stats = fs.statSync(fullPath);
+      stats = fs.lstatSync(fullPath);
     } catch {
       continue;
     }
+    if (stats.isSymbolicLink()) continue;
     if (stats.isDirectory()) {
       if (SKIPPED_DIRECTORY_NAMES.has(name)) continue;
       buckets.push(collectCorpusFilePaths(fullPath, maximumFiles));
@@ -153,7 +155,15 @@ export const loadFuzzCorpus = (
     } else if (fixtureContext === "isolated" && options.isolatedFixtureDirectory !== undefined) {
       fixtureFilename = path.join(options.isolatedFixtureDirectory, relativePath);
       fs.mkdirSync(path.dirname(fixtureFilename), { recursive: true });
-      fs.writeFileSync(fixtureFilename, code, { flag: "wx" });
+      if (fs.existsSync(fixtureFilename)) {
+        if (fs.readFileSync(fixtureFilename, "utf8") !== code) {
+          throw new Error(
+            `isolated fuzz fixture already exists with different content: ${relativePath}`,
+          );
+        }
+      } else {
+        fs.writeFileSync(fixtureFilename, code, { flag: "wx" });
+      }
     }
     entries.push({
       relativePath,

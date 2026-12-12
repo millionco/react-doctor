@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { fuzzRule, fuzzRuleWithStats } from "../src/fuzz-rule.js";
 import { generateStructuredFuzzProgram } from "../src/generate-fuzz-program.js";
 import { createIsolatedFuzzFixtureDirectory, loadFuzzCorpus } from "../src/load-fuzz-corpus.js";
@@ -18,15 +18,6 @@ import { isNodeOfType } from "../../oxlint-plugin-react-doctor/src/plugin/utils/
 import type { Rule } from "../../oxlint-plugin-react-doctor/src/plugin/utils/rule.js";
 
 const NOOP_RULE: Rule = { id: "fuzz-smoke-noop", severity: "warn", create: () => ({}) };
-
-let isolatedFixtureDirectory: string | undefined;
-
-afterEach(() => {
-  if (isolatedFixtureDirectory !== undefined) {
-    fs.rmSync(isolatedFixtureDirectory, { recursive: true, force: true });
-    isolatedFixtureDirectory = undefined;
-  }
-});
 
 describe("fuzz harness oracles", () => {
   // Generator health: every unmutated program must parse — a snippet-pool
@@ -83,54 +74,58 @@ describe("fuzz harness oracles", () => {
 
   it("preserves every declared corpus verdict", () => {
     const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-    isolatedFixtureDirectory = createIsolatedFuzzFixtureDirectory();
-    const corpus = loadFuzzCorpus(path.join(packageRoot, "corpus"), {
-      maximumFiles: Number.POSITIVE_INFINITY,
-      isolatedFixtureDirectory,
-    });
-    const rulesById = new Map<string, Rule>();
-    for (const entry of reactDoctorRules) rulesById.set(entry.id, entry.rule);
-    const livenessFixturesById = new Map(Object.entries(livenessFixtures));
-    const verdictFailures: string[] = [];
-    let declaredVerdictCount = 0;
+    const isolatedFixtureDirectory = createIsolatedFuzzFixtureDirectory();
+    try {
+      const corpus = loadFuzzCorpus(path.join(packageRoot, "corpus"), {
+        maximumFiles: Number.POSITIVE_INFINITY,
+        isolatedFixtureDirectory,
+      });
+      const rulesById = new Map<string, Rule>();
+      for (const entry of reactDoctorRules) rulesById.set(entry.id, entry.rule);
+      const livenessFixturesById = new Map(Object.entries(livenessFixtures));
+      const verdictFailures: string[] = [];
+      let declaredVerdictCount = 0;
 
-    for (const entry of corpus) {
-      const ruleIds = entry.ruleIds;
-      const verdict = entry.verdict;
-      if (!verdict) continue;
-      declaredVerdictCount += 1;
-      if (!ruleIds?.length) {
-        verdictFailures.push(`${entry.relativePath}: missing rule`);
-        continue;
-      }
-      for (const ruleId of ruleIds) {
-        const rule = rulesById.get(ruleId);
-        if (!rule) {
-          verdictFailures.push(`${entry.relativePath}: unknown rule ${ruleId}`);
+      for (const entry of corpus) {
+        const ruleIds = entry.ruleIds;
+        const verdict = entry.verdict;
+        if (!verdict) continue;
+        declaredVerdictCount += 1;
+        if (!ruleIds?.length) {
+          verdictFailures.push(`${entry.relativePath}: missing rule`);
           continue;
         }
-        const diagnosticCount =
-          typeof rule.scan === "function"
-            ? runScanRule(rule, {
-                relativePath: getFuzzCorpusFilename(entry, true),
-                content: entry.code,
-              }).length
-            : runRule(rule, entry.code, {
-                filename: getFuzzCorpusFilename(entry, false),
-                settings: livenessFixturesById.get(ruleId)?.settings,
-                forceJsx: true,
-              }).diagnostics.length;
-        const didFire = diagnosticCount > 0;
-        if ((verdict === "fail") !== didFire) {
-          verdictFailures.push(
-            `${entry.relativePath} (${ruleId}): expected ${verdict}, received ${diagnosticCount} diagnostics`,
-          );
+        for (const ruleId of ruleIds) {
+          const rule = rulesById.get(ruleId);
+          if (!rule) {
+            verdictFailures.push(`${entry.relativePath}: unknown rule ${ruleId}`);
+            continue;
+          }
+          const diagnosticCount =
+            typeof rule.scan === "function"
+              ? runScanRule(rule, {
+                  relativePath: getFuzzCorpusFilename(entry, true),
+                  content: entry.code,
+                }).length
+              : runRule(rule, entry.code, {
+                  filename: getFuzzCorpusFilename(entry, false),
+                  settings: livenessFixturesById.get(ruleId)?.settings,
+                  forceJsx: true,
+                }).diagnostics.length;
+          const didFire = diagnosticCount > 0;
+          if ((verdict === "fail") !== didFire) {
+            verdictFailures.push(
+              `${entry.relativePath} (${ruleId}): expected ${verdict}, received ${diagnosticCount} diagnostics`,
+            );
+          }
         }
       }
-    }
 
-    expect(declaredVerdictCount).toBeGreaterThan(0);
-    expect(verdictFailures).toEqual([]);
+      expect(declaredVerdictCount).toBeGreaterThan(0);
+      expect(verdictFailures).toEqual([]);
+    } finally {
+      fs.rmSync(isolatedFixtureDirectory, { recursive: true, force: true });
+    }
   });
 
   it("catches a rule that crashes on JSX", () => {

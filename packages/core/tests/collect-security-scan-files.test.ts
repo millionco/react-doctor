@@ -73,4 +73,19 @@ describe("collectSecurityScanFiles", () => {
     expect(relativePaths).toContain("src/App.tsx");
     expect(relativePaths.some((relativePath) => relativePath.startsWith(".vercel/"))).toBe(false);
   });
+
+  it("does not read symlinked candidate files", () => {
+    const projectRoot = path.join(temporaryRoot, "symlink-candidate-project");
+    const outsideDirectory = path.join(temporaryRoot, "outside-security-scan");
+    fs.mkdirSync(projectRoot, { recursive: true });
+    fs.mkdirSync(outsideDirectory, { recursive: true });
+    fs.writeFileSync(path.join(outsideDirectory, ".env"), "OUTSIDE_SECRET=value\n");
+    fs.symlinkSync(path.join(outsideDirectory, ".env"), path.join(projectRoot, ".env"));
+
+    const relativePaths = [...collectSecurityScanFiles(projectRoot)].flatMap((file) =>
+      file === null ? [] : [file.relativePath],
+    );
+
+    expect(relativePaths).not.toContain(".env");
+  });
 });

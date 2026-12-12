@@ -654,6 +654,76 @@ describe("no-array-index-deref-without-bounds-or-empty-guard", () => {
     expect(result.diagnostics).toHaveLength(0);
   });
 
+  it.each([
+    ["an empty string", 'export function width() { return /^(.*)$/s.exec("")![1].length; }'],
+    ["a line break", 'export function text() { return /^(.*)$/s.exec("one\\ntwo")![1].trim(); }'],
+    [
+      "a string checked at runtime",
+      `
+      import type { Value } from "./types";
+      type Input = Value | undefined;
+      export function text(value: Input) {
+        return /^(.*)$/s.exec(typeof value === "string" ? value : "")![1].trim();
+      }`,
+    ],
+  ])("accepts the required dotAll capture from %s", (_label, code) => {
+    const result = runRule(noArrayIndexDerefWithoutBoundsOrEmptyGuard, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      "a missing second capture",
+      'export function text() { return /^(.*)$/s.exec("")![2].trim(); }',
+    ],
+    ["an optional group", 'export function text() { return /^(.*)?$/s.exec("")![1].trim(); }'],
+    [
+      "a non-dotAll regex",
+      'export function text() { return /^(.*)$/.exec("one\\ntwo")![1].trim(); }',
+    ],
+    ["a global regex", 'export function text() { return /^(.*)$/gs.exec("")![1].trim(); }'],
+    ["a sticky regex", 'export function text() { return /^(.*)$/sy.exec("")![1].trim(); }'],
+    [
+      "an argument without a runtime string guard",
+      "export function text(value: string) { return /^(.*)$/s.exec(value)![1].trim(); }",
+    ],
+    [
+      "an opaque argument",
+      "export function text() { return /^(.*)$/s.exec(readValue())![1].trim(); }",
+    ],
+    [
+      "an executable module initializer",
+      `
+      init();
+      export function text() { return /^(.*)$/s.exec("")![1].trim(); }`,
+    ],
+    [
+      "a side-effect import",
+      `
+      import "./setup";
+      export function text() { return /^(.*)$/s.exec("")![1].trim(); }`,
+    ],
+    [
+      "a default parameter expression",
+      `
+      export function text(value = init()) { return /^(.*)$/s.exec("")![1].trim(); }`,
+    ],
+    [
+      "a preceding statement in the formatter",
+      `
+      export function text() { init(); return /^(.*)$/s.exec("")![1].trim(); }`,
+    ],
+    [
+      "a computed terminal property",
+      'export function text() { return /^(.*)$/s.exec("")![1]["trim"](); }',
+    ],
+  ])("preserves the warning with %s", (_label, code) => {
+    const result = runRule(noArrayIndexDerefWithoutBoundsOrEmptyGuard, code);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+  });
+
   it("flags String(value) under an opaque predicate", () => {
     const result = runRule(
       noArrayIndexDerefWithoutBoundsOrEmptyGuard,

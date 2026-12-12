@@ -3701,7 +3701,7 @@
       "id": "no-broken-image-source",
       "title": "Image has no usable source",
       "severity": "warn",
-      "recommendation": "Provide a real image URL or remove the image element until an asset is available.",
+      "recommendation": "Provide a real image URL in src or srcSet, or remove the image element until an asset is available.",
       "category": "Bugs",
       "framework": "global",
       "requires": ["react"],

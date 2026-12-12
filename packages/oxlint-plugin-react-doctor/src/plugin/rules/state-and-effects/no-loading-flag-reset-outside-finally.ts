@@ -49,6 +49,7 @@ import { getImportBindingForName } from "../../utils/find-import-source-for-name
 import { findVariableInitializer } from "../../utils/find-variable-initializer.js";
 import { getDirectConstInitializer } from "../../utils/get-direct-const-initializer.js";
 import { hasCompleteSymbolReferences } from "../../utils/has-complete-symbol-references.js";
+import { hasUnsafeArrayIterationIntrinsics } from "../../utils/has-unsafe-array-iteration-intrinsics.js";
 import { getReactUseCallbackCall } from "../../utils/get-react-use-callback-call.js";
 import { getRuntimeStaticDependencySource } from "../../utils/get-runtime-static-dependency-source.js";
 import { findEnclosingFunction } from "../../utils/find-enclosing-function.js";
@@ -3690,6 +3691,7 @@ const getDirectReactSetter = (
   owner: EsTreeNode,
   context: RuleContext,
   importerProof: SplitGenerationReactImporterProof,
+  requiresClosedTupleIteration = false,
 ): EsTreeNodeOfType<"CallExpression"> | null => {
   if (!isNodeOfType(statement, "ExpressionStatement") || !isFunctionLike(owner)) return null;
   const call = stripParenExpression(statement.expression);
@@ -3734,6 +3736,7 @@ const getDirectReactSetter = (
       hookCall: hook,
       importDeclaration,
       importSpecifier: specifier,
+      requiresClosedTupleIteration,
     })
     ? call
     : null;
@@ -5908,10 +5911,37 @@ const isTopLevelLoadingClear = (
   );
 };
 
-const isTopLevelAwait = (node: EsTreeNode, body: EsTreeNode): boolean => {
+const isTopLevelAwait = (
+  node: EsTreeNode,
+  body: EsTreeNode,
+  context: RuleContext,
+  hasProvenAssignmentProvider: () => boolean,
+): boolean => {
   const expression = findTransparentExpressionRoot(node);
   const owner = expression.parent;
   if (isNodeOfType(owner, "ExpressionStatement")) return owner.parent === body;
+  if (
+    isNodeOfType(owner, "AssignmentExpression") &&
+    owner.operator === "=" &&
+    owner.right === expression &&
+    isNodeOfType(owner.left, "Identifier")
+  ) {
+    const assignment = findTransparentExpressionRoot(owner);
+    const statement = assignment.parent;
+    const binding = context.scopes.symbolFor(owner.left);
+    const declaration = binding?.declarationNode;
+    return (
+      isNodeOfType(statement, "ExpressionStatement") &&
+      statement.parent === body &&
+      binding?.kind === "let" &&
+      isNodeOfType(declaration, "VariableDeclarator") &&
+      declaration.id === binding.bindingIdentifier &&
+      declaration.parent?.parent === body &&
+      declaration.range[1] < owner.range[0] &&
+      !hasUnsafeArrayIterationIntrinsics(context.scopes.rootScope.node, context.scopes) &&
+      hasProvenAssignmentProvider()
+    );
+  }
   return (
     isNodeOfType(owner, "VariableDeclarator") &&
     owner.init === expression &&
@@ -5941,6 +5971,7 @@ const collectAwaitsAfterCompletedLoadingClear = (
   calls: readonly SetterCall[],
   riskyAwaits: readonly AwaitSite[],
   context: RuleContext,
+  importerProof: SplitGenerationReactImporterProof,
 ): ReadonlySet<EsTreeNode> => {
   const clearedAwaits = new Set<EsTreeNode>();
   if (!isFunctionLike(functionNode) || !isNodeOfType(functionNode.body, "BlockStatement"))
@@ -5957,9 +5988,25 @@ const collectAwaitsAfterCompletedLoadingClear = (
 
   if (hasDynamicLoadingScope(context.scopes)) return clearedAwaits;
 
+  const activationStatement = findTransparentExpressionRoot(initialActivation).parent;
+  const hasProvenAssignmentProvider = () =>
+    activationStatement !== undefined &&
+    activationStatement !== null &&
+    getDirectReactSetter(
+      activationStatement,
+      functionNode,
+      getOwningFunction(functionNode),
+      context,
+      importerProof,
+      true,
+    ) === initialActivation;
   for (const awaitSite of riskyAwaits) {
     const awaitEnd = getNodeEnd(awaitSite.node);
-    if (awaitEnd === null || !isTopLevelAwait(awaitSite.node, body)) continue;
+    if (
+      awaitEnd === null ||
+      !isTopLevelAwait(awaitSite.node, body, context, hasProvenAssignmentProvider)
+    )
+      continue;
     if (
       clears.some(
         (clear) =>
@@ -6127,6 +6174,7 @@ const analyzeFunction = (
       calls,
       riskyAwaitsWithTruthySet,
       context,
+      importerProof,
     );
 
     for (const reset of plainResets) {

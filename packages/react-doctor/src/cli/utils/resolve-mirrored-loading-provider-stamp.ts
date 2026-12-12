@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { parseSync } from "oxc-parser";
+import { parseSync, Visitor } from "oxc-parser";
 import {
   collectCrossFileDependencyProbes,
   hasAlternateReactHookProvider,
@@ -10,6 +10,39 @@ import {
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
 import { SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES } from "./constants.js";
+
+const hasReactLoadingAwaitAssignment = (filename: string, source: string): boolean => {
+  const parsed = parseSync(filename, source);
+  if (parsed.errors.length > 0) return true;
+  if (
+    !parsed.module.staticImports.some(
+      ({ moduleRequest, entries }) =>
+        moduleRequest.value === "react" &&
+        entries.some(({ importName, isType }) => !isType && importName.name === "useState"),
+    )
+  )
+    return false;
+
+  let found = false;
+  new Visitor({
+    AssignmentExpression: (node) => {
+      if (found || node.operator !== "=" || node.left.type !== "Identifier") return;
+      let value = node.right;
+      while (
+        value.type === "ParenthesizedExpression" ||
+        value.type === "TSAsExpression" ||
+        value.type === "TSSatisfiesExpression" ||
+        value.type === "TSTypeAssertion" ||
+        value.type === "TSNonNullExpression" ||
+        value.type === "TSInstantiationExpression" ||
+        value.type === "ChainExpression"
+      )
+        value = value.expression;
+      found = value.type === "AwaitExpression";
+    },
+  }).visit(parsed.program);
+  return found;
+};
 
 export const resolveMirroredLoadingProviderStamp = (
   projectDirectory: string,
@@ -31,6 +64,16 @@ export const resolveMirroredLoadingProviderStamp = (
       if (!stat.isFile() || stat.size > SCAN_RESULT_CACHE_MAX_HASHED_FILE_SIZE_BYTES) return null;
       const source = fs.readFileSync(filename, "utf8");
       const hasEscape = source.includes("\\");
+      if (
+        source.includes("await") &&
+        source.includes("=") &&
+        (source.includes("useState") || hasEscape) &&
+        /\.[cm]?[jt]sx?$/iu.test(filename) &&
+        hasReactLoadingAwaitAssignment(filename, source)
+      ) {
+        // A completed scan cannot attest the selected browser project that lint used.
+        return null;
+      }
       if (
         source.includes("import") &&
         (source.includes("react-hook-form") || hasEscape) &&

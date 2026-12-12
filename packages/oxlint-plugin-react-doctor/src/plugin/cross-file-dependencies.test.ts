@@ -61,6 +61,41 @@ const collectFor = (absoluteFilePath: string, ruleIds: ReadonlyArray<string>) =>
 
 const fixturePath = (relativePath: string): string => path.join(temporaryDirectory, relativePath);
 
+describe("rerender-functional-setstate JSX runtime dependencies", () => {
+  it("records missing and edited JSX configuration for a named React state import", () => {
+    const sourcePath = writeFixtureFile(
+      "src/Counter.tsx",
+      `import { useState as useCounterState } from "react";
+       export function Counter() {
+         const [count, setCount] = useCounterState(0);
+         const then = (callback: () => void) => callback();
+         return <button onClick={() => then(() => setCount(count + 1))}>{count}</button>;
+       }`,
+    );
+    const ruleIds = ["rerender-functional-setstate"];
+    const configPath = fixturePath("tsconfig.json");
+    const before = collectFor(sourcePath, ruleIds);
+    expect(before?.existencePaths.has(configPath)).toBe(true);
+    expect(before?.contentPaths.has(configPath)).toBe(true);
+
+    writeFixtureFile("tsconfig.json", '{"compilerOptions":{"jsx":"react","jsxFactory":"h"}}');
+    const after = collectFor(sourcePath, ruleIds);
+    expect(after?.existencePaths.has(configPath)).toBe(true);
+    expect(after?.contentPaths.has(configPath)).toBe(true);
+  });
+
+  it("leaves files without a named React state import outside this probe", () => {
+    const sourcePath = writeFixtureFile(
+      "src/Other.tsx",
+      `import { useState } from "./state";
+       export const Other = () => <button>{useState(0)[0]}</button>;`,
+    );
+    const trace = collectFor(sourcePath, ["rerender-functional-setstate"]);
+    expect(trace?.existencePaths.size).toBe(0);
+    expect(trace?.contentPaths.size).toBe(0);
+  });
+});
+
 describe("no-pass-data-to-parent stock editor cache admission", () => {
   const sourceFor = (usage: string, extra = "") => `
     import { useEffect as effect, useMemo, useRef, useState } from "react";

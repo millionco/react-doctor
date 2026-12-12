@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { runRule } from "../../../test-utils/run-rule.js";
 import { rulesOfHooks } from "./rules-of-hooks.js";
+
+vi.mock("../../utils/has-stock-factory-returned-root-provider.js", () => ({
+  hasStockFactoryReturnedRootProvider: (filename: string | undefined) =>
+    filename === "/synthetic-stock-returned-root.tsx",
+}));
 
 const renderDirectly = "createRoot(document.body).render(createElement(_3D, {}));";
 const source = `
@@ -15,8 +20,8 @@ const source = `
   ${renderDirectly}
 `;
 
-const messages = (code: string): string[] => {
-  const result = runRule(rulesOfHooks, code);
+const messages = (code: string, filename?: string): string[] => {
+  const result = runRule(rulesOfHooks, code, filename ? { filename } : undefined);
   expect(result.parseErrors).toEqual([]);
   return result.diagnostics.map((diagnostic) => diagnostic.message);
 };
@@ -191,5 +196,156 @@ describe("rules-of-hooks for privately mounted instance fields", () => {
       "const size = 12; [size].forEach(() => useState(size));",
     );
     expect(messages(nested)).toEqual([expect.stringContaining("runs inside a nested callback")]);
+  });
+});
+
+const privateReturnedRoot = `
+  import { createElement, useState } from "react";
+  import { createRoot } from "react-dom/client";
+
+  const makeView = () => function renderView() {
+    const [count] = useState(1);
+    return createElement("output", {}, count);
+  };
+  const View = makeView();
+  createRoot(document.body).render(createElement(View, {}));
+`;
+
+const returnedRootMessages = (code: string): string[] =>
+  messages(code, "/synthetic-stock-returned-root.tsx");
+
+describe("rules-of-hooks for a private factory-returned root", () => {
+  it.each([
+    privateReturnedRoot,
+    privateReturnedRoot.replace(
+      "createRoot(document.body).render",
+      "const root = createRoot(document.body); root.render",
+    ),
+    privateReturnedRoot
+      .replace("() => function renderView()", "() => { return function renderView()")
+      .replace("const View = makeView();", "}; const View = makeView();"),
+  ])("recognizes the function used as the root element type", (source) => {
+    expect(returnedRootMessages(source)).toEqual([]);
+  });
+
+  it("still checks the returned component's Hook order", () => {
+    const conditional = privateReturnedRoot.replace(
+      "const [count] = useState(1);",
+      "if (hidden) return null; const [count] = useState(1);",
+    );
+    expect(returnedRootMessages(conditional)).toEqual([
+      expect.stringContaining("called conditionally"),
+    ]);
+  });
+
+  it.each([
+    ["a direct call", "View();"],
+    ["an escaping factory", "consume(makeView);"],
+    ["an escaping result", "export { View };"],
+    ["another factory invocation", "makeView()();"],
+  ])("retains the warning with %s", (_label, extra) => {
+    expect(returnedRootMessages(privateReturnedRoot + extra)).toEqual([
+      expect.stringContaining("which is not a component or Hook"),
+    ]);
+  });
+
+  it("reports Hooks in a nested callback of the returned component", () => {
+    const nested = privateReturnedRoot.replace(
+      "const [count] = useState(1);",
+      "const items = [1]; items.forEach(() => useState(1)); const count = 1;",
+    );
+    expect(returnedRootMessages(nested)).toEqual([
+      expect.stringContaining("runs inside a nested callback"),
+    ]);
+  });
+
+  it("retains the warning for an inner self-call", () => {
+    expect(
+      returnedRootMessages(
+        privateReturnedRoot.replace("const [count]", "if (hidden) renderView(); const [count]"),
+      ),
+    ).toEqual([expect.stringContaining("which is not a component or Hook")]);
+  });
+
+  it("retains the warning when the root method changes", () => {
+    const replaced = privateReturnedRoot.replace(
+      "createRoot(document.body).render",
+      "const root = createRoot(document.body); root.render = (element) => element.type(); root.render",
+    );
+    expect(returnedRootMessages(replaced)).toEqual([
+      expect.stringContaining("which is not a component or Hook"),
+    ]);
+  });
+
+  it("retains the warning without a qualified installed root provider", () => {
+    expect(messages(privateReturnedRoot)).toEqual([
+      expect.stringContaining("which is not a component or Hook"),
+    ]);
+  });
+
+  it("retains the warning when a prototype could classify the component as a class", () => {
+    expect(
+      returnedRootMessages(privateReturnedRoot + "\nObject.prototype.isReactComponent = true;"),
+    ).toEqual([expect.stringContaining("which is not a component or Hook")]);
+  });
+
+  it.each([
+    "notify?.(useState(1))",
+    "notifier?.notify(useState(1))",
+    "notifier?.notify!(useState(1))",
+    "Hooks?.useCustom(1)",
+  ])("flags a Hook skipped by %s", (call) => {
+    const source = privateReturnedRoot.replace(
+      "const [count] = useState(1);",
+      `const count = 1; ${call};`,
+    );
+    expect(returnedRootMessages(source)).toEqual([expect.stringContaining("called conditionally")]);
+  });
+
+  it.each(["??=", "||=", "&&="])("flags a Hook in the %s right-hand side", (operator) => {
+    const source = privateReturnedRoot.replace(
+      "const [count] = useState(1);",
+      `let memo = hidden; memo ${operator} useState(1); const count = 1;`,
+    );
+    expect(returnedRootMessages(source)).toEqual([expect.stringContaining("called conditionally")]);
+  });
+
+  it.each(["??=", "||=", "&&="])(
+    "keeps the Hook in the %s left-hand side unconditional",
+    (operator) => {
+      const source = privateReturnedRoot.replace(
+        "const [count] = useState(1);",
+        `useState({ memo: hidden })[0].memo ${operator} 1; const count = 1;`,
+      );
+      expect(returnedRootMessages(source)).toEqual([]);
+    },
+  );
+
+  it("keeps an ordinary assignment's right-hand Hook unconditional", () => {
+    const source = privateReturnedRoot.replace(
+      "const [count] = useState(1);",
+      "let memo; memo = useState(1); const count = memo[0];",
+    );
+    expect(returnedRootMessages(source)).toEqual([]);
+  });
+
+  it("retains the class warning for a Hook in a deferred field initializer", () => {
+    const source = privateReturnedRoot.replace(
+      "const [count] = useState(1);",
+      "class Item { value = useState(1); } if (hidden) new Item(); const count = 1;",
+    );
+    expect(returnedRootMessages(source)).toEqual([
+      expect.stringContaining("cannot run in a class component"),
+    ]);
+  });
+
+  it.each([
+    "const [count] = useState(1); notify?.(count);",
+    "const count = useState(1)[0]?.toFixed();",
+    "const count = useState?.(1)[0];",
+  ])("preserves a Hook evaluated unconditionally in %s", (statement) => {
+    expect(
+      returnedRootMessages(privateReturnedRoot.replace("const [count] = useState(1);", statement)),
+    ).toEqual([]);
   });
 });

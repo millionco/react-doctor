@@ -6,6 +6,7 @@ import {
 } from "./utils/service-hook-field.js";
 import type { ScopeAnalysis, SymbolDescriptor } from "../../semantic/scope-analysis.js";
 import { findNextPagesDefaultComponent } from "../../utils/find-next-pages-default-component.js";
+import { hasStockFactoryReturnedRootProvider } from "../../utils/has-stock-factory-returned-root-provider.js";
 import { isAngularComponentClass } from "../../utils/is-angular-component-class.js";
 import { defineRule } from "../../utils/define-rule.js";
 import { isDirectNamedReactHookCall } from "../../utils/is-direct-named-react-hook-call.js";
@@ -19,7 +20,10 @@ import { isWithinAssignmentTarget } from "../../utils/is-within-assignment-targe
 import { isReactComponentOrHookName } from "../../utils/is-react-component-or-hook-name.js";
 import { isReactHookName } from "../../utils/is-react-hook-name.js";
 import { hasConfiguredReactImportOverride } from "../../utils/has-configured-react-import-override.js";
-import { hasPrivateReactDomRenderProps } from "../../utils/has-private-react-dom-render-props.js";
+import {
+  hasPrivateFactoryReturnedReactDomRenderProps,
+  hasPrivateReactDomRenderProps,
+} from "../../utils/has-private-react-dom-render-props.js";
 import {
   REACT_ECOSYSTEM_PACKAGE_NAMES,
   NON_HOOK_REGISTRATION_APIS,
@@ -1116,6 +1120,50 @@ const isCallCallee = (identifier: EsTreeNode): boolean => {
   return Boolean(parent && isNodeOfType(parent, "CallExpression") && parent.callee === identifier);
 };
 
+const hasOptionalChainSegment = (node: EsTreeNode): boolean => {
+  let segment = node;
+  while (true) {
+    if (
+      isNodeOfType(segment, "TSNonNullExpression") ||
+      isNodeOfType(segment, "TSInstantiationExpression")
+    ) {
+      segment = segment.expression;
+    } else if (
+      isNodeOfType(segment, "CallExpression") ||
+      isNodeOfType(segment, "MemberExpression")
+    ) {
+      if (segment.optional) return true;
+      segment = isNodeOfType(segment, "CallExpression") ? segment.callee : segment.object;
+    } else {
+      return false;
+    }
+  }
+};
+
+const isInsideShortCircuitedExpression = (node: EsTreeNode, boundary: EsTreeNode): boolean => {
+  let child = node;
+  let parent = child.parent;
+  while (parent && parent !== boundary) {
+    if (
+      (isNodeOfType(parent, "AssignmentExpression") &&
+        parent.right === child &&
+        (parent.operator === "&&=" || parent.operator === "||=" || parent.operator === "??=")) ||
+      (isNodeOfType(parent, "CallExpression") &&
+        parent.callee !== child &&
+        (parent.optional || hasOptionalChainSegment(parent.callee))) ||
+      (isNodeOfType(parent, "MemberExpression") &&
+        parent.computed &&
+        parent.property === child &&
+        (parent.optional || hasOptionalChainSegment(parent.object)))
+    ) {
+      return true;
+    }
+    child = parent;
+    parent = child.parent;
+  }
+  return false;
+};
+
 const isUseEffectEventInitializer = (node: EsTreeNodeOfType<"CallExpression">): boolean => {
   const parent = node.parent;
   return Boolean(
@@ -1175,16 +1223,35 @@ export const rulesOfHooks = defineRule({
       return pluginRenderFunctions.has(node);
     };
     const privateRenderScopes = new WeakMap<EsTreeNode, boolean>();
+    const factoryReturnedRootScopes = new WeakSet<EsTreeNode>();
+    let hasStockFactoryProvider: boolean | undefined;
     let hasConfiguredProvider: boolean | undefined;
     const isPrivatelyMountedComponent = (node: EsTreeNode, name: string): boolean => {
       const isInstanceField = isNodeOfType(node.parent, "PropertyDefinition");
-      if (!isInstanceField && !UNDERSCORE_DIGIT_COMPONENT_NAME_PATTERN.test(name)) return false;
+      const isPrivateNamedComponent = UNDERSCORE_DIGIT_COMPONENT_NAME_PATTERN.test(name);
+      const isNamedFunctionExpression =
+        isNodeOfType(node, "FunctionExpression") && node.id !== null;
+      if (!isInstanceField && !isPrivateNamedComponent && !isNamedFunctionExpression) return false;
       const cached = privateRenderScopes.get(node);
       if (cached !== undefined) return cached;
-      const hasOwnedRender = hasPrivateReactDomRenderProps(node, context.scopes, {
-        requireConfinedRoots: true,
-        allowPrivateInstanceField: isInstanceField,
-      });
+      const hasOwnedRender =
+        (isInstanceField || isPrivateNamedComponent) &&
+        hasPrivateReactDomRenderProps(node, context.scopes, {
+          requireConfinedRoots: true,
+          allowPrivateInstanceField: isInstanceField,
+        });
+      if (
+        !hasOwnedRender &&
+        isNamedFunctionExpression &&
+        hasPrivateFactoryReturnedReactDomRenderProps(node, context.scopes)
+      ) {
+        hasStockFactoryProvider ??= hasStockFactoryReturnedRootProvider(context.filename);
+        if (hasStockFactoryProvider) {
+          factoryReturnedRootScopes.add(node);
+          privateRenderScopes.set(node, true);
+          return true;
+        }
+      }
       if (hasOwnedRender) {
         hasConfiguredProvider ??=
           hasConfiguredReactImportOverride(context.filename, "react") ||
@@ -1267,7 +1334,9 @@ export const rulesOfHooks = defineRule({
           getPlainClassHookFieldName(enclosing.node, context.scopes, () =>
             getServiceHookFieldName(enclosing.node, context.scopes, context.filename),
           ) === null &&
-          !isPrivatelyMountedComponent(enclosing.node, enclosing.name)
+          // Ownership of a returned function does not make a nested class a render scope.
+          (!isPrivatelyMountedComponent(enclosing.node, enclosing.name) ||
+            factoryReturnedRootScopes.has(enclosing.node))
         ) {
           if (
             isPackageImportedNonReactHookCallee(node) ||
@@ -1412,7 +1481,16 @@ export const rulesOfHooks = defineRule({
           return;
         }
 
-        if (isNodeConditionallyExecuted(node, enclosing.node)) {
+        if (
+          isNodeConditionallyExecuted(node, enclosing.node) ||
+          (factoryReturnedRootScopes.has(enclosing.node) &&
+            (isInsideShortCircuitedExpression(node, enclosing.node) ||
+              (hasOptionalChainSegment(node) &&
+                !(
+                  isNodeOfType(node.callee, "Identifier") &&
+                  resolveImportedApiReference(node.callee, context.scopes)?.source === "react"
+                ))))
+        ) {
           context.report({ node: node.callee, message: buildConditionalMessage(hookName) });
           return;
         }

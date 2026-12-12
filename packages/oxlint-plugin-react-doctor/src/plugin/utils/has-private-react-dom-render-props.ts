@@ -2,9 +2,11 @@ import type { ScopeAnalysis, SymbolDescriptor } from "../semantic/scope-analysis
 import type { EsTreeNode } from "./es-tree-node.js";
 import type { EsTreeNodeOfType } from "./es-tree-node-of-type.js";
 import { findEnclosingFunction } from "./find-enclosing-function.js";
+import { findTransparentExpressionRoot } from "./find-transparent-expression-root.js";
 import { getDirectConstInitializer } from "./get-direct-const-initializer.js";
 import { getFunctionBindingSymbols } from "./get-function-binding-symbols.js";
 import { getImportedName } from "./get-imported-name.js";
+import { getSingleReturnExpression } from "./get-single-return-expression.js";
 import { getStaticPropertyKeyName } from "./get-static-property-key-name.js";
 import { hasCompleteSymbolReferences } from "./has-complete-symbol-references.js";
 import { isNodeOfType } from "./is-node-of-type.js";
@@ -274,7 +276,11 @@ const INSTANCE_RUNTIME_GLOBAL_NAMES = new Set([
   "window",
 ]);
 
-const canObserveInstancePrototype = (node: EsTreeNode, scopes: ScopeAnalysis): boolean => {
+const canObserveInstancePrototype = (
+  node: EsTreeNode,
+  scopes: ScopeAnalysis,
+  allowLiteralPrimitiveKey = false,
+): boolean => {
   if (isNodeOfType(node, "Identifier")) {
     return INSTANCE_RUNTIME_GLOBAL_NAMES.has(node.name) && scopes.isGlobalReference(node);
   }
@@ -285,7 +291,10 @@ const canObserveInstancePrototype = (node: EsTreeNode, scopes: ScopeAnalysis): b
   if (isNodeOfType(node, "ImportSpecifier"))
     return getImportedName(node)?.startsWith("__") === true;
   if (!isNodeOfType(node, "MemberExpression") && !isNodeOfType(node, "Property")) return false;
-  const key = getStaticPropertyKeyName(node, { allowComputedString: true });
+  const key = getStaticPropertyKeyName(node, {
+    allowComputedString: true,
+    stringifyNonStringLiterals: allowLiteralPrimitiveKey,
+  });
   return key === null ? node.computed : INSTANCE_PROTOTYPE_NAMES.has(key);
 };
 
@@ -326,9 +335,25 @@ export const hasPrivateReactDomRenderProps = (
     }
     elementTypes = owner.references.map(({ identifier }) => identifier);
   }
+  return hasOwnedReactDomElementTypes(
+    elementTypes,
+    program,
+    scopes,
+    options?.requireConfinedRoots === true,
+    instanceField ? canObserveInstancePrototype : undefined,
+  );
+};
+
+const hasOwnedReactDomElementTypes = (
+  elementTypes: ReadonlyArray<EsTreeNode>,
+  program: EsTreeNode,
+  scopes: ScopeAnalysis,
+  requireConfinedRoots: boolean,
+  checkPrototype?: (node: EsTreeNode, scopes: ScopeAnalysis) => boolean,
+): boolean => {
   if (
     someAst(program, (node) => {
-      if (instanceField && canObserveInstancePrototype(node, scopes)) return true;
+      if (checkPrototype?.(node, scopes)) return true;
       if (
         isNodeOfType(node, "WithStatement") ||
         isNodeOfType(node, "ImportExpression") ||
@@ -356,7 +381,7 @@ export const hasPrivateReactDomRenderProps = (
           (specifier) =>
             !isNodeOfType(specifier, "ImportSpecifier") ||
             getImportedName(specifier) === "default" ||
-            (options?.requireConfinedRoots === true &&
+            (requireConfinedRoots &&
               node.source.value === "react-dom/client" &&
               specifier.importKind !== "type" &&
               !hasConfinedRootFactoryReferences(specifier, program, scopes)),
@@ -389,4 +414,81 @@ export const hasPrivateReactDomRenderProps = (
       isOwnedRootRender(element, program, scopes)
     );
   });
+};
+
+export const hasPrivateFactoryReturnedReactDomRenderProps = (
+  component: EsTreeNode,
+  scopes: ScopeAnalysis,
+): boolean => {
+  const program = scopes.rootScope.node;
+  if (
+    !isNodeOfType(program, "Program") ||
+    !isNodeOfType(component, "FunctionExpression") ||
+    !component.id ||
+    component.async ||
+    component.generator
+  ) {
+    return false;
+  }
+  const self = scopes.symbolFor(component.id);
+  if (
+    !self ||
+    self.references.length !== 0 ||
+    !hasCompleteSymbolReferences(self, program, scopes)
+  ) {
+    return false;
+  }
+
+  const returned = findTransparentExpressionRoot(component);
+  const parent = returned.parent;
+  const factory = isNodeOfType(parent, "ReturnStatement") ? parent.parent?.parent : parent;
+  if (
+    !isNodeOfType(factory, "ArrowFunctionExpression") ||
+    factory.async ||
+    factory.params.length !== 0 ||
+    getSingleReturnExpression(factory) !== returned
+  ) {
+    return false;
+  }
+  const initializer = findTransparentExpressionRoot(factory);
+  const declaration = initializer.parent;
+  if (
+    !isNodeOfType(declaration, "VariableDeclarator") ||
+    !isNodeOfType(declaration.id, "Identifier") ||
+    declaration.init !== initializer ||
+    declaration.parent?.parent !== program
+  ) {
+    return false;
+  }
+  const factoryBinding = scopes.symbolFor(declaration.id);
+  if (!factoryBinding || getDirectConstInitializer(factoryBinding) !== initializer) return false;
+  const factoryUse = getOnlyOwnedRead(factoryBinding, program, scopes);
+  const invocation = factoryUse?.parent;
+  if (
+    !isNodeOfType(invocation, "CallExpression") ||
+    invocation.callee !== factoryUse ||
+    invocation.optional ||
+    invocation.arguments.length !== 0
+  ) {
+    return false;
+  }
+
+  const result = invocation.parent;
+  if (
+    !isNodeOfType(result, "VariableDeclarator") ||
+    !isNodeOfType(result.id, "Identifier") ||
+    result.init !== invocation ||
+    result.parent?.parent !== program
+  ) {
+    return false;
+  }
+  const resultBinding = scopes.symbolFor(result.id);
+  if (!resultBinding || getDirectConstInitializer(resultBinding) !== invocation) return false;
+  const elementType = getOnlyOwnedRead(resultBinding, program, scopes);
+  return (
+    elementType !== null &&
+    hasOwnedReactDomElementTypes([elementType], program, scopes, true, (node, analysis) =>
+      canObserveInstancePrototype(node, analysis, true),
+    )
+  );
 };

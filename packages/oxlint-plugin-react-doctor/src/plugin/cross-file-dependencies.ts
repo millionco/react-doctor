@@ -1,3 +1,4 @@
+import { hasPrivateFactoryReturnedReactDomRenderProps } from "./utils/has-private-react-dom-render-props.js";
 import { getStableImportedHookMemberKeys } from "./utils/get-stable-imported-hook-member-keys.js";
 import { HOOK_NAME_PATTERN } from "./constants/react.js";
 import { isSupportedExternalStoreProvider } from "./rules/correctness/utils/is-supported-external-store-provider.js";
@@ -659,7 +660,16 @@ const collectImportedHookDependencies: CrossFileDependencyCollector = (input) =>
   const scopes = analyzeScopes(program);
   findNextPagesDefaultComponent({ program, filename: absoluteFilePath, getScopes: () => scopes });
   collectTanstackFormRenderFunctions(program, scopes, absoluteFilePath);
+  let probeFactoryRootProvider = flattenImportEntries(input.staticImports).some(
+    (entry) => entry.source === "react-dom/client" && entry.exportedName === "createRoot",
+  );
   walkAst(program, (node) => {
+    if (probeFactoryRootProvider && hasPrivateFactoryReturnedReactDomRenderProps(node, scopes)) {
+      probeFactoryRootProvider = false;
+      // The selected build also depends on process and launcher inputs that
+      // the filesystem-only sidecar probe format cannot fingerprint.
+      markUncacheable();
+    }
     if (isNodeOfType(node, "ArrowFunctionExpression")) {
       getServiceHookFieldName(node, scopes, absoluteFilePath);
     }

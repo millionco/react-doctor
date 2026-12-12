@@ -9,8 +9,9 @@ import { resolveImportedApiReference } from "../../../utils/resolve-imported-api
 import { resolveReactUseStatePair } from "../../../utils/resolve-react-use-state-pair.js";
 import type { RuleContext } from "../../../utils/rule-context.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
+import { isDirectLiteralStateReset } from "./is-direct-literal-state-reset.js";
 
-interface ClosedInvariantBooleanResetInput {
+interface ClosedInvariantPrimitiveResetInput {
   context: RuleContext;
   owner: EsTreeNode;
   effectCall: EsTreeNode;
@@ -37,6 +38,30 @@ const isDirectReactApi = (
   return origin?.source === "react" && origin.importedName === apiName;
 };
 
+const getGuardStateRead = (
+  guardTest: EsTreeNode,
+  declarator: EsTreeNode,
+  resetValue: EsTreeNodeOfType<"Literal">["value"],
+): EsTreeNode | null => {
+  const test = stripParenExpression(guardTest);
+  if (isNodeOfType(test, "BinaryExpression") && test.operator === "===") {
+    // Strict equality collapses signed zeros, but React uses Object.is.
+    if (typeof resetValue === "number" && (resetValue === 0 || !Number.isFinite(resetValue))) {
+      return null;
+    }
+    if (isDirectLiteralStateReset(declarator, test.left)) {
+      return stripParenExpression(test.right);
+    }
+    return isDirectLiteralStateReset(declarator, test.right)
+      ? stripParenExpression(test.left)
+      : null;
+  }
+  if (resetValue === true) return test;
+  return resetValue === false && isNodeOfType(test, "UnaryExpression") && test.operator === "!"
+    ? stripParenExpression(test.argument)
+    : null;
+};
+
 const resolveClosedGuardState = (
   guard: EsTreeNode,
   remainingDeclarations: Set<EsTreeNode>,
@@ -57,8 +82,7 @@ const resolveClosedGuardState = (
     setterCall.optional ||
     !isNodeOfType(setterCall.callee, "Identifier") ||
     setterCall.arguments.length !== 1 ||
-    !isNodeOfType(setterCall.arguments[0], "Literal") ||
-    typeof setterCall.arguments[0].value !== "boolean"
+    !isNodeOfType(setterCall.arguments[0], "Literal")
   )
     return null;
   const pair = resolveReactUseStatePair(setterCall.callee, context.scopes);
@@ -85,18 +109,12 @@ const resolveClosedGuardState = (
     !isDirectReactApi(declarator.init, "useState", context) ||
     declarator.init.arguments.length !== 1 ||
     !isNodeOfType(declarator.init.arguments[0], "Literal") ||
-    declarator.init.arguments[0].value !== setterCall.arguments[0].value ||
+    !isDirectLiteralStateReset(declarator, setterCall.arguments[0]) ||
     !isSymbolReadOnly(stateSymbol) ||
     !isSymbolReadOnly(setterSymbol)
   )
     return null;
-  const initialValue = setterCall.arguments[0].value;
-  const test = stripParenExpression(guard.test);
-  const stateRead = initialValue
-    ? test
-    : isNodeOfType(test, "UnaryExpression") && test.operator === "!"
-      ? stripParenExpression(test.argument)
-      : null;
+  const stateRead = getGuardStateRead(guard.test, declarator, setterCall.arguments[0].value);
   if (!isNodeOfType(stateRead, "Identifier") || context.scopes.symbolFor(stateRead) !== stateSymbol)
     return null;
   const setterReferences = setterSymbol.references.filter(
@@ -149,13 +167,13 @@ const hasClosedConditionalOutput = (
   return outputStates.size === closedStates.size;
 };
 
-export const isClosedInvariantBooleanReset = ({
+export const isClosedInvariantPrimitiveReset = ({
   context,
   owner,
   effectCall,
   effectFunction,
   setterCalls,
-}: ClosedInvariantBooleanResetInput): boolean => {
+}: ClosedInvariantPrimitiveResetInput): boolean => {
   if (
     !(
       isNodeOfType(owner, "ArrowFunctionExpression") ||

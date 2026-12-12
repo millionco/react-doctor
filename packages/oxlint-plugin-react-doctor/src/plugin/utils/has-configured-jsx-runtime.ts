@@ -127,8 +127,12 @@ export const hasConfiguredJsxRuntimeInManifest = (source: string): boolean => {
   }
 };
 
+export const mayUseUndefinedIntrinsicRole = (source: string): boolean =>
+  source.includes("<") &&
+  ((source.includes("role") && source.includes("undefined")) || source.includes("\\u"));
+
 export const mayNeedJsxRuntimeConfiguration = (source: string): boolean =>
-  source.includes("<") && (source.includes("map") || source.includes("\\u"));
+  (source.includes("<") && source.includes("map")) || mayUseUndefinedIntrinsicRole(source);
 
 const hasConfiguredJsxRuntimeFiles = (
   directory: string,

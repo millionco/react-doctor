@@ -5,9 +5,13 @@ import * as path from "node:path";
 import { getReactDoctorOptionalStringArraySetting } from "./get-react-doctor-setting.js";
 import {
   hasAlternateInstalledReactProvider,
+  hasStockBatchedReactDomClient,
   hasStockInstalledReactJsxRuntime,
 } from "./has-alternate-installed-react-provider.js";
-import { hasConfiguredJsxRuntime } from "./has-configured-jsx-runtime.js";
+import {
+  hasConfiguredJsxRuntime,
+  mayUseUndefinedIntrinsicRole,
+} from "./has-configured-jsx-runtime.js";
 import {
   hasConfiguredReactHookOverride,
   hasConfiguredReactImportOverride,
@@ -31,8 +35,14 @@ import {
   hasOnlyStaticNextCompilerConfig,
   type ExternalStoreProviderSelection,
 } from "./has-only-static-next-compiler-config.js";
+import { hasSelectedTypeScriptRoleRenderer } from "./has-selected-typescript-role-renderer.js";
 import { isPathInside } from "./is-path-inside.js";
+import {
+  hasInstalledDirectTypeScriptRoleCompiler,
+  resolveDirectTypeScriptProductionRoleBuild,
+} from "./resolve-direct-typescript-jsx.js";
 
+export const INTRINSIC_ROLE_STOCK_BUILD_FILES_SETTING = "intrinsicRoleStockBuildFiles";
 export const FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING = "fluentClassProviderStockFiles";
 export const REACT_STATE_PROVIDER_STOCK_FILES_SETTING = "reactStateProviderStockFiles";
 export const REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING = "reactStateJsxRuntimeStockFiles";
@@ -55,6 +65,7 @@ export interface ReactStateProviderDecision {
   readonly stock?: boolean;
   readonly fluentClassStock?: boolean;
   readonly jsxDialect?: SelectedReactJsxDialect;
+  readonly intrinsicRoleStockBuild?: boolean;
   readonly externalStoreProviders?: ReadonlyArray<ExternalStoreProviderDecision>;
 }
 
@@ -65,6 +76,10 @@ export interface ReactStateProviderScope {
   readonly omittedRuntimeConfigs?: ReadonlySet<string>;
   readonly selectedJsxCompilerConfigs?: SelectedJsxCompilerConfigs;
   readonly stencilClassicJsxFiles?: ReadonlySet<string>;
+  readonly selectedIntrinsicRoleBuild?: {
+    readonly sourceRoot: string;
+    readonly installedRoot: string;
+  };
   readonly externalStoreProviderSelection?: ExternalStoreProviderSelection;
   readonly hasUnprojectedFluentClassProviderConfig?: boolean;
 }
@@ -152,6 +167,7 @@ export const mayUsePushedNativeListenerCleanup = (source: string): boolean =>
 
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseFixedLiteralJsxReduction(source) ||
+  mayUseUndefinedIntrinsicRole(source) ||
   mayUseCallbackRefReactStateProvider(source) ||
   mayUseNativeMeasurementHelper(source) ||
   mayUseClosedContextualCollectionCleanup(source) ||
@@ -242,6 +258,7 @@ export const getReactProviderMaterializationKind = (
 ): "react" | "jsx" | null => {
   if (
     mayUseFixedLiteralJsxReduction(source) ||
+    mayUseUndefinedIntrinsicRole(source) ||
     (mayUseNativeMeasurementHelper(source) &&
       (imports === undefined || hasNamedReactMeasurementImports(imports)))
   ) {
@@ -319,6 +336,32 @@ export const resolveStockReactJsxDialect = (
     : "unknown";
 };
 
+export const hasStockIntrinsicRoleBuild = (
+  filename: string | undefined,
+  scope?: ReactStateProviderScope,
+  dialect = resolveStockReactJsxDialect(filename, scope),
+): boolean => {
+  if (!filename) return false;
+  const selection = scope?.selectedIntrinsicRoleBuild;
+  if (scope && (!selection || !isPathInside(filename, scope.rootDirectory))) return false;
+  if (!selection && dialect !== "automatic") return false;
+  const relative = scope ? path.relative(scope.rootDirectory, filename) : null;
+  const selectedFilename =
+    selection && relative ? path.join(selection.sourceRoot, relative) : filename;
+  const physicalFilename =
+    selection && relative ? path.join(selection.installedRoot, relative) : filename;
+  const root = resolveDirectTypeScriptProductionRoleBuild(selectedFilename);
+  if (!root || (selection && root !== selection.sourceRoot)) return false;
+  const installedRoot = selection?.installedRoot ?? root;
+  return (
+    hasInstalledDirectTypeScriptRoleCompiler(installedRoot) &&
+    hasStockInstalledReactJsxRuntime(physicalFilename, installedRoot) &&
+    hasStockBatchedReactDomClient(physicalFilename) &&
+    resolveDirectTypeScriptProductionRoleBuild(path.join(root, "src", "main.tsx")) === root &&
+    hasSelectedTypeScriptRoleRenderer(root, selectedFilename, installedRoot)
+  );
+};
+
 export const captureReactStateProviderSnapshot = (
   rootDirectory: string,
   files: ReadonlyArray<string>,
@@ -336,16 +379,22 @@ export const captureReactStateProviderSnapshot = (
         ? { fluentClassStock: resolveStockFluentClassReactProvider(filename, scope) }
         : {};
       if (mayUseReactStateProvider(source)) {
+        const mayClearIntrinsicRole = mayUseUndefinedIntrinsicRole(source);
+        const jsxDialect =
+          mayUseCallbackRefReactStateProvider(source) ||
+          mayUseNativeMeasurementHelper(source) ||
+          mayUseFixedLiteralJsxReduction(source) ||
+          mayClearIntrinsicRole
+            ? resolveStockReactJsxDialect(filename, scope)
+            : undefined;
         decisions.push({
           filename,
           ...fluentClass,
           stock: hasStockReactProvider(filename, scope),
-          jsxDialect:
-            mayUseCallbackRefReactStateProvider(source) ||
-            mayUseNativeMeasurementHelper(source) ||
-            mayUseFixedLiteralJsxReduction(source)
-              ? resolveStockReactJsxDialect(filename, scope)
-              : undefined,
+          jsxDialect,
+          intrinsicRoleStockBuild: mayClearIntrinsicRole
+            ? hasStockIntrinsicRoleBuild(filename, scope, jsxDialect)
+            : undefined,
           externalStoreProviders,
         });
       } else if (
@@ -375,12 +424,22 @@ export const isCurrentReactStateProviderSnapshot = (
 ): boolean => {
   resetManifestCaches();
   return snapshot.every(
-    ({ filename, stock, jsxDialect, fluentClassStock, externalStoreProviders }) => {
+    ({
+      filename,
+      stock,
+      jsxDialect,
+      fluentClassStock,
+      intrinsicRoleStockBuild,
+      externalStoreProviders,
+    }) => {
       return (
         (stock === undefined || hasStockReactProvider(filename) === stock) &&
         (fluentClassStock === undefined ||
           resolveStockFluentClassReactProvider(filename) === fluentClassStock) &&
         (jsxDialect === undefined || resolveStockReactJsxDialect(filename) === jsxDialect) &&
+        (intrinsicRoleStockBuild === undefined ||
+          hasStockIntrinsicRoleBuild(filename, undefined, jsxDialect) ===
+            intrinsicRoleStockBuild) &&
         (externalStoreProviders?.every(
           ({ source, stock }) => isSupportedExternalStoreProvider(filename, source) === stock,
         ) ??
@@ -435,6 +494,13 @@ export const hasStockReactStateProvider = (context: RuleContext): boolean =>
     context,
     REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
     hasStockReactProvider,
+  );
+
+export const hasStockIntrinsicRoleJsxBuild = (context: RuleContext): boolean =>
+  matchesConfiguredStockFile(
+    context,
+    INTRINSIC_ROLE_STOCK_BUILD_FILES_SETTING,
+    hasStockIntrinsicRoleBuild,
   );
 
 export const hasSelectedStencilClassicJsxFactory = (context: RuleContext): boolean =>

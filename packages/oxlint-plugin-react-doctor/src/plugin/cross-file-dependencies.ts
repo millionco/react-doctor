@@ -40,6 +40,7 @@ import {
   mayUseNativeSearchParamsMemo,
   mayUseNativeMeasurementHelper,
   hasNamedReactMeasurementImports,
+  hasStockIntrinsicRoleBuild,
   mayUseReactStateProvider,
   resolveStockReactJsxDialect,
 } from "./utils/react-state-provider-snapshot.js";
@@ -133,6 +134,7 @@ import { attachParentReferences } from "./utils/attach-parent-references.js";
 import {
   hasConfiguredJsxRuntime,
   mayNeedJsxRuntimeConfiguration,
+  mayUseUndefinedIntrinsicRole,
 } from "./utils/has-configured-jsx-runtime.js";
 import { hasAncestorMetadataLayout } from "./utils/find-ancestor-metadata-layout.js";
 import { hasAncestorSuspenseLayout } from "./utils/find-ancestor-suspense-layout.js";
@@ -1440,6 +1442,12 @@ export const CROSS_FILE_DEPENDENCY_COLLECTORS: ReadonlyMap<string, CrossFileDepe
     ["exhaustive-deps", collectExhaustiveDepsDependencies],
     ["rules-of-hooks", collectImportedHookDependencies],
     ["hook-use-state", collectPropTypesObjectValidatorDependencies],
+    [
+      "aria-role",
+      ({ absoluteFilePath, sourceText }) => {
+        if (mayUseUndefinedIntrinsicRole(sourceText)) hasStockIntrinsicRoleBuild(absoluteFilePath);
+      },
+    ],
     ["no-ref-current-in-render", collectRefCurrentDependencies],
     ["no-promise-then-side-effect-in-effect-without-catch", collectOidcUserManagerDependencies],
     [

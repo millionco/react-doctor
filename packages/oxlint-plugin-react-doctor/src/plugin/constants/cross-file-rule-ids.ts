@@ -55,6 +55,7 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "effect-observer-needs-disconnect",
   "effect-listener-cleanup-reference-mismatch",
   "anchor-target-exists",
+  "aria-role",
   "exhaustive-deps",
   "hook-use-state",
   "no-effect-chain",

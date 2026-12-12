@@ -55,6 +55,7 @@ export {
   APPEND_ONLY_EXTERNAL_STORE_STOCK_FILES_SETTINGS,
   captureReactStateProviderSnapshot,
   FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
+  INTRINSIC_ROLE_STOCK_BUILD_FILES_SETTING,
   hasNamedMemoRefGetterImports,
   mayUseAppendOnlyExternalStoreProvider,
   mayUseMemoRefGetterProvider,
@@ -101,6 +102,7 @@ export {
   isCurrentJsxRuntimeConfigSnapshot,
   JSX_RUNTIME_STOCK_DIRECTORIES_SETTING,
   mayNeedJsxRuntimeConfiguration,
+  mayUseUndefinedIntrinsicRole,
 } from "./plugin/utils/has-configured-jsx-runtime.js";
 export type { JsxRuntimeConfigSnapshot } from "./plugin/utils/has-configured-jsx-runtime.js";
 export {

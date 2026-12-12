@@ -32,6 +32,10 @@ export const DIVERGENCES: Record<string, OxcDivergence> = {
     reason:
       "Intentional: a later authoritative non-blank target overrides an earlier unknown spread.",
   },
+  "jsx-curly-brace-presence": {
+    failSkips: [49],
+    reason: "Intentional: removing an explicit empty JSX string child changes props.children.",
+  },
   "exhaustive-deps": {
     failSkips: [81, 125, 126, 127],
     reason:

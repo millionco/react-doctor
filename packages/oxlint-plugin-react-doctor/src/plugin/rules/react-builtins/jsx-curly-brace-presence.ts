@@ -94,6 +94,8 @@ const isAllowedStringLikeInContainer = (
   container: EsTreeNodeOfType<"JSXExpressionContainer">,
   isProp: boolean,
 ): boolean =>
+  // An explicit empty child is still passed to the component.
+  (!isProp && text.length === 0) ||
   isWhitespaceOnly(text) ||
   containsLineBreak(text) ||
   containsHtmlEntity(text) ||

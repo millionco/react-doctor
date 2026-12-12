@@ -12,6 +12,7 @@ import {
   mayUseIdentityUpdaterReactProvider,
   mayUseQualifiedSharedWindowTimeoutCleanup,
   mayUseReactStateProvider,
+  mayUseStaticOwnJsxKeySpread,
   mayUseMemoRefGetterProvider,
   resetManifestCaches,
 } from "oxlint-plugin-react-doctor/core";
@@ -151,6 +152,8 @@ export const createCrossFileClosureSnapshot = (
         (sourceText.includes("useState") && sourceText.includes("useRef"))
       )
         ruleIds.push("no-adjust-state-on-prop-change");
+      if (mayUseStaticOwnJsxKeySpread(sourceText))
+        ruleIds.push("motion-animate-presence-requires-key");
       if (mayUseAppendOnlyExternalStoreProvider(sourceText)) ruleIds.push("no-array-index-as-key");
       if (mayUseOwnedStockEditorHandoff(sourceText)) ruleIds.push("no-pass-data-to-parent");
       if (ruleIds.length === 0) continue;

@@ -105,6 +105,13 @@ const isNamedReactEffectRuntimeImport = ({
 export const mayUseFixedLiteralJsxReduction = (source: string): boolean =>
   source.includes("<") && source.includes("reduce") && source.includes("push");
 
+export const mayUseStaticOwnJsxKeySpread = (source: string): boolean =>
+  source.includes("<") &&
+  source.includes("...") &&
+  ((source.includes("key") &&
+    (source.includes("Fragment") || source.includes("AnimatePresence"))) ||
+    source.includes("\\"));
+
 const MEMO_REF_GETTER_HOOKS = ["useRef", "useMemo", "useCallback"];
 
 export const mayUseMemoRefGetterProvider = (source: string): boolean =>
@@ -152,6 +159,7 @@ export const mayUsePushedNativeListenerCleanup = (source: string): boolean =>
 
 export const mayUseReactStateProvider = (source: string): boolean =>
   mayUseFixedLiteralJsxReduction(source) ||
+  mayUseStaticOwnJsxKeySpread(source) ||
   mayUseCallbackRefReactStateProvider(source) ||
   mayUseNativeMeasurementHelper(source) ||
   mayUseClosedContextualCollectionCleanup(source) ||
@@ -242,6 +250,7 @@ export const getReactProviderMaterializationKind = (
 ): "react" | "jsx" | null => {
   if (
     mayUseFixedLiteralJsxReduction(source) ||
+    mayUseStaticOwnJsxKeySpread(source) ||
     (mayUseNativeMeasurementHelper(source) &&
       (imports === undefined || hasNamedReactMeasurementImports(imports)))
   ) {
@@ -343,7 +352,8 @@ export const captureReactStateProviderSnapshot = (
           jsxDialect:
             mayUseCallbackRefReactStateProvider(source) ||
             mayUseNativeMeasurementHelper(source) ||
-            mayUseFixedLiteralJsxReduction(source)
+            mayUseFixedLiteralJsxReduction(source) ||
+            mayUseStaticOwnJsxKeySpread(source)
               ? resolveStockReactJsxDialect(filename, scope)
               : undefined,
           externalStoreProviders,

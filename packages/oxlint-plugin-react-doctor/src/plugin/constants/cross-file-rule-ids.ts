@@ -57,6 +57,8 @@ export const CROSS_FILE_RULE_IDS: ReadonlySet<string> = new Set([
   "anchor-target-exists",
   "exhaustive-deps",
   "hook-use-state",
+  "jsx-no-useless-fragment",
+  "motion-animate-presence-requires-key",
   "no-effect-chain",
   "no-barrel-import",
   "no-array-index-as-key",

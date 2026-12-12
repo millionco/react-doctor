@@ -61,6 +61,7 @@ export {
   isCurrentReactStateProviderSnapshot,
   mayUseIdentityUpdaterReactProvider,
   mayUseFixedLiteralJsxReduction,
+  mayUseStaticOwnJsxKeySpread,
   mayUseReactStateProvider,
   hasNamedReactCallbackRefImports,
   getReactProviderMaterializationKind,

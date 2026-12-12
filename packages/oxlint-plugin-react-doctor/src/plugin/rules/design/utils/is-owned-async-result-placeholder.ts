@@ -20,6 +20,7 @@ import {
 } from "../../../utils/resolve-react-use-state-pair.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { walkAst } from "../../../utils/walk-ast.js";
+import { THINKING_STATUS_PATTERN } from "./is-owned-event-pending-pulse.js";
 
 const PLACEHOLDER_TEXTS = new Set(["...", "…", "•••"]);
 const CODE_GLOBAL_NAMES = ["Function", "module", "process", "Reflect"];
@@ -219,7 +220,8 @@ export const isOwnedAsyncResultPlaceholder = (
     typeof attribute.value.value !== "string" ||
     otherChildren.length ||
     !isNodeOfType(child, "JSXText") ||
-    !PLACEHOLDER_TEXTS.has(child.value.trim())
+    (!PLACEHOLDER_TEXTS.has(child.value.trim()) &&
+      !THINKING_STATUS_PATTERN.test(child.value.trim()))
   )
     return false;
   const conditional = element.parent;

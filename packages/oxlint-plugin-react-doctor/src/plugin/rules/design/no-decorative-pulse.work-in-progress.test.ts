@@ -271,6 +271,31 @@ describe("no-decorative-pulse owned pending result", () => {
     if (expectedLocation) expect(result.diagnostics[0]).toMatchObject(expectedLocation);
   });
 
+  it.each([
+    {
+      name: "the mount-owned pending branch",
+      expectedDiagnostics: 0,
+      source:
+        'import {useEffect,useState} from "react";\nimport {loadPreview} from "./preview-provider";\nexport function PreviewPane() {\n  const [pending, setPending] = useState(true);\n  const [result, setResult] = useState("");\n  useEffect(() => {\n    const load = async () => {\n      try {\n        const data = await loadPreview();\n        setResult(data);\n      } finally {\n        setPending(false);\n      }\n    };\n    void load();\n  }, []);\n  return <section>{pending ? <span className="animate-pulse">Thinking…</span> : result}</section>;\n}\n\n',
+    },
+    {
+      name: "a pending branch with no finally",
+      expectedDiagnostics: 1,
+      source:
+        'import {useEffect,useState} from "react";\nimport {loadPreview} from "./preview-provider";\nexport function PreviewPane() {\n  const [pending, setPending] = useState(true);\n  const [result, setResult] = useState("");\n  useEffect(() => {\n    const load = async () => {\n      try {\n        const data = await loadPreview();\n        setResult(data);\n        setPending(false);\n      } catch {}\n      {\n      }\n    };\n    void load();\n  }, []);\n  return <section>{pending ? <span className="animate-pulse">Thinking…</span> : result}</section>;\n}\n\n',
+    },
+    {
+      name: "the settled branch",
+      expectedDiagnostics: 1,
+      source:
+        'import {useEffect,useState} from "react";\nimport {loadPreview} from "./preview-provider";\nexport function PreviewPane() {\n  const [pending, setPending] = useState(true);\n  const [result, setResult] = useState("");\n  useEffect(() => {\n    const load = async () => {\n      try {\n        const data = await loadPreview();\n        setResult(data);\n      } finally {\n        setPending(false);\n      }\n    };\n    void load();\n  }, []);\n  return <section>{pending ? result : <span className="animate-pulse">Thinking…</span>}</section>;\n}\n\n',
+    },
+  ])("checks Thinking… in $name", ({ expectedDiagnostics, source }) => {
+    const result = runRule(noDecorativePulse, source);
+    expect(result.parseErrors).toEqual([]);
+    expect(result.diagnostics).toHaveLength(expectedDiagnostics);
+  });
+
   it("declines a selected spread even when the existing class gate is quiet", () => {
     const certificateProbe = defineRule({
       id: "owned-placeholder-probe",

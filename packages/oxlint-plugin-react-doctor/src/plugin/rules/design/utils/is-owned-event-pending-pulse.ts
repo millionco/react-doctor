@@ -24,7 +24,7 @@ import type { RuleContext } from "../../../utils/rule-context.js";
 import { stripParenExpression } from "../../../utils/strip-paren-expression.js";
 import { walkAst } from "../../../utils/walk-ast.js";
 
-const THINKING_STATUS_PATTERN = /^thinking[\s\p{P}\p{S}]*$/iu;
+export const THINKING_STATUS_PATTERN = /^thinking[\s\p{P}\p{S}]*$/iu;
 const LOCAL_IMPORT_PATTERN = /^\.{1,2}\//u;
 const INTRINSIC_TAG_PATTERN = /^[a-z][a-z0-9]*$/u;
 const ARRAY_MAP_UNCERTAIN_MEMBER_NAMES = new Set([

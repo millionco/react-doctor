@@ -58,6 +58,7 @@ export {
   hasNamedMemoRefGetterImports,
   mayUseAppendOnlyExternalStoreProvider,
   mayUseMemoRefGetterProvider,
+  mayUseNativeMapMemo,
   isCurrentReactStateProviderSnapshot,
   mayUseIdentityUpdaterReactProvider,
   mayUseFixedLiteralJsxReduction,

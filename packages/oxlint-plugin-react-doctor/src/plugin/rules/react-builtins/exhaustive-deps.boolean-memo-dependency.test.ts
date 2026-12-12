@@ -3,6 +3,55 @@ import { runRule } from "../../../test-utils/run-rule.js";
 import { exhaustiveDeps } from "./exhaustive-deps.js";
 
 describe("exhaustive-deps with a Boolean memo dependency", () => {
+  it("retains the exact identity warning for direct String formatting in curated mode", () => {
+    const code = `
+      import { useMemo } from "react";
+      export function PriceLabel({ price }) {
+        return useMemo(() => String(price), [price ? true : false]);
+      }
+    `;
+    const curated = runRule(exhaustiveDeps, code, {
+      settings: { "react-doctor": { portedRuleMode: "curated" } },
+    });
+    const upstream = runRule(exhaustiveDeps, code, {
+      settings: { "react-doctor": { portedRuleMode: "upstream" } },
+    });
+
+    expect(curated.parseErrors).toEqual([]);
+    expect(upstream.parseErrors).toEqual([]);
+    expect(upstream.diagnostics).toHaveLength(2);
+    const [generic, missing] = upstream.diagnostics;
+    expect(generic?.message).toContain("A complex expression");
+    expect(missing?.message).toContain("with a stale `price`");
+    expect(curated.diagnostics).toEqual([missing]);
+  });
+
+  it.each([
+    ["const String = derive;", "derive, price"],
+    ["globalThis.String = derive;", "price"],
+  ])(
+    "keeps both warnings when String can resolve to a different function through %s",
+    (override, captures) => {
+      const result = runRule(
+        exhaustiveDeps,
+        `
+        import { useMemo } from "react";
+        export function PriceLabel({ price, derive }) {
+          ${override}
+          return useMemo(() => String(price), [price ? true : false]);
+        }
+        `,
+        { settings: { "react-doctor": { portedRuleMode: "curated" } } },
+      );
+      expect(result.parseErrors).toEqual([]);
+      expect(result.diagnostics).toHaveLength(2);
+      expect(result.diagnostics.map(({ message }) => message)).toEqual([
+        expect.stringContaining("A complex expression"),
+        expect.stringContaining(`with a stale \`${captures}\``),
+      ]);
+    },
+  );
+
   it("accepts a proven projection when the memo only tests the callback's presence", () => {
     const result = runRule(
       exhaustiveDeps,

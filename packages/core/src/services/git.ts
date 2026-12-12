@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -162,6 +163,15 @@ export interface SnapshotConfigContents {
   readonly hasUnverifiedJsxConfigAncestor?: boolean;
 }
 
+export interface SelectedSourceSnapshot {
+  readonly files: ReadonlyMap<string, string>;
+  readonly identity: string;
+}
+
+const SELECTED_SOURCE_SNAPSHOT_MAX_FILES = 128;
+const SELECTED_SOURCE_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
+const GIT_OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+
 const PROJECT_RUNTIME_CONFIG_FILENAMES = new Set(
   [...JSX_RUNTIME_CONFIG_FILENAMES, ...REACT_TEST_PROVIDER_CONFIG_FILENAMES].filter(
     (filename) => filename !== "package.json",
@@ -170,7 +180,7 @@ const PROJECT_RUNTIME_CONFIG_FILENAMES = new Set(
 
 const parseSnapshotConfigBlobs = (
   stdout: string,
-  requestedPaths: ReadonlySet<string>,
+  requestedPaths: ReadonlySet<string> | undefined,
   isIndex: boolean,
 ): ReadonlyMap<string, string | null> | null => {
   const blobs = new Map<string, string | null>();
@@ -178,7 +188,7 @@ const parseSnapshotConfigBlobs = (
     const separator = entry.indexOf("\t");
     if (separator < 0) return null;
     const configPath = entry.slice(separator + 1);
-    if (!requestedPaths.has(configPath)) {
+    if (requestedPaths && !requestedPaths.has(configPath)) {
       let parentPath = path.posix.dirname(configPath);
       while (parentPath !== ".") {
         if (requestedPaths.has(parentPath)) blobs.set(parentPath, null);
@@ -196,7 +206,7 @@ const parseSnapshotConfigBlobs = (
         isSelectedBlob &&
         !blobs.has(configPath) &&
         objectId &&
-        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(objectId)
+        GIT_OBJECT_ID.test(objectId)
         ? objectId
         : null,
     );
@@ -321,6 +331,10 @@ export class Git extends Context.Service<
       directory: string,
       ref?: string,
     ) => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
+    readonly snapshotSourceContents: (input: {
+      readonly directory: string;
+      readonly ref?: string;
+    }) => Effect.Effect<SelectedSourceSnapshot | null, ReactDoctorError>;
     /** Selected config bytes, with explicit unknowns for unreadable entries. */
     readonly snapshotConfigContents: (input: {
       readonly directory: string;
@@ -505,14 +519,15 @@ export class Git extends Context.Service<
 
       const listSnapshotConfigBlobs = (
         directory: string,
-        requestedPaths: ReadonlySet<string>,
+        requestedPaths: ReadonlySet<string> | undefined,
         ref?: string,
       ) => {
         const args =
           ref === undefined
             ? ["ls-files", "--stage", "-z", "--"]
-            : ["ls-tree", "-r", "-t", "-z", "--full-tree", ref, "--"];
-        for (const filename of requestedPaths) args.push(":(literal)" + filename);
+            : ["ls-tree", "-r", ...(requestedPaths ? ["-t"] : []), "-z", "--full-tree", ref, "--"];
+        for (const filename of requestedPaths ?? []) args.push(":(literal)" + filename);
+        if (!requestedPaths) args.unshift("--no-replace-objects");
         if (args.join(" ").length > resolveSpawnArgsLengthCap()) return Effect.succeed(null);
         return runCommand({
           command: "git",
@@ -528,14 +543,18 @@ export class Git extends Context.Service<
         );
       };
 
-      const readSnapshotConfigBlob = (directory: string, objectId: string | null) =>
+      const readSnapshotConfigBlob = (
+        directory: string,
+        objectId: string | null,
+        maxStdoutBytes = GIT_SHOW_MAX_BUFFER_BYTES,
+      ) =>
         objectId === null
           ? Effect.succeed(null)
           : runCommand({
               command: "git",
               args: ["cat-file", "blob", objectId],
               directory,
-              maxStdoutBytes: GIT_SHOW_MAX_BUFFER_BYTES,
+              maxStdoutBytes,
             }).pipe(
               Effect.map((result) => (result.status === 0 ? result.stdout : null)),
               Effect.orElseSucceed(() => null),
@@ -1121,6 +1140,64 @@ export class Git extends Context.Service<
             Effect.withSpan("Git.snapshotFilePaths"),
           );
         },
+        snapshotSourceContents: ({ directory, ref }) =>
+          Effect.gen(function* () {
+            if (ref !== undefined && !GIT_OBJECT_ID.test(ref)) return null;
+            const prefix = yield* runGit(directory, ["rev-parse", "--show-prefix"]);
+            if (prefix.status !== 0 || prefix.stdout.trim() !== "") return null;
+            if (ref !== undefined) {
+              const commit = yield* runGit(directory, ["rev-parse", "--verify", `${ref}^{commit}`]);
+              if (commit.status !== 0 || commit.stdout.trim() !== ref) return null;
+            }
+            const blobs = yield* listSnapshotConfigBlobs(directory, undefined, ref);
+            if (!blobs || !blobs.size || blobs.size > SELECTED_SOURCE_SNAPSHOT_MAX_FILES)
+              return null;
+            const files = new Map<string, string>();
+            let remainingBytes = SELECTED_SOURCE_SNAPSHOT_MAX_BYTES;
+            for (const [filename, objectId] of blobs) {
+              if (
+                !objectId ||
+                filename
+                  .split("/")
+                  .some(
+                    (part) =>
+                      !/^[.\w-]+$/u.test(part) ||
+                      part === "." ||
+                      part === ".." ||
+                      part === ".git" ||
+                      part === "node_modules",
+                  )
+              )
+                return null;
+              const content = yield* readSnapshotConfigBlob(
+                directory,
+                objectId,
+                remainingBytes + 1,
+              );
+              if (content === null || content.includes("\u0000")) return null;
+              const contentBytes = Buffer.byteLength(content);
+              if (
+                hash(
+                  objectId.length === 40 ? "sha1" : "sha256",
+                  `blob ${contentBytes}\0${content}`,
+                ) !== objectId
+              )
+                return null;
+              remainingBytes -= contentBytes;
+              if (remainingBytes < 0) return null;
+              files.set(filename, content);
+            }
+            if (ref === undefined) {
+              const current = yield* listSnapshotConfigBlobs(directory, undefined);
+              if (
+                !current ||
+                current.size !== blobs.size ||
+                [...blobs].some(([filename, objectId]) => current.get(filename) !== objectId)
+              )
+                return null;
+            }
+            return { files, identity: ref ?? hash("sha256", JSON.stringify([...blobs])) };
+          }).pipe(Effect.withSpan("Git.snapshotSourceContents")),
         snapshotConfigContents: ({
           directory,
           paths,
@@ -1389,6 +1466,7 @@ export class Git extends Context.Service<
         snapshotFilePaths: (_directory, ref) =>
           Effect.succeed(ref === undefined ? [...(snapshot.stagedContent?.keys() ?? [])] : null),
         snapshotConfigContents: () => Effect.succeed(null),
+        snapshotSourceContents: () => Effect.succeed(null),
         showStagedContent: (_directory, relativePath) =>
           Effect.succeed(snapshot.stagedContent?.get(relativePath) ?? null),
         showRefContent: ({ ref, relativePath }) =>

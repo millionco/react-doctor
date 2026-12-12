@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { analyzeScopes } from "../semantic/scope-analysis.js";
 import {
   buildSourceProjectIndex,
   readSelectedTypedSourceClosure,
@@ -13,17 +14,23 @@ import type { EsTreeNode } from "./es-tree-node.js";
 import { findEnclosingFunction } from "./find-enclosing-function.js";
 import { isInferredTypeOnlyAssertionImport } from "./is-inferred-type-only-assertion-import.js";
 import { hasReadonlyRendererImportBindings } from "./has-readonly-renderer-import-bindings.js";
+import { readClosedR3fPointerApplicationCall } from "./has-closed-r3f-pointer-application.js";
 import { isWithinAssignmentTarget } from "./is-within-assignment-target.js";
 import { parseSourceFile } from "./parse-source-file.js";
 import { readStandaloneVitePlainCss } from "./read-standalone-vite-plain-css.js";
 import { getReactDoctorStringSetting } from "./get-react-doctor-setting.js";
 import { getStaticPropertyName } from "./get-static-property-name.js";
+import { getNodeEndIndex } from "./get-node-end-index.js";
+import { getNodeStartIndex } from "./get-node-start-index.js";
 import { isNodeOfType } from "./is-node-of-type.js";
 import { isPathInside } from "./is-path-inside.js";
 import { normalizeFilename } from "./normalize-filename.js";
 import type { RuleContext } from "./rule-context.js";
 import { readStandaloneVite7TscSelection } from "./read-standalone-vite7-tsc-selection.js";
-import { hasVerifiedViteGeometryPackages } from "./read-verified-vite-geometry-packages.js";
+import {
+  hasSelectedStockGeometryInstallation,
+  hasVerifiedViteGeometryPackages,
+} from "./read-verified-vite-geometry-packages.js";
 import { createViteTypedRuntimeEdgeReader } from "./vite-typed-runtime-edges.js";
 import { walkAst } from "./walk-ast.js";
 
@@ -50,6 +57,17 @@ const DIRECT_MATH_CALLS = new Set([
   "sqrt",
   "tan",
 ]);
+const R3F_POINTER_SOURCE_PROJECT_BOUNDS = {
+  maximumFiles: 128,
+  maximumEntries: 512,
+  maximumDepth: 16,
+  maximumBytes: 2 * 1024 * 1024,
+};
+const R3F_POINTER_HTML_MAX_BYTES = 128 * 1024;
+export interface VerifiedR3fPointerCall {
+  readonly start: number;
+  readonly end: number;
+}
 
 const plainFile = (filename: string): boolean => {
   recordExistenceProbe(filename);
@@ -139,14 +157,25 @@ const hasStockSourceGeometryIntrinsics = (
   return qualified;
 };
 
-export const hasVerifiedViteGeometryProject = (context: RuleContext): boolean => {
+const verifyViteGeometryProject = (
+  context: Pick<RuleContext, "filename" | "settings" | "scopes">,
+  installedRoot?: string,
+  onPointerCall?: (call: VerifiedR3fPointerCall) => void,
+): boolean => {
   try {
+    const requireR3fPointerOwnership = onPointerCall !== undefined;
     const root = getReactDoctorStringSetting(context.settings, "rootDirectory");
     const filename = context.filename && normalizeFilename(context.filename);
     const program = context.scopes.rootScope.node;
     if (!root || !filename || !path.isAbsolute(root) || !isNodeOfType(program, "Program"))
       return false;
-    const route = readStandaloneVite7TscSelection(filename);
+    if (requireR3fPointerOwnership) {
+      const htmlFile = path.join(root, "index.html");
+      recordExistenceProbe(htmlFile);
+      const html = fs.lstatSync(htmlFile, { throwIfNoEntry: false });
+      if (!html?.isFile() || html.size > R3F_POINTER_HTML_MAX_BYTES) return false;
+    }
+    const route = readStandaloneVite7TscSelection(filename, installedRoot);
     if (!route || route.selection.projectDirectory !== root || !route.typeScriptFirstPhase)
       return false;
     const entry = route.selection.moduleEntry;
@@ -164,6 +193,8 @@ export const hasVerifiedViteGeometryProject = (context: RuleContext): boolean =>
       currentProgramNode: program,
       currentScopes: context.scopes,
       includeTestlikeSources: true,
+      fresh: requireR3fPointerOwnership,
+      bounds: requireR3fPointerOwnership ? R3F_POINTER_SOURCE_PROJECT_BOUNDS : undefined,
       readTypedRuntimeEdge: (module, node, source) => {
         if (
           isNodeOfType(node, "ImportDeclaration") &&
@@ -187,6 +218,16 @@ export const hasVerifiedViteGeometryProject = (context: RuleContext): boolean =>
     if (!index || index.hasOpaqueMdxConsumerSurface || !index.typedEdges) return false;
     const closure = readSelectedTypedSourceClosure(index, [entry]);
     if (!closure || closure.opaqueIssuers.size || !closure.reachable.has(filename)) return false;
+    const setterCall = onPointerCall
+      ? readClosedR3fPointerApplicationCall({
+          index,
+          entry,
+          html: route.selection.htmlFile,
+          scene: filename,
+          reachable: closure.reachable,
+        })
+      : null;
+    if (onPointerCall && !setterCall) return false;
 
     const providerRequests = [];
     const seenProviders = new Set<string>();
@@ -207,8 +248,70 @@ export const hasVerifiedViteGeometryProject = (context: RuleContext): boolean =>
       if (specifiers.length) providerRequests.push({ filename: member, requests: specifiers });
     }
     if ([...REQUIRED_RENDERER_IMPORTS].some((source) => !seenProviders.has(source))) return false;
-    return hasVerifiedViteGeometryPackages(root, providerRequests);
+    if (!hasVerifiedViteGeometryPackages(root, providerRequests, installedRoot)) return false;
+    if (setterCall && onPointerCall) {
+      const start = getNodeStartIndex(setterCall);
+      const end = getNodeEndIndex(setterCall);
+      if (start < 0 || end <= start) return false;
+      onPointerCall({ start, end });
+    }
+    return true;
   } catch {
     return false;
   }
+};
+
+export const hasVerifiedViteGeometryProject = (context: RuleContext): boolean =>
+  verifyViteGeometryProject(context);
+
+const hasVerifiedSelectedViteProject = (
+  sourceRoot: string,
+  filename: string,
+  installedRoot: string,
+  onPointerCall?: (call: VerifiedR3fPointerCall) => void,
+): boolean => {
+  if (
+    !path.isAbsolute(sourceRoot) ||
+    !path.isAbsolute(filename) ||
+    !isPathInside(filename, sourceRoot) ||
+    !hasSelectedStockGeometryInstallation(sourceRoot, installedRoot)
+  )
+    return false;
+  const program = parseSourceFile(filename);
+  return Boolean(
+    program &&
+    verifyViteGeometryProject(
+      {
+        filename,
+        settings: { "react-doctor": { rootDirectory: sourceRoot } },
+        scopes: analyzeScopes(program),
+      },
+      installedRoot,
+      onPointerCall,
+    ),
+  );
+};
+
+export const hasVerifiedSelectedViteGeometryProject = (
+  sourceRoot: string,
+  filename: string,
+  installedRoot: string,
+): boolean => hasVerifiedSelectedViteProject(sourceRoot, filename, installedRoot);
+
+export const hasVerifiedSelectedR3fPointerProject = (
+  sourceRoot: string,
+  filename: string,
+  installedRoot: string,
+): boolean => readVerifiedR3fPointerCall(sourceRoot, filename, installedRoot) !== null;
+
+export const readVerifiedR3fPointerCall = (
+  sourceRoot: string,
+  filename: string,
+  installedRoot: string,
+): VerifiedR3fPointerCall | null => {
+  let call: VerifiedR3fPointerCall | null = null;
+  hasVerifiedSelectedViteProject(sourceRoot, filename, installedRoot, (candidate) => {
+    call = candidate;
+  });
+  return call;
 };

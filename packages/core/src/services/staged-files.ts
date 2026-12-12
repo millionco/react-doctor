@@ -6,7 +6,7 @@ import { GIT_SHOW_MAX_BUFFER_BYTES } from "../constants.js";
 import { isLintableSourceFile } from "../utils/is-lintable-source-file.js";
 import { materializeSourceTree } from "../materialize-source-tree.js";
 import { ReactDoctorError } from "../errors.js";
-import { Git } from "./git.js";
+import { Git, type SelectedSourceSnapshot } from "./git.js";
 
 export interface StagedSnapshot {
   readonly tempDirectory: string;
@@ -17,6 +17,7 @@ export interface StagedSnapshot {
    */
   readonly unmaterializedFiles: ReadonlyArray<string>;
   readonly reactStateProviderScope?: ReactStateProviderScope;
+  readonly selectedViteSource?: SelectedSourceSnapshot;
   readonly cleanup: () => void;
 }
 
@@ -55,6 +56,7 @@ export class StagedFiles extends Context.Service<
       readonly stagedFiles: ReadonlyArray<string>;
       readonly tempDirectory: string;
       readonly configSubdirectories?: ReadonlyArray<string>;
+      readonly captureSelectedViteSource?: boolean;
     }) => Effect.Effect<StagedSnapshot, ReactDoctorError>;
   }
 >()("react-doctor/StagedFiles") {
@@ -70,7 +72,13 @@ export class StagedFiles extends Context.Service<
             ),
             Effect.withSpan("StagedFiles.discoverSourceFiles"),
           ),
-        materialize: ({ directory, stagedFiles, tempDirectory, configSubdirectories }) =>
+        materialize: ({
+          directory,
+          stagedFiles,
+          tempDirectory,
+          configSubdirectories,
+          captureSelectedViteSource,
+        }) =>
           // Per-file git failures (missing binary, buffer overflow, spawn
           // errors) must NOT sink the whole snapshot — `materializeSourceTree`
           // folds each read failure to `null` and skips that path, so the
@@ -88,6 +96,9 @@ export class StagedFiles extends Context.Service<
                 jsxCompilerPaths,
               }),
             readSnapshotPaths: () => git.snapshotFilePaths(directory),
+            readSelectedSource: captureSelectedViteSource
+              ? () => git.snapshotSourceContents({ directory })
+              : undefined,
             readContent: (relativePath) =>
               git.showStagedContent(directory, relativePath, {
                 maxBufferBytes: GIT_SHOW_MAX_BUFFER_BYTES,
@@ -99,6 +110,7 @@ export class StagedFiles extends Context.Service<
                   tempDirectory: tree.tempDirectory,
                   stagedFiles: tree.materializedFiles,
                   reactStateProviderScope: tree.reactStateProviderScope,
+                  selectedViteSource: tree.selectedViteSource,
                   unmaterializedFiles: tree.unmaterializedFiles,
                   cleanup: tree.cleanup,
                 }) satisfies StagedSnapshot,

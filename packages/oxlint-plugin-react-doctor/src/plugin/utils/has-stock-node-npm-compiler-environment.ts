@@ -45,10 +45,11 @@ const isEmptyOrMissingConfig = (filename: string): boolean => {
   return !info || (info.isFile() && info.size === 0 && fs.realpathSync(filename) === filename);
 };
 
-const hasStockNpmConfiguration = (root: string): boolean => {
+const hasStockNpmConfiguration = (sourceRoot: string, installedRoot: string): boolean => {
   // A selected npm config can change the build script shell. Inspect only
   // candidate file metadata because npm config may contain credentials.
-  for (let directory = root; ; directory = path.dirname(directory)) {
+  if (!isEmptyOrMissingConfig(path.join(sourceRoot, ".npmrc"))) return false;
+  for (let directory = path.dirname(installedRoot); ; directory = path.dirname(directory)) {
     if (!isEmptyOrMissingConfig(path.join(directory, ".npmrc"))) return false;
     if (path.dirname(directory) === directory) break;
   }
@@ -90,15 +91,18 @@ const stockNodeShebang = (root: string): boolean => {
   return false;
 };
 
-export const hasStockNodeNpmCompilerEnvironment = (projectRoot: string): boolean => {
+export const hasStockNodeNpmCompilerEnvironment = (
+  projectRoot: string,
+  installedRoot = projectRoot,
+): boolean => {
   if (!hasStockEnvironment()) return false;
   const report = process.report?.getReport() as
     | { header?: { glibcVersionRuntime?: unknown } }
     | undefined;
   return (
     typeof report?.header?.glibcVersionRuntime === "string" &&
-    stockNodeShebang(projectRoot) &&
-    hasStockNpmConfiguration(projectRoot)
+    stockNodeShebang(installedRoot) &&
+    hasStockNpmConfiguration(projectRoot, installedRoot)
   );
 };
 

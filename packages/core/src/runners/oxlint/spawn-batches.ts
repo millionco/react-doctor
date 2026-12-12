@@ -314,7 +314,14 @@ export const spawnLintBatches = async (input: SpawnLintBatchesInput): Promise<Di
             outputMaxBytes: outputMaxBytes ?? OXLINT_OUTPUT_MAX_BYTES,
             maxWorkers: requestedConcurrency,
             filesystemCacheEpoch: input.spawnSlots?.filesystemCacheEpoch ?? null,
-            nativeLintEvidence: input.nativeLintEvidence,
+            nativeLintEvidence:
+              !input.nativeLintEvidence?.targetFilename ||
+              batch.some(
+                (file) =>
+                  path.resolve(rootDirectory, file) === input.nativeLintEvidence?.targetFilename,
+              )
+                ? input.nativeLintEvidence
+                : undefined,
             abortSignal: signal,
             onStart,
           });

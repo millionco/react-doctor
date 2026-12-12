@@ -47,7 +47,11 @@ import {
   readDelegatedIntervalBrowserRoles,
   toBrowserTreePath,
 } from "./runners/oxlint/read-delegated-interval-browser-entry.js";
-import type { SnapshotConfigContents } from "./services/git.js";
+import {
+  forgetSelectedViteInputs,
+  recordSelectedViteInputs,
+} from "./runners/oxlint/verify-selected-vite-source.js";
+import type { SelectedSourceSnapshot, SnapshotConfigContents } from "./services/git.js";
 import { isFile } from "./project-info/fs-utils.js";
 import { ancestorDirectories } from "./utils/ancestor-directories.js";
 import { isPathInsideDirectory } from "./utils/is-path-inside-directory.js";
@@ -111,6 +115,7 @@ export interface MaterializedTree {
   readonly reactProviderCandidateFiles?: ReadonlyArray<string>;
   readonly omittedHeadRuntimeConfigs?: ReadonlySet<string>;
   readonly reactStateProviderScope?: ReactStateProviderScope;
+  readonly selectedViteSource?: SelectedSourceSnapshot;
   readonly cleanup: () => void;
 }
 
@@ -142,6 +147,10 @@ export const materializeSourceTree = (input: {
   readonly configSubdirectories?: ReadonlyArray<string>;
   readonly snapshotConfigPaths?: ReadonlyArray<string>;
   readonly readSnapshotPaths?: () => Effect.Effect<ReadonlyArray<string> | null, ReactDoctorError>;
+  readonly readSelectedSource?: () => Effect.Effect<
+    SelectedSourceSnapshot | null,
+    ReactDoctorError
+  >;
 }): Effect.Effect<MaterializedTree, ReactDoctorError> =>
   Effect.gen(function* () {
     const materializedFiles: string[] = [];
@@ -158,6 +167,7 @@ export const materializeSourceTree = (input: {
     const resolvedTempDirectory = path.resolve(input.tempDirectory);
     const jsxConfigDirectories = new Set<string>();
     const delegatedIntervalSourcePaths = new Set<string>();
+    let hasPointerMoveCandidate = false;
     for (const relativePath of input.files) {
       const content = yield* input.readContent(relativePath).pipe(Effect.orElseSucceed(() => null));
       if (content === null) {
@@ -174,6 +184,8 @@ export const materializeSourceTree = (input: {
         fs.writeFileSync(candidateTargetPath, content);
       });
       materializedFiles.push(relativePath);
+      hasPointerMoveCandidate ||=
+        relativePath.endsWith(".tsx") && content.includes("onPointerMove");
       if (
         path.dirname(relativePath) === "." &&
         relativePath.endsWith(".jsx") &&
@@ -621,12 +633,22 @@ export const materializeSourceTree = (input: {
         }
       }
     }
+    const selectedViteSource =
+      hasPointerMoveCandidate && input.readSelectedSource
+        ? yield* input.readSelectedSource().pipe(Effect.orElseSucceed(() => null))
+        : null;
+    if (selectedViteSource)
+      recordSelectedViteInputs(resolvedTempDirectory, {
+        snapshot: selectedViteSource,
+        installedRoot: sourceDirectory,
+      });
     return {
       tempDirectory: input.tempDirectory,
       materializedFiles,
       unmaterializedFiles,
       ...(reactProviderFiles.length > 0 ? { reactProviderCandidateFiles: reactProviderFiles } : {}),
       omittedHeadRuntimeConfigs,
+      ...(selectedViteSource ? { selectedViteSource } : {}),
       reactStateProviderScope: {
         rootDirectory: resolvedTempDirectory,
         omittedRuntimeConfigs: omittedHeadRuntimeConfigs,
@@ -636,6 +658,7 @@ export const materializeSourceTree = (input: {
       },
       cleanup: () => {
         forgetSelectedDelegatedIntervalInputs(resolvedTempDirectory);
+        forgetSelectedViteInputs(resolvedTempDirectory);
         try {
           fs.rmSync(input.tempDirectory, { recursive: true, force: true });
         } catch {

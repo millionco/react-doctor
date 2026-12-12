@@ -199,6 +199,55 @@ describe("scan result cache", () => {
     },
   );
 
+  it("keeps selected R3F replay independent of the Vite index-key rule", async () => {
+    const projectDirectory = setupReactProject(tempDirectory, "standalone-vite-r3f", {
+      files: {
+        "vite.config.ts": "export default {};",
+        "package-lock.json": "{}",
+        "node_modules/.package-lock.json": "{}",
+        "node_modules/@react-three/fiber/package.json": '{"name":"@react-three/fiber"}',
+        "node_modules/vite/package.json": '{"name":"vite"}',
+      },
+    });
+    const manifestFile = path.join(projectDirectory, "package.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+    fs.writeFileSync(
+      manifestFile,
+      JSON.stringify({ ...manifest, private: true, scripts: { build: "tsc && vite build" } }),
+    );
+    initGitRepo(projectDirectory, { commit: true });
+    const options = baseOptions({ lint: true });
+    const key = (rules: NonNullable<ReactDoctorConfig["rules"]>, requestedOptions = options) =>
+      cacheKey(
+        projectDirectory,
+        requestedOptions,
+        VERSION,
+        null,
+        createScanResultCacheInvocationState(),
+        { rules },
+      );
+    expect(await key({ "react-doctor/no-array-index-as-key": "off" })).toBeNull();
+    expect(await key({ "react-doctor/r3f-no-state-in-pointer-move": "off" })).toBeNull();
+    expect(
+      await key({
+        "react-doctor/no-array-index-as-key": "off",
+        "react-doctor/r3f-no-state-in-pointer-move": "off",
+      }),
+    ).not.toBeNull();
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+    const indexRuleOff = { "react-doctor/no-array-index-as-key": "off" } as const;
+    expect(await key(indexRuleOff)).not.toBeNull();
+    expect(
+      await key(
+        indexRuleOff,
+        baseOptions({
+          lint: true,
+          baseline: { ref: "HEAD", baseFiles: ["src/App.tsx"], headFiles: ["src/App.tsx"] },
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("bypasses whole-scan replay when the opted-in CRA JSX compiler is present", async () => {
     const projectDirectory = setupReactProject(tempDirectory, "cra-jsx-scope-cache", {
       files: { "src/App.jsx": "export const App = () => <main />;" },

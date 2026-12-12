@@ -1,0 +1,13 @@
+// rule: js-index-maps
+// weakness: name-heuristic
+// source: authored signed-main audit
+// verdict: pass
+export const findMatches = (rows, queries) => {
+  const matches = [];
+  for (const query of queries) {
+    matches.push(rows.find((row) => row[query.left] === row[query.right]));
+    matches.push(rows.find((row) => row.canonical === query.aliasByLabel[row.label]));
+    matches.push(rows.findIndex((row, index) => row[query.fields[index]] === query.needle));
+  }
+  return matches;
+};

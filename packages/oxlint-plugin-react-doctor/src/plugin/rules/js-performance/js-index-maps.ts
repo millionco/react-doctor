@@ -8,34 +8,23 @@ import { isFunctionLike } from "../../utils/is-function-like.js";
 import { isInlineFunctionExpression } from "../../utils/is-inline-function-expression.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { RuleContext } from "../../utils/rule-context.js";
-import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { resolveFirstArgumentBinding } from "../../utils/resolve-first-argument-binding.js";
+import { someAst } from "../../utils/some-ast.js";
+import { stripParenExpression } from "../../utils/strip-paren-expression.js";
 import { walkAst } from "../../utils/walk-ast.js";
 import { isSmallReadonlyLookupArray } from "./utils/is-small-readonly-lookup-array.js";
 
-// Only a predicate that tests a SINGLE equality on one field
-// (`item.id === target` / `item === target`) can be replaced by a `Map`
-// keyed on that field. Range checks (`sc >= b.min`), multi-condition
-// predicates (`a && b`), or any non-equality body have no Map equivalent,
-// so reporting them would be a false positive. This also skips the
-// database / ORM `.find({ where: … })` overload (object arg, not a
-// callback) and bare `collection.find()`.
-const referencesParameter = (
-  expression: EsTreeNode | null | undefined,
-  parameterName: string,
+// The value looked up must be available before invoking the predicate. The
+// candidate key may walk from the first parameter, with computed selectors
+// that also do not depend on the current invocation.
+const isSingleFieldEqualityPredicate = (
+  node: EsTreeNodeOfType<"CallExpression">,
+  context: RuleContext,
 ): boolean => {
-  if (!expression) return false;
-  if (isNodeOfType(expression, "Identifier")) return expression.name === parameterName;
-  if (isNodeOfType(expression, "MemberExpression"))
-    return referencesParameter(expression.object, parameterName);
-  return false;
-};
-
-const isSingleFieldEqualityPredicate = (node: EsTreeNodeOfType<"CallExpression">): boolean => {
-  const callback = node.arguments?.[0] as EsTreeNode | undefined;
+  const callback = node.arguments[0];
   if (!isInlineFunctionExpression(callback)) return false;
-  const firstParameter = resolveFirstArgumentBinding(callback.params?.[0]);
-  if (!firstParameter || !isNodeOfType(firstParameter, "Identifier")) return false;
+  const firstParameter = resolveFirstArgumentBinding(callback.params[0]);
+  if (!isNodeOfType(firstParameter, "Identifier")) return false;
 
   let predicate: EsTreeNode | null = null;
   const body = callback.body;
@@ -55,9 +44,43 @@ const isSingleFieldEqualityPredicate = (node: EsTreeNodeOfType<"CallExpression">
   ) {
     return false;
   }
+  const { scopes } = context;
+  const callbackScope = scopes.ownScopeFor(callback);
+  const candidateSymbol = scopes.symbolFor(firstParameter);
+  if (!callbackScope || !candidateSymbol) return false;
+  const dependsOnCallback = (expression: EsTreeNode): boolean =>
+    someAst(expression, (child) => {
+      const reference = scopes.referenceFor(child);
+      if (reference?.resolvedSymbol?.scope === callbackScope) return true;
+      if (
+        callbackScope.kind !== "function" ||
+        (child.type !== "ThisExpression" &&
+          !(child.type === "Identifier" && child.name === "arguments" && reference))
+      ) {
+        return false;
+      }
+
+      // A regular function also owns its implicit this and arguments.
+      let scope = scopes.scopeFor(child);
+      while (scope.kind !== "function" && scope.kind !== "method" && scope.parent) {
+        scope = scope.parent;
+      }
+      return scope === callbackScope;
+    });
+
+  const isCandidateKey = (expression: EsTreeNode): boolean => {
+    if (expression.type === "Identifier") return scopes.symbolFor(expression) === candidateSymbol;
+    return (
+      expression.type === "MemberExpression" &&
+      isCandidateKey(expression.object) &&
+      (!expression.computed || !dependsOnCallback(expression.property))
+    );
+  };
+
+  const { left, right } = predicate;
   return (
-    referencesParameter(predicate.left as EsTreeNode, firstParameter.name) ||
-    referencesParameter(predicate.right as EsTreeNode, firstParameter.name)
+    (isCandidateKey(left) && !dependsOnCallback(right)) ||
+    (isCandidateKey(right) && !dependsOnCallback(left))
   );
 };
 
@@ -191,7 +214,7 @@ export const jsIndexMaps = defineRule({
           return;
         const methodName = node.callee.property.name;
         if (methodName !== "find" && methodName !== "findIndex") return;
-        if (!isSingleFieldEqualityPredicate(node)) return;
+        if (!isSingleFieldEqualityPredicate(node, context)) return;
         if (isConstantTableReceiver(node)) return;
         if (isSmallReadonlyLookupArray(node, context.scopes)) return;
         if (isLoopVariantReceiver(node)) return;

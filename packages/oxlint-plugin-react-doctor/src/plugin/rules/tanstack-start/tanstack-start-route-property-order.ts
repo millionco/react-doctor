@@ -5,7 +5,7 @@ import {
 import { defineRule } from "../../utils/define-rule.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { getRouteOptionsObject } from "./utils/get-route-options-object.js";
-import { getPropertyKeyName } from "./utils/get-property-key-name.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
 
 export const tanstackStartRoutePropertyOrder = defineRule({
@@ -24,7 +24,10 @@ export const tanstackStartRoutePropertyOrder = defineRule({
       const properties = optionsObject.properties ?? [];
       const orderedPropertyNames: string[] = [];
       for (const property of properties) {
-        const propertyName = getPropertyKeyName(property);
+        const propertyName = getStaticPropertyKeyName(property, {
+          allowComputedString: true,
+          stringifyNonStringLiterals: true,
+        });
         if (propertyName !== null) {
           orderedPropertyNames.push(propertyName);
         }

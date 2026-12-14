@@ -79,20 +79,11 @@ const isFetchCall = (node: EsTreeNode, context: RuleContext): boolean => {
   return isExactGlobalFetchValue(callee, context);
 };
 
-const getPropertyKeyName = (property: EsTreeNode): string | null => {
-  if (!isNodeOfType(property, "Property")) return null;
-  if (!property.computed && isNodeOfType(property.key, "Identifier")) return property.key.name;
-  if (isNodeOfType(property.key, "Literal") && typeof property.key.value === "string") {
-    return property.key.value;
-  }
-  return null;
-};
-
 const objectExpressionHasCachingConfig = (
   objectExpression: EsTreeNodeOfType<"ObjectExpression">,
 ): boolean =>
   (objectExpression.properties ?? []).some((property) => {
-    const keyName = getPropertyKeyName(property);
+    const keyName = getStaticPropertyKeyName(property, { allowComputedString: true });
     return keyName === "cache" || keyName === "next";
   });
 

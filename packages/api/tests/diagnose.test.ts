@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
-import { afterAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it, vi } from "vite-plus/test";
 import {
   diagnose,
   NoReactDependencyError,
@@ -24,6 +24,20 @@ fs.writeFileSync(
   path.join(noReactTempDirectory, "package.json"),
   JSON.stringify({ name: "no-react", dependencies: {} }),
 );
+
+const createReactProject = (name: string): string => {
+  const projectDirectory = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+  fs.writeFileSync(
+    path.join(projectDirectory, "package.json"),
+    JSON.stringify({ name, dependencies: { react: "19.2.5" } }),
+  );
+  fs.mkdirSync(path.join(projectDirectory, "src"));
+  fs.writeFileSync(
+    path.join(projectDirectory, "src", "index.tsx"),
+    "export const App = (): null => null;\n",
+  );
+  return projectDirectory;
+};
 
 afterAll(() => {
   fs.rmSync(noReactTempDirectory, { recursive: true, force: true });
@@ -123,6 +137,25 @@ describe("diagnose", () => {
       lint: false,
     });
     expect(result.elapsedMilliseconds).toBeGreaterThanOrEqual(0);
+  });
+
+  it("honors config-file noScore without calling the score API", async () => {
+    const projectDirectory = createReactProject("rdc-no-score");
+    fs.writeFileSync(
+      path.join(projectDirectory, "doctor.config.json"),
+      JSON.stringify({ noScore: true, supplyChain: { enabled: false } }),
+    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("score API should not be called"));
+    try {
+      const result = await diagnose(projectDirectory, { deadCode: false, lint: false });
+      expect(result.score).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      fs.rmSync(projectDirectory, { recursive: true, force: true });
+    }
   });
 
   it(

@@ -3,7 +3,7 @@ import { walkAst } from "../../utils/walk-ast.js";
 import type { EsTreeNode } from "../../utils/es-tree-node.js";
 import type { RuleContext } from "../../utils/rule-context.js";
 import { getRouteOptionsObject } from "./utils/get-route-options-object.js";
-import { getPropertyKeyName } from "./utils/get-property-key-name.js";
+import { getStaticPropertyKeyName } from "../../utils/get-static-property-key-name.js";
 import { walkServerFnChain } from "./utils/walk-server-fn-chain.js";
 import { isNodeOfType } from "../../utils/is-node-of-type.js";
 import type { EsTreeNodeOfType } from "../../utils/es-tree-node-of-type.js";
@@ -47,7 +47,10 @@ export const tanstackStartNoSecretsInLoader = defineRule({
 
       const properties = optionsObject.properties ?? [];
       for (const property of properties) {
-        const keyName = getPropertyKeyName(property);
+        const keyName = getStaticPropertyKeyName(property, {
+          allowComputedString: true,
+          stringifyNonStringLiterals: true,
+        });
         if (keyName !== "loader" && keyName !== "beforeLoad") continue;
 
         const loaderValue = isNodeOfType(property, "Property") ? property.value : property;

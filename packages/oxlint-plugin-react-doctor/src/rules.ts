@@ -5,16 +5,8 @@ import type { OxlintRuleSeverity } from "./types.js";
 
 type RegistryEntry = (typeof reactDoctorRules)[number];
 
-interface KeyedSeverity {
-  readonly key: string;
-  readonly severity: OxlintRuleSeverity;
-}
-
-const toRuleMap = (entries: ReadonlyArray<KeyedSeverity>): Record<string, OxlintRuleSeverity> =>
-  Object.fromEntries(entries.map((entry) => [entry.key, entry.severity]));
-
-const toKeyedSeverity = (entries: ReadonlyArray<RegistryEntry>): ReadonlyArray<KeyedSeverity> =>
-  entries.map((entry) => ({ key: entry.key, severity: entry.rule.severity }));
+const toRuleMap = (entries: ReadonlyArray<RegistryEntry>): Record<string, OxlintRuleSeverity> =>
+  Object.fromEntries(entries.map((entry) => [entry.key, entry.rule.severity]));
 
 // Skips rules with `defaultEnabled: false` — these ship in the plugin
 // for opt-in but are not part of any recommended preset. The oxlint
@@ -61,27 +53,13 @@ export { EXTERNAL_RULES, REACT_COMPILER_RULES };
 
 export const RULES = [...REACT_DOCTOR_RULES, ...EXTERNAL_RULES] as const;
 
-export const RECOMMENDED_RULES = toRuleMap(
-  toKeyedSeverity(collectReactDoctorRulesByFramework("global")),
-);
-export const NEXTJS_RULES = toRuleMap(
-  toKeyedSeverity(collectReactDoctorRulesByFramework("nextjs")),
-);
-export const REACT_NATIVE_RULES = toRuleMap(
-  toKeyedSeverity(collectReactDoctorRulesByFramework("react-native")),
-);
-export const TANSTACK_START_RULES = toRuleMap(
-  toKeyedSeverity(collectReactDoctorRulesByFramework("tanstack-start")),
-);
-export const TANSTACK_QUERY_RULES = toRuleMap(
-  toKeyedSeverity(collectReactDoctorRulesByFramework("tanstack-query")),
-);
-export const PREACT_RULES = toRuleMap(
-  toKeyedSeverity(collectReactDoctorRulesByFramework("preact")),
-);
-export const ALL_REACT_DOCTOR_RULES = toRuleMap(
-  toKeyedSeverity(REACT_DOCTOR_RULES.filter(isLintRule)),
-);
+export const RECOMMENDED_RULES = toRuleMap(collectReactDoctorRulesByFramework("global"));
+export const NEXTJS_RULES = toRuleMap(collectReactDoctorRulesByFramework("nextjs"));
+export const REACT_NATIVE_RULES = toRuleMap(collectReactDoctorRulesByFramework("react-native"));
+export const TANSTACK_START_RULES = toRuleMap(collectReactDoctorRulesByFramework("tanstack-start"));
+export const TANSTACK_QUERY_RULES = toRuleMap(collectReactDoctorRulesByFramework("tanstack-query"));
+export const PREACT_RULES = toRuleMap(collectReactDoctorRulesByFramework("preact"));
+export const ALL_REACT_DOCTOR_RULES = toRuleMap(REACT_DOCTOR_RULES.filter(isLintRule));
 export const ALL_REACT_DOCTOR_RULE_KEYS: ReadonlySet<string> = new Set(
   REACT_DOCTOR_RULES.map((rule) => rule.key),
 );

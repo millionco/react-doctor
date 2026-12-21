@@ -361,13 +361,13 @@ const applyFieldValidator = <Key extends keyof ReactDoctorConfig>(
   fieldName: Key,
   validator: (value: unknown) => ReactDoctorConfig[Key] | undefined,
 ): void => {
-  const raw = (config as Record<string, unknown>)[fieldName];
+  const raw = config[fieldName];
   if (raw === undefined) return;
   const result = validator(raw);
   if (result === undefined) {
-    delete (validated as Record<string, unknown>)[fieldName];
+    delete validated[fieldName];
   } else {
-    (validated as Record<string, unknown>)[fieldName] = result;
+    validated[fieldName] = result;
   }
 };
 

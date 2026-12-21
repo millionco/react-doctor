@@ -7,10 +7,10 @@ import { JsonReport } from "@react-doctor/core/schemas";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   CHANGED_SCOPE_COMPARISON_TIMEOUT_MS,
+  CHANGED_SCOPE_COMPARISON_TEST_TIMEOUT_MS,
   CHANGED_SCOPE_SCAN_TIMEOUT_MS,
 } from "../constants.js";
 
-import { CHANGED_SCOPE_COMPARISON_TEST_TIMEOUT_MS } from "../constants.js";
 import { commitAll, initGitRepo, writeFile, writeJson } from "./_helpers.js";
 
 const CLI = path.resolve(import.meta.dirname, "../../bin/react-doctor.js");

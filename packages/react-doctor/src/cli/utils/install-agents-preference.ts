@@ -29,8 +29,6 @@ export const readInstallAgents = (options: CliStateOptions = {}): SkillAgentType
     .filter((entry) => isSkillAgentType(entry));
 };
 
-// Remembers the user's latest selection so the next install defaults to it.
-// Returns whether it persisted.
 export const rememberInstallAgents = (
   agents: readonly SkillAgentType[],
   options: CliStateOptions = {},

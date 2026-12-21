@@ -29,7 +29,7 @@ const VALID_INCLUDED_FILE_CONTEXTS: ReadonlyArray<Exclude<DiagnosticFileContext,
 const KNOWN_CATEGORY_LABEL = DIAGNOSTIC_CATEGORY_BUCKETS.join(", ");
 
 const isDiagnosticCategoryBucket = (value: string): boolean =>
-  (DIAGNOSTIC_CATEGORY_BUCKETS as ReadonlyArray<string>).includes(value);
+  DIAGNOSTIC_CATEGORY_BUCKETS.some((category) => category === value);
 
 // Drops `surfaces.*.{include,exclude}Categories` entries that aren't one of
 // the five buckets (e.g. a stale pre-collapse `"Bundle Size"`), warning so
@@ -91,7 +91,7 @@ const formatType = (value: unknown): string =>
   typeof value === "string" ? `"${value}"` : typeof value;
 
 const isRuleSeverity = (value: unknown): value is RuleSeverityOverride =>
-  typeof value === "string" && (VALID_RULE_SEVERITIES as ReadonlyArray<string>).includes(value);
+  typeof value === "string" && VALID_RULE_SEVERITIES.some((severity) => severity === value);
 
 const coerceMaybeBooleanString = (fieldName: string, value: unknown): boolean | undefined => {
   if (typeof value === "boolean") return value;

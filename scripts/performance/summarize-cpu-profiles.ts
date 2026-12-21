@@ -7,6 +7,11 @@ import type { CpuProfileSourceSummary, CpuProfileSummary, V8ProfileCallFrame } f
 const NODE_MODULES_SEGMENT = "node_modules/";
 const SHORT_URL_SEGMENT_COUNT = 3;
 
+interface SourceTimingBucket {
+  selfMicroseconds: number;
+  frameCount: number;
+}
+
 export const classifyProfileSource = (callFrame: V8ProfileCallFrame): string => {
   if (callFrame.functionName === "(garbage collector)") return "gc";
   if (callFrame.functionName === "(program)" || callFrame.functionName === "(idle)") {
@@ -30,7 +35,7 @@ export const shortenProfileUrl = (url: string): string => {
 };
 
 const rankSources = (
-  selfByKey: Map<string, { selfMicroseconds: number; frameCount: number }>,
+  selfByKey: Map<string, SourceTimingBucket>,
   sampledMicroseconds: number,
 ): CpuProfileSourceSummary[] =>
   [...selfByKey.entries()]
@@ -45,6 +50,17 @@ const rankSources = (
     }))
     .toSorted((left, right) => right.selfMicroseconds - left.selfMicroseconds);
 
+const addSourceTiming = (
+  bucketMap: Map<string, SourceTimingBucket>,
+  key: string,
+  selfMicroseconds: number,
+): void => {
+  const bucket = bucketMap.get(key) ?? { selfMicroseconds: 0, frameCount: 0 };
+  bucket.selfMicroseconds += selfMicroseconds;
+  bucket.frameCount += 1;
+  bucketMap.set(key, bucket);
+};
+
 export const summarizeCpuProfileFrames = (
   profiles: readonly AnalyzedCpuProfile[],
 ): CpuProfileSummary => {
@@ -53,18 +69,11 @@ export const summarizeCpuProfileFrames = (
     0,
   );
   const aggregateTimings = aggregateFrameValues(profiles.map((profile) => profile.timings));
-  const selfBySource = new Map<string, { selfMicroseconds: number; frameCount: number }>();
-  const selfByCategory = new Map<string, { selfMicroseconds: number; frameCount: number }>();
+  const selfBySource = new Map<string, SourceTimingBucket>();
+  const selfByCategory = new Map<string, SourceTimingBucket>();
   for (const frame of aggregateTimings.values()) {
-    for (const [bucketMap, key] of [
-      [selfBySource, shortenProfileUrl(frame.callFrame.url)],
-      [selfByCategory, classifyProfileSource(frame.callFrame)],
-    ] as const) {
-      const bucket = bucketMap.get(key) ?? { selfMicroseconds: 0, frameCount: 0 };
-      bucket.selfMicroseconds += frame.self;
-      bucket.frameCount += 1;
-      bucketMap.set(key, bucket);
-    }
+    addSourceTiming(selfBySource, shortenProfileUrl(frame.callFrame.url), frame.self);
+    addSourceTiming(selfByCategory, classifyProfileSource(frame.callFrame), frame.self);
   }
   return {
     processCount: profiles.length,

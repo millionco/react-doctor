@@ -34,8 +34,6 @@ import {
   OXLINT_MAX_FILES_PER_BATCH,
   runOxlint,
   SPAWN_ARGS_MAX_LENGTH_CHARS,
-} from "@react-doctor/core";
-import {
   clearPackageJsonCache,
   discoverProject,
   discoverReactSubprojects,

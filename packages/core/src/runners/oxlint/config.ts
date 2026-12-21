@@ -2,11 +2,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   CROSS_FILE_RULE_IDS,
+  FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
   JSX_RUNTIME_STOCK_DIRECTORIES_SETTING,
   REACT_COMPILER_BRIDGE_RULES,
   REACT_COMPILER_RULES,
   REACT_DOCTOR_RULES,
   REACT_DOCTOR_RULE_REGISTRY,
+  REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
+  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
+  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
+  STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING,
 } from "oxlint-plugin-react-doctor/core";
 import type { OxlintRuleSeverity } from "oxlint-plugin-react-doctor/core";
 import type {
@@ -24,14 +29,6 @@ import type { JsPluginEntry, ResolvedUserPlugin } from "./plugin-resolution.js";
 import { isPathInsideDirectory } from "../../utils/is-path-inside-directory.js";
 import { shouldEnableRuleByDefaultStatus } from "../../utils/should-enable-rule-by-default-status.js";
 import type { UnpluginAutoImportGlobalScope } from "./collect-unplugin-auto-import-global-scopes.js";
-
-import {
-  FLUENT_CLASS_PROVIDER_STOCK_FILES_SETTING,
-  REACT_STATE_JSX_RUNTIME_CLASSIC_STOCK_FILES_SETTING,
-  REACT_STATE_JSX_RUNTIME_STOCK_FILES_SETTING,
-  REACT_STATE_PROVIDER_STOCK_FILES_SETTING,
-  STENCIL_CLASSIC_JSX_SNAPSHOT_FILES_SETTING,
-} from "oxlint-plugin-react-doctor/core";
 
 export interface OxlintConfigOptions {
   pluginPath: string;

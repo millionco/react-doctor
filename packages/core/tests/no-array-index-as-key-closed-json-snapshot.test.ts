@@ -1,5 +1,4 @@
-import * as fs from "node:fs";
-import filesystem from "node:fs";
+import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1664,7 +1663,7 @@ describe("closed imported JSON snapshot ordinal keys", () => {
     const filename = path.join(temporaryDirectory, "src/leaf.js");
     const incomingFilename = normalizeFilename(path.join(temporaryDirectory, "src/index.js"));
     writeSnapshotFile("src/leaf.js", sourceText);
-    const readFile = vi.spyOn(filesystem, "readFileSync");
+    const readFile = vi.spyOn(fs, "readFileSync");
     syncBuiltinESMExports();
     try {
       const result = runRule(noArrayIndexAsKey, sourceText, { filename, forceJsx: true });
@@ -1690,7 +1689,7 @@ describe("closed imported JSON snapshot ordinal keys", () => {
       "src/unresolved.js",
       'import missing from "./missing"; export default missing;',
     );
-    const readFile = vi.spyOn(filesystem, "readFileSync");
+    const readFile = vi.spyOn(fs, "readFileSync");
     syncBuiltinESMExports();
     try {
       const result = runRule(noArrayIndexAsKey, sourceText, { filename, forceJsx: true });

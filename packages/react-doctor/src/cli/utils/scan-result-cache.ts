@@ -7,7 +7,22 @@ import {
   isCurrentCrossFileClosureSnapshot,
 } from "./cross-file-closure-snapshot.js";
 import crypto from "node:crypto";
-import { isCurrentReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
+import {
+  canContainJsx,
+  isCurrentJsxRuntimeConfigSnapshot,
+  isCurrentReactStateProviderSnapshot,
+  hasConfiguredReactJsxOverride,
+  hasConfiguredReactHookOverride,
+  hasStockMotionScrollProvider,
+  MOTION_SCROLL_IMPORT_SOURCES,
+  mayUseGuardedMotionScrollDisposer,
+  mayUseConciseObserverCleanup,
+  mayUseGuardedRefCallback,
+  mayUseSharedWindowTimeoutCleanup,
+  mayUsePrivateMappedTimeoutCleanup,
+  mayUseTokenizedStringDependency,
+  resetManifestCaches,
+} from "oxlint-plugin-react-doctor/core";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -22,19 +37,6 @@ import {
 } from "@react-doctor/core";
 import type { ReactDoctorConfig } from "@react-doctor/core";
 import {
-  hasConfiguredReactJsxOverride,
-  hasConfiguredReactHookOverride,
-  hasStockMotionScrollProvider,
-  MOTION_SCROLL_IMPORT_SOURCES,
-  mayUseGuardedMotionScrollDisposer,
-  mayUseConciseObserverCleanup,
-  mayUseGuardedRefCallback,
-  mayUseSharedWindowTimeoutCleanup,
-  mayUsePrivateMappedTimeoutCleanup,
-  mayUseTokenizedStringDependency,
-  resetManifestCaches,
-} from "oxlint-plugin-react-doctor/core";
-import {
   HEAD_SHA_GIT_ARGUMENTS,
   REPOSITORY_ROOT_GIT_ARGUMENTS,
   SCAN_RESULT_CACHE_FILENAME,
@@ -46,7 +48,6 @@ import {
   WORKTREE_STATUS_GIT_ARGUMENTS,
 } from "./constants.js";
 import { getPackageJsonPath, isRecord, runGitAsync } from "./git-hook-shared.js";
-import { canContainJsx, isCurrentJsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import {
   canHaveDelegatedIntervalEvidence,
   hasDelegatedIntervalEvidenceCandidate,

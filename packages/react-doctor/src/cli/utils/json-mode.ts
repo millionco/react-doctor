@@ -49,11 +49,12 @@ interface EnableJsonModeInput {
  */
 const installSilentConsole = (): void => {
   const noopConsole = makeNoopConsole();
-  const target = globalThis.console as unknown as Record<string, unknown>;
-  const source = noopConsole as unknown as Record<string, unknown>;
-  for (const key of ["log", "error", "warn", "info", "debug", "trace"]) {
-    target[key] = source[key];
-  }
+  globalThis.console.log = noopConsole.log;
+  globalThis.console.error = noopConsole.error;
+  globalThis.console.warn = noopConsole.warn;
+  globalThis.console.info = noopConsole.info;
+  globalThis.console.debug = noopConsole.debug;
+  globalThis.console.trace = noopConsole.trace;
 };
 
 export const enableJsonMode = ({

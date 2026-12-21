@@ -193,7 +193,7 @@ export const buildCapabilities = (project: ProjectInfo): ReadonlySet<Capability>
   if (project.zodVersion !== null) capabilities.add("zod");
   if (project.zodMajorVersion !== null && project.zodMajorVersion >= 4) capabilities.add("zod:4");
   if (
-    (project.mobxVersion !== undefined && project.mobxVersion !== null) ||
+    project.mobxVersion != null ||
     project.hasMobxReact === true ||
     project.hasMobxReactLite === true ||
     project.hasMobxStateTree === true ||
@@ -230,8 +230,7 @@ export const buildCapabilities = (project: ProjectInfo): ReadonlySet<Capability>
   if (project.hasMobxStateTree === true) capabilities.add("mobx-state-tree");
   if (project.hasMobxReactObserver === true) capabilities.add("mobx-react-observer");
   if (
-    project.mobxMajorVersion !== undefined &&
-    project.mobxMajorVersion !== null &&
+    project.mobxMajorVersion != null &&
     project.mobxMajorVersion >= EARLIEST_GATED_MOBX_MAJOR &&
     project.mobxMajorVersion <= LATEST_SUPPORTED_MOBX_MAJOR
   ) {
@@ -254,12 +253,11 @@ export const buildCapabilities = (project: ProjectInfo): ReadonlySet<Capability>
   ) {
     capabilities.add("mobx:6.10");
   }
-  if (project.zustandVersion !== undefined && project.zustandVersion !== null) {
+  if (project.zustandVersion != null) {
     capabilities.add("zustand");
   }
   if (
-    project.zustandMajorVersion !== undefined &&
-    project.zustandMajorVersion !== null &&
+    project.zustandMajorVersion != null &&
     project.zustandMajorVersion >= EARLIEST_GATED_ZUSTAND_MAJOR &&
     project.zustandMajorVersion <= LATEST_SUPPORTED_ZUSTAND_MAJOR
   ) {
@@ -273,7 +271,7 @@ export const buildCapabilities = (project: ProjectInfo): ReadonlySet<Capability>
   }
   if (project.isPreES2023Target) capabilities.add("pre-es2023");
   if (project.hasReactCompiler) capabilities.add("react-compiler");
-  if (project.reanimatedVersion !== undefined && project.reanimatedVersion !== null) {
+  if (project.reanimatedVersion != null) {
     capabilities.add("reanimated");
     const reanimatedMajorVersion = getLowestDependencyMajor(project.reanimatedVersion);
     if (

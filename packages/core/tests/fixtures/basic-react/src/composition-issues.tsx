@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 // no-render-prop-children: 3+ render-prop slots on the same element is
 // the proliferation smell. A single render-prop (renderInput, renderItem)
@@ -43,8 +43,6 @@ export const HighPrecisionIcon = () => (
 
 // rerender-memo-before-early-return: useMemo returning JSX, then early
 // return for loading/skeleton.
-import { useMemo } from "react";
-
 export const ProfileCard = ({
   user,
   loading,

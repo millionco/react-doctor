@@ -17,9 +17,11 @@ import type {
   ScoreResult,
   SuppressedRuleCount,
 } from "@react-doctor/core";
-import type { ReactStateProviderSnapshot } from "oxlint-plugin-react-doctor/core";
+import type {
+  JsxRuntimeConfigSnapshot,
+  ReactStateProviderSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import { isRecord } from "./git-hook-shared.js";
-import type { JsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
 import { isJsxRuntimeConfigSnapshot } from "./jsx-runtime-config-snapshot.js";
 
 export interface CachedScanPayload {

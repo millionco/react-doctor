@@ -11,16 +11,17 @@ import { createOxlintSpawnSlots } from "../src/utils/create-oxlint-spawn-slots.j
 import { hashFileContents } from "../src/utils/hash-file-contents.js";
 import type { OxlintWorkerProbeResult } from "../src/start-oxlint-worker.js";
 import { buildProject } from "./helpers/oxlint-parse-harness.js";
-import { OXLINT_OUTPUT_MAX_BYTES, OXLINT_SPAWN_TIMEOUT_MS } from "../src/constants.js";
+import {
+  OXLINT_OUTPUT_MAX_BYTES,
+  OXLINT_SPAWN_TIMEOUT_MS,
+  SIDECAR_LINT_CACHE_FILENAME,
+  SIDECAR_LINT_CACHE_SCHEMA_VERSION,
+} from "../src/constants.js";
 import * as fs from "node:fs";
 import os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Diagnostic } from "../src/types/index.js";
-import {
-  SIDECAR_LINT_CACHE_FILENAME,
-  SIDECAR_LINT_CACHE_SCHEMA_VERSION,
-} from "../src/constants.js";
 import { createSidecarProbeAnswerResolver } from "../src/runners/oxlint/resolve-sidecar-probe-answer.js";
 import { createSidecarLintCache } from "../src/runners/oxlint/sidecar-lint-cache.js";
 

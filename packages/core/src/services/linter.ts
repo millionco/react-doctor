@@ -1,4 +1,8 @@
-import type { JsxRuntimeConfigSnapshot } from "oxlint-plugin-react-doctor/core";
+import type {
+  JsxRuntimeConfigSnapshot,
+  ReactStateProviderScope,
+  ReactStateProviderSnapshot,
+} from "oxlint-plugin-react-doctor/core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -42,11 +46,6 @@ export class LintPartialFailures extends Context.Service<
     Ref.make<ReadonlyArray<string>>([]),
   );
 }
-
-import type {
-  ReactStateProviderScope,
-  ReactStateProviderSnapshot,
-} from "oxlint-plugin-react-doctor/core";
 
 export interface LintInput {
   readonly rootDirectory: string;

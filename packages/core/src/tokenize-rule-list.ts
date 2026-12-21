@@ -3,9 +3,8 @@
 // tokenizing so trailing prose like `-- read in render via useDebounce;
 // user can type before commit` doesn't pollute rule matching (#159).
 const stripDescriptionTail = (ruleList: string): string => {
-  const descriptionMatch = ruleList.match(/(?:^|\s)--\s/);
-  if (!descriptionMatch || descriptionMatch.index === undefined) return ruleList;
-  return ruleList.slice(0, descriptionMatch.index);
+  const descriptionIndex = ruleList.search(/(?:^|\s)--\s/);
+  return descriptionIndex === -1 ? ruleList : ruleList.slice(0, descriptionIndex);
 };
 
 // Splits the rule-id section of a `*-disable*` comment into individual
@@ -17,8 +16,5 @@ export const tokenizeRuleList = (ruleList: string | undefined): string[] => {
   if (!trimmed) return [];
   const ruleSection = stripDescriptionTail(trimmed).trim();
   if (!ruleSection) return [];
-  return ruleSection
-    .split(/[,\s]+/)
-    .map((token) => token.trim())
-    .filter(Boolean);
+  return ruleSection.split(/[,\s]+/).filter(Boolean);
 };

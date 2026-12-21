@@ -1,17 +1,14 @@
 import { NANOSECONDS_PER_MILLISECOND } from "./constants.ts";
+import { isRecordWithFields } from "./is-record-with-fields.ts";
 import type { CapturedRulePerformanceTiming, OxlintRuleTiming } from "./types.ts";
 
 const isCapturedRulePerformanceTiming = (value: unknown): value is CapturedRulePerformanceTiming =>
-  typeof value === "object" &&
-  value !== null &&
-  "rule" in value &&
-  typeof value.rule === "string" &&
-  "selector" in value &&
-  typeof value.selector === "string" &&
-  "timeNanoseconds" in value &&
-  typeof value.timeNanoseconds === "string" &&
-  "calls" in value &&
-  typeof value.calls === "number";
+  isRecordWithFields(value, {
+    rule: "string",
+    selector: "string",
+    timeNanoseconds: "string",
+    calls: "number",
+  });
 
 export const parseRulePerformanceTimings = (output: string): OxlintRuleTiming[] => {
   const parsed: unknown = JSON.parse(output);

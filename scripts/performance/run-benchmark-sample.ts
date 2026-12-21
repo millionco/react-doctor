@@ -35,7 +35,7 @@ interface TimeCommand {
   prefixArguments: string[];
 }
 
-let cachedTimeCommand: TimeCommand | null = null;
+let cachedTimeCommand: TimeCommand | null | undefined;
 
 const hasExecutable = (executable: string): boolean => {
   try {
@@ -47,7 +47,7 @@ const hasExecutable = (executable: string): boolean => {
 };
 
 const resolveTimeCommand = (): TimeCommand | null => {
-  if (cachedTimeCommand !== null) return cachedTimeCommand;
+  if (cachedTimeCommand !== undefined) return cachedTimeCommand;
   const bashFallback: TimeCommand | null = hasExecutable("/bin/bash")
     ? { executable: "/bin/bash", prefixArguments: ["-c", 'time -p "$@"', "bash"] }
     : null;
